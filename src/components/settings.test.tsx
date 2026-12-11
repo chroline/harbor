@@ -263,6 +263,45 @@ it("offers exactly the supported providers without custom-agent creation", async
   expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["OpenAI Codex", "Claude Code", "Grok Build", "OpenCode", "Google Antigravity"]);
 });
 
+it("saves Antigravity auto-approval as a launch argument and can turn it back off", async () => {
+  const antigravity = supportedProviders.find((provider) => provider.id === "antigravity")!;
+  const launch = { ...antigravity, args: ["acp", "--sandbox"] };
+  mock.providers = [launch, grok];
+  const defaultCall = mock.call.getMockImplementation();
+  mock.call.mockImplementation(async (command, args) => {
+    if (command !== "save_provider") return defaultCall?.(command, args);
+    const { provider } = args as { provider: ProviderDefinition };
+    mock.providers = [provider, grok];
+  });
+  const user = userEvent.setup();
+  render(<Settings />);
+  const chooseAntigravity = async () => {
+    await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
+    await user.click(screen.getByRole("option", { name: "Google Antigravity" }));
+    return screen.getByRole("switch", { name: "Auto-approve tool requests" });
+  };
+
+  const enable = await chooseAntigravity();
+  expect(enable.getAttribute("aria-checked")).toBe("false");
+  await user.click(enable);
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(enable.isConnected).toBe(false));
+  expect(mock.call).toHaveBeenCalledWith("save_provider", {
+    provider: { ...launch, args: ["acp", "--sandbox", "--dangerously-skip-permissions"] },
+  });
+
+  const disable = await chooseAntigravity();
+  expect(disable.getAttribute("aria-checked")).toBe("true");
+  await user.click(disable);
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(disable.isConnected).toBe(false));
+  expect(mock.call).toHaveBeenLastCalledWith("save_provider", { provider: launch });
+
+  await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
+  await user.click(screen.getByRole("option", { name: "Grok Build" }));
+  expect(screen.queryByRole("switch", { name: "Auto-approve tool requests" })).toBeNull();
+});
+
 it("keeps the provider draft and shows save failure in the form, then permits retry", async () => {
   const user = userEvent.setup();
   mock.providers = [grok];

@@ -13,12 +13,15 @@ import { InputGroup } from "./ui/input-group";
 import { InputCopy } from "./ui/input-copy";
 import { Banner, BannerDescription, BannerTitle } from "./ui/banner";
 import { Button } from "./ui/button";
+import { Switch } from "./ui/switch";
 import { Field } from "./fluid";
 import { call, desktop } from "../lib/api";
 import { array, record, str } from "../lib/protocol";
 import { invalidateProviderConfig } from "../lib/provider-config";
 import type { ProviderProbe } from "../lib/bindings/ProviderProbe";
 import type { ProviderDefinition } from "../lib/bindings/ProviderDefinition";
+
+const antigravityAutoApprovalArg = "--dangerously-skip-permissions";
 
 export function ProviderEditor({
   provider,
@@ -46,6 +49,11 @@ export function ProviderEditor({
   const commandHelpId = useId();
   const busy = pending !== null || browsing;
   const valid = !!value.name.trim() && !!value.command.trim();
+  const argumentList = args
+    .split("\n")
+    .map((arg) => arg.trim())
+    .filter(Boolean);
+  const autoApprove = argumentList.includes(antigravityAutoApprovalArg);
   const setCommand = (command: string) => {
     setProbe(null);
     setValue((v) => ({
@@ -77,10 +85,7 @@ export function ProviderEditor({
       name: value.name.trim(),
       command: value.command.trim(),
       nativeCommand: value.nativeCommand.trim(),
-      args: args
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean),
+      args: argumentList,
     };
     await call("save_provider", { provider: p });
     invalidateProviderConfig(provider.id);
@@ -145,6 +150,32 @@ export function ProviderEditor({
           </small>
         </div>
       </div>
+      {provider.id === "antigravity" && (
+        <div className="setting-row pt-0">
+          <div>
+            <strong>Auto-approve tool requests</strong>
+            <p>
+              Run commands, edit files, and use connected tools without asking.
+              Applies the next time Harbor starts Antigravity.
+            </p>
+          </div>
+          <Switch
+            label="Auto-approve tool requests"
+            labelHidden
+            disabled={busy}
+            checked={autoApprove}
+            onToggle={() => {
+              setProbe(null);
+              setArgs(
+                (autoApprove
+                  ? argumentList.filter((arg) => arg !== antigravityAutoApprovalArg)
+                  : [...argumentList, antigravityAutoApprovalArg]
+                ).join("\n"),
+              );
+            }}
+          />
+        </div>
+      )}
       <Collapsible open={advanced} onOpenChange={setAdvanced}>
         <CollapsibleTrigger asChild>
           <Button
