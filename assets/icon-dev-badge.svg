@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="78 72 1098 1098">
+  <title>Harbor development icon badge</title>
+  <g transform="translate(737 155)">
+    <rect width="381" height="176" rx="49" fill="#ffc65c" stroke="#191d20" stroke-width="12"/>
+    <path fill="#191d20" fill-rule="evenodd" d="M44 37H85C117 37 136 57 136 88S117 139 85 139H44ZM69 59V117H84C101 117 111 106 111 88S101 59 84 59Z M151 37H230V59H176V77H224V98H176V117H230V139H151Z M241 37H268L291 107L315 37H342L305 139H277Z"/>
+  </g>
+</svg>

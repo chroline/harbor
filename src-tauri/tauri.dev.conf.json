@@ -1,7 +1,15 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Harbor [DEV]",
   "build": {
+    "runner": {
+      "cmd": "cargo",
+      "args": ["--config", "target.'cfg(target_os = \"macos\")'.runner = ['sh', '../scripts/run-harbor-dev.sh']"]
+    },
     "beforeBuildCommand": "npm run prepare:worktrunk && npm run build:dev",
     "frontendDist": "../dist-dev"
+  },
+  "bundle": {
+    "icon": ["icons/icon.png", "icons/icon-dev.icns"]
   }
 }

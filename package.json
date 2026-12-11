@@ -10,7 +10,7 @@
     "build:dev": "tsc -b && vite build --mode development --outDir dist-dev",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "tauri",
-    "desktop": "tauri dev",
+    "desktop": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "desktop:build": "tauri build",
     "desktop:build:dev": "tauri build --debug --config src-tauri/tauri.dev.conf.json",
     "desktop:verify-signing": "node scripts/verify-macos-signing.mjs",
