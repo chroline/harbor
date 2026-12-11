@@ -2,9 +2,6 @@
 [data-slot="file-diff"] * {
   border-color: var(--border);
 }
-[data-slot="file-diff"] .font-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
 .file-change {
   min-width: 0;
   margin: 0.625rem 0;

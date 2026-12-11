@@ -1,4 +1,5 @@
 import { scaledSize } from "@/lib/units";
+import { loadTerminalFont } from "@/lib/terminal-font";
 import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -128,6 +129,7 @@ export function NativeTerminal({
       if (host.current?.clientWidth) addon.fit();
     });
     observer.observe(host.current);
+    loadTerminalFont(term, addon, host.current);
     return () => {
       disposed = true;
       off?.();

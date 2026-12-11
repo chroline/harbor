@@ -164,7 +164,7 @@ export function FileDiff({
             <>
               <span
                 aria-hidden
-                className="ms-auto flex h-4 shrink-0 items-center gap-1.5 font-mono text-xs"
+                className="ms-auto flex h-4 shrink-0 items-center gap-1.5 text-xs tabular-nums"
               >
                 {countNew && (
                   <span dir="ltr" className="text-success">

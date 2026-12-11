@@ -1283,7 +1283,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
                     </span>
                     <kbd
                       className={cn(
-                        "inline-flex shrink-0 -translate-y-[0.0625rem] items-center rounded-[0.3125rem] border-[0.0625rem] border-border bg-background px-1 font-sans text-muted-foreground",
+                        "inline-flex shrink-0 -translate-y-[0.0625rem] items-center rounded-[0.3125rem] border-[0.0625rem] border-border bg-background px-1 text-muted-foreground",
                         compactStep
                           ? "h-4 text-[length:var(--fs-micro-compact,0.625rem)] leading-[var(--lh-micro-compact,0.75rem)]"
                           : "h-[1.125rem] text-[length:var(--fs-micro,0.6875rem)] leading-[var(--lh-micro,0.875rem)]",

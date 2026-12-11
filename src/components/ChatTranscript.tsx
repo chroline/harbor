@@ -205,7 +205,7 @@ function DiffStat({ tools }: { tools: Tool[] }) {
   return (
     <span
       aria-hidden
-      className="flex shrink-0 gap-1.5 font-mono text-xs"
+      className="flex shrink-0 gap-1.5 text-xs tabular-nums"
     >
       <span dir="ltr" className="text-success">+{added}</span>
       <span dir="ltr" className="text-destructive">-{removed}</span>

@@ -904,7 +904,7 @@ export type SidebarTriggerProps = ButtonProps;
 /** Keystroke chip rendered inside the (inverted) tooltip surface. */
 function ShortcutKbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="-my-1 flex h-4 min-w-4 items-center justify-center rounded border-[0.0625rem] border-background/30 px-1 font-sans text-[length:var(--fs-micro-compact,0.625rem)] leading-[var(--lh-micro-compact,0.75rem)] text-background">
+    <kbd className="-my-1 flex h-4 min-w-4 items-center justify-center rounded border-[0.0625rem] border-background/30 px-1 text-[length:var(--fs-micro-compact,0.625rem)] leading-[var(--lh-micro-compact,0.75rem)] text-background">
       {children}
     </kbd>
   );

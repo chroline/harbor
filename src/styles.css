@@ -7,6 +7,10 @@
 
 /* Fluid's shared scale also supplies custom CSS surfaces and controls. */
 @theme static {
+  --font-sans: "Katagami Sans", system-ui, sans-serif;
+  --font-text: "Katagami Text", system-ui, sans-serif;
+  --font-mono: "Katagami Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-code: var(--font-mono);
   --radius-xs: 0.125rem;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
@@ -24,7 +28,6 @@
   border-top: 0.0625rem solid var(--border);
 }
 @theme inline {
-  --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -199,7 +202,7 @@
   --chat-text-size: 0.875rem;
   --harbor-toolbar-icon-size: 1.125rem;
   --link-color: light-dark(#2672d6, #80b5ff);
-  font-family: var(--font-sans);
+  font-family: var(--font-text);
   font-size: 1rem;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
@@ -280,15 +283,19 @@ option {
   h3 {
     margin: 0;
   }
+  :where(h1, h2, h3, h4, h5, h6, [role="heading"]) {
+    font-family: var(--font-sans);
+  }
 }
 code,
-pre {
-  font-family: "SFMono-Regular", Consolas, monospace;
+pre,
+samp {
+  font-family: var(--font-mono);
 }
 @layer base {
   /* Component keycaps supply their own type and contrast through utilities. */
   kbd {
-    font-family: "SFMono-Regular", Consolas, monospace;
+    font-family: inherit;
     font-size: 0.8125rem;
     color: var(--dim);
     white-space: nowrap;
@@ -703,6 +710,7 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  font-family: var(--font-sans);
   font-size: 0.8125rem;
   font-weight: 550;
   letter-spacing: -0.01em;
@@ -1557,6 +1565,7 @@ html.standalone {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-sans);
   font-size: var(--fs-body);
   color: var(--foreground);
   pointer-events: none;
@@ -2444,6 +2453,7 @@ html.standalone {
   display: flex;
   align-items: center;
   gap: 0.375rem;
+  font-family: var(--font-sans);
   font-size: 0.875rem;
 }
 .file-preview,
@@ -3199,13 +3209,6 @@ html.transitioning *::after {
   ) {
     color: var(--foreground, currentColor);
     font-size: var(--typeset-caption);
-    font-family: var(
-      --font-mono,
-      ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace
-    );
   }
   :where(.typeset :not(pre) > code):not(
     :where(.typeset .not-typeset, .typeset .not-typeset *)
@@ -3317,16 +3320,47 @@ html.transitioning *::after {
     }
   }
 }
-/* Load the same variable Inter family used by Fluid's documentation. */
 @font-face {
-  font-family: "Inter";
-  src: url("./assets/fonts/InterVariable.woff2") format("woff2");
+  font-family: "Katagami Sans";
+  src: url("./assets/fonts/KatagamiSans.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
-@theme inline {
-  --font-sans: "Inter", system-ui, sans-serif;
+@font-face {
+  font-family: "Katagami Sans";
+  src: url("./assets/fonts/KatagamiSans-Italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Katagami Text";
+  src: url("./assets/fonts/KatagamiText.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Katagami Text";
+  src: url("./assets/fonts/KatagamiText-Italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Katagami Mono";
+  src: url("./assets/fonts/KatagamiMono.woff2") format("woff2");
+  font-weight: 100 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Katagami Mono";
+  src: url("./assets/fonts/KatagamiMono-Italic.woff2") format("woff2");
+  font-weight: 100 700;
+  font-style: italic;
+  font-display: swap;
 }
 .workspace-body {
   min-height: 0;

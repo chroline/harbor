@@ -1675,7 +1675,7 @@ function ShortcutChip({
       aria-hidden
       suppressHydrationWarning
       className={cn(
-        "inline-flex items-center justify-center gap-0.5 px-1 min-w-[1.125rem] h-[1.125rem] text-[length:var(--fs-micro,0.6875rem)] leading-none font-sans",
+        "inline-flex items-center justify-center gap-0.5 px-1 min-w-[1.125rem] h-[1.125rem] text-[length:var(--fs-micro,0.6875rem)] leading-none",
         tone === "inverted"
           ? "bg-background/15 text-background"
           : "bg-foreground/10 text-muted-foreground",

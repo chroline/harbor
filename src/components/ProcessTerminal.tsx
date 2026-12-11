@@ -8,6 +8,7 @@ import {
 import { call } from "../lib/api";
 import { Button } from "./ui/button";
 import { scaledSize } from "../lib/units";
+import { loadTerminalFont } from "../lib/terminal-font";
 import "@xterm/xterm/css/xterm.css";
 
 export function ProcessTerminal({
@@ -61,6 +62,7 @@ export function ProcessTerminal({
       if (host.current?.clientWidth) addon.fit();
     });
     observer.observe(host.current);
+    loadTerminalFont(terminal, addon, host.current);
     return () => {
       observer.disconnect();
       terminal.dispose();

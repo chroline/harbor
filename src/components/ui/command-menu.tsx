@@ -1194,7 +1194,7 @@ const CommandMenuShortcut = forwardRef<HTMLElement, CommandMenuShortcutProps>(
       <kbd
         ref={ref}
         data-slot="command-menu-shortcut"
-        className={cn("ml-auto inline-flex shrink-0 items-center gap-0.5 align-middle font-sans", className)}
+        className={cn("ml-auto inline-flex shrink-0 items-center gap-0.5 align-middle", className)}
         {...props}
       >
         {caps.map((cap, i) => (
