@@ -68,12 +68,12 @@ function pointerInMinimapGutter(root: HTMLElement, clientX: number) {
   );
 }
 
-const TranscriptScrollerContext = createContext(false);
+const TranscriptScrollerContext = createContext<(() => void) | null>(null);
 const TranscriptHeightsContext = createContext<Map<string, number> | null>(
   null,
 );
 export const useTranscriptScroller = () =>
-  useContext(TranscriptScrollerContext);
+  useContext(TranscriptScrollerContext) !== null;
 
 export function TranscriptRow({
   id,
@@ -140,8 +140,10 @@ export function VirtualTranscriptTurn({
   live?: boolean;
   children: ReactNode;
 }) {
-  const inScroller = useTranscriptScroller();
-  const enabled = inScroller && typeof IntersectionObserver !== "undefined";
+  const onVirtualLayoutChange = useContext(TranscriptScrollerContext);
+  const enabled =
+    onVirtualLayoutChange !== null &&
+    typeof IntersectionObserver !== "undefined";
   const heights = useContext(TranscriptHeightsContext);
   const row = useRef<HTMLDivElement>(null);
   const height = useRef(heights?.get(id) ?? 240);
@@ -182,15 +184,17 @@ export function VirtualTranscriptTurn({
   useLayoutEffect(() => {
     const element = row.current;
     if (!element || !mounted) return;
+    const estimatedHeight = height.current;
     const measure = () => {
       height.current = element.getBoundingClientRect().height;
       heights?.set(id, height.current);
     };
     measure();
+    if (enabled && estimatedHeight !== height.current) onVirtualLayoutChange?.();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [mounted, heights, id]);
+  }, [enabled, mounted, heights, id, onVirtualLayoutChange]);
 
   return (
     <TranscriptRow
@@ -223,6 +227,23 @@ function ScrollContent({
   minimapItems: readonly ChatMinimapItem[];
 }) {
   const viewport = useRef<HTMLDivElement>(null);
+  const { scrollToMessage, scrollToEnd } = useMessageScroller();
+  const virtualLayoutHeight = useRef<number | undefined>(undefined);
+  const onVirtualLayoutChange = useCallback(() => {
+    const element = viewport.current;
+    if (!element) return;
+    virtualLayoutHeight.current = element.scrollHeight;
+    // A turn above the viewport can expand while a tool is rendering below
+    // it. Correct the live edge before paint, while the scroller still reports
+    // its position from before that layout change.
+    if (
+      element.hasAttribute("data-autoscrolling") &&
+      !element.hasAttribute("data-pending-scroll") &&
+      !element.getAttribute("data-scrollable")?.split(" ").includes("end")
+    ) {
+      scrollToEnd({ behavior: "instant" });
+    }
+  }, [scrollToEnd]);
   const scrollFrame = useRef<HTMLDivElement>(null);
   const pointerX = useRef<number | null>(null);
   const [currentItemId, setCurrentItemId] = useState<string | null>(null);
@@ -302,12 +323,11 @@ function ScrollContent({
   const lastRequest = useRef(requestId);
   const reducedMotion = useReducedMotion();
   const cleanupViewport = useRef<(() => void) | null>(null);
-  const { scrollToMessage, scrollToEnd } = useMessageScroller();
   const { end } = useMessageScrollerScrollable();
 
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
-      scrollToEnd({ behavior: "auto" });
+      scrollToEnd({ behavior: "instant" });
       opened.current = true;
     });
     return () => cancelAnimationFrame(frame);
@@ -338,6 +358,7 @@ function ScrollContent({
     let gliding = false;
     let targetTop = 0;
     let lastTime = 0;
+    let previousTop = -Infinity;
 
     const stopGlide = () => {
       if (glideFrame) {
@@ -346,27 +367,34 @@ function ScrollContent({
       }
       gliding = false;
       lastTime = 0;
+      previousTop = -Infinity;
     };
 
     const step = (now: number) => {
       glideFrame = 0;
       const maxTop = Math.max(0, element.scrollHeight - element.clientHeight);
       const goal = Math.min(targetTop, maxTop);
-      const remaining = goal - element.scrollTop;
+      const top = element.scrollTop;
+      const remaining = goal - top;
+      // A native scroll adjustment can undo a frame. Hand the destination
+      // back to the browser if the glide can no longer advance toward it.
       if (
         remaining <= 0.5 ||
+        top <= previousTop ||
         prefersReducedMotion() ||
         element.hasAttribute("data-pending-scroll")
       ) {
-        element.scrollTop = goal;
         stopGlide();
+        if (remaining > 0)
+          nativeScrollTo?.({ top: goal, behavior: "instant" });
         return;
       }
       const dt = lastTime ? Math.min(24, Math.max(1, now - lastTime)) : 16.67;
       lastTime = now;
+      previousTop = top;
       const alpha = 1 - Math.exp(-dt / FOLLOW_GLIDE_TAU_MS);
       const delta = remaining > 1 ? Math.max(1, remaining * alpha) : remaining;
-      element.scrollTop = Math.min(goal, element.scrollTop + delta);
+      element.scrollTop = Math.min(goal, top + delta);
       glideFrame = requestAnimationFrame(step);
     };
 
@@ -403,12 +431,17 @@ function ScrollContent({
           optionsOrX !== null &&
           typeof optionsOrX.top === "number"
         ) {
-          const maxTop = Math.max(
-            0,
-            element.scrollHeight - element.clientHeight,
-          );
+          const scrollHeight = element.scrollHeight;
+          const maxTop = Math.max(0, scrollHeight - element.clientHeight);
+          // Replacing estimates during a virtual mount changes where the
+          // existing messages sit. Keep that correction at the live edge.
+          const isVirtualCorrection =
+            optionsOrX.behavior === "auto" &&
+            virtualLayoutHeight.current === scrollHeight;
+          virtualLayoutHeight.current = undefined;
           const isFollowEnd =
             !prefersReducedMotion() &&
+            !isVirtualCorrection &&
             element.hasAttribute("data-autoscrolling") &&
             !element.hasAttribute("data-pending-scroll") &&
             optionsOrX.behavior !== "instant" &&
@@ -522,7 +555,7 @@ function ScrollContent({
           }}
         >
           <MessageScrollerContent className="conversation-content chat-transcript">
-            <TranscriptScrollerContext.Provider value={true}>
+            <TranscriptScrollerContext.Provider value={onVirtualLayoutChange}>
               {children}
             </TranscriptScrollerContext.Provider>
           </MessageScrollerContent>

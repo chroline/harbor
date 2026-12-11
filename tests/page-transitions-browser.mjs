@@ -84,12 +84,66 @@ const createChat = async (title) => {
     page.click('button[aria-label="Start task"]'),
   );
 };
+const switchChat = async (title, action, motion = true) => {
+  const before = await main(() => window.__pageTransitions.length);
+  await page.evaluate(() => {
+    const content = document.querySelector(".main-content");
+    window.__chatSwitchGaps = 0;
+    window.__watchChatSwitch = new MutationObserver(() => {
+      if (!content.querySelector(".conversation-scroll-frame"))
+        window.__chatSwitchGaps++;
+    });
+    window.__watchChatSwitch.observe(content, { childList: true, subtree: true });
+  });
+  await action();
+  await page.waitForFunction(
+    (title) =>
+      document.title.startsWith(title) &&
+      !!document.querySelector(".conversation-scroll-frame"),
+    title,
+  );
+  const result = await page.evaluate(() => {
+    window.__watchChatSwitch.disconnect();
+    return {
+      gaps: window.__chatSwitchGaps,
+      animation: getComputedStyle(document.querySelector(".chat-main")).animationName,
+    };
+  });
+  assert.equal(result.gaps, 0, "a cached chat switch must keep a transcript mounted");
+  assert.equal(result.animation, motion ? "chat-switch-in" : "none");
+  assert.equal(await main(() => window.__pageTransitions.length), before);
+};
+const seedLongChat = async (image = false) => {
+  await page.waitForSelector(".conversation-scroll-frame");
+  await page.evaluate(async (image) => {
+    await window.__harborFixture.longTranscript({ image });
+    await window.__harborFixture.complete();
+  }, image);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".transcript-turn").length >= 120,
+  );
+};
 await createChat("First transition chat");
+await seedLongChat();
 await entrance(".home-page", newTask);
 await entrance(".chat-layout", () => openChat("First transition chat"));
 await entrance(".home-page", newTask);
 await createChat("Second transition chat");
-await entrance(".chat-layout", () => openChat("First transition chat"));
+await seedLongChat(true);
+await switchChat("First transition chat", () => openChat("First transition chat"));
+await switchChat("Second transition chat", () =>
+  page.click('button[aria-label="Back · ⌘ ["]'),
+);
+await switchChat("First transition chat", () =>
+  page.click('button[aria-label="Forward · ⌘ ]"]'),
+);
+await page.cdp("Emulation.setEmulatedMedia", {
+  features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+});
+await switchChat("Second transition chat", () => openChat("Second transition chat"), false);
+await page.cdp("Emulation.setEmulatedMedia", {
+  features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+});
 await entrance(".home-page", newTask);
 await entrance(".chat-layout", () =>
   page.click('button[aria-label="Back · ⌘ ["]'),
@@ -110,5 +164,5 @@ for (const [selector, action] of [
   assert.equal(await main(() => window.__pageTransitions.length), transitionCount,
     "reduced motion should bypass snapshot animations");
 }
-console.log("Passed: overlapping blur in both directions, task creation, chat switching, back/forward, and reduced motion.");
+console.log("Passed: page blur, continuous transcript during cached chat switches, back/forward, and reduced motion.");
 if (!globalThis.HARBOR_QA_SPACE) await task.finish({ keep: [] });

@@ -58,6 +58,7 @@ import {
   DropdownLabel,
 } from "./components/ui/dropdown";
 import {
+  startTransition,
   useEffect,
   useLayoutEffect,
   useState,
@@ -212,8 +213,11 @@ const sidebarChildrenClassName = "ml-0 border-l-0 pl-0";
 const newestFirst = (a: SessionRecord, b: SessionRecord) => b.updatedAt - a.updatedAt;
 
 export default function App() {
-  const { data, ready, refresh, error, setError, updateSession } = useStore();
+  const {
+    data, ready, refresh, error, setError, updateSession, loadedTranscripts,
+  } = useStore();
   const [history, setHistory] = useState(restoreHistory);
+  const [warmChatSwitch, setWarmChatSwitch] = useState(false);
   const view = history.entries[history.index];
   const {
     sidebar,
@@ -369,10 +373,27 @@ export default function App() {
   activeIdRef.current = active?.id;
   const unseen = useUnseenTurns(sessions, active?.id);
   const navigationGeneration = useRef(0);
+  const changePage = (next: View, update: () => void) => {
+    const chatSwitch =
+      typeof next === "object" && !!active && next.session !== active.id;
+    const warm = chatSwitch && loadedTranscripts.has(next.session);
+    const render = () => {
+      setWarmChatSwitch(warm);
+      update();
+    };
+    // Leave the outgoing chat visible while React prepares a cached transcript.
+    // A cold chat still opens straight away with its loading indicator.
+    transitionPage(warm ? () => startTransition(render) : render, {
+      snapshot: !chatSwitch,
+    });
+  };
   const go = (next: View) => {
     navigationGeneration.current++;
-    if (typeof next === "object") setProjectSelectionVersion((version) => version + 1);
-    transitionPage(() => setHistory((current) => visit(current, next)));
+    changePage(next, () => {
+      if (typeof next === "object")
+        setProjectSelectionVersion((version) => version + 1);
+      setHistory((current) => visit(current, next));
+    });
     setSearch(false);
     setNotifications(false);
     setContextOpen(false);
@@ -534,12 +555,16 @@ export default function App() {
       .finally(settle);
   };
   const goBack = () => {
-    transitionPage(() => setHistory((current) => travel(current, -1)));
+    changePage(history.entries[history.index - 1] ?? view, () =>
+      setHistory((current) => travel(current, -1)),
+    );
     setSearch(false);
     setNotifications(false);
   };
   const goForward = () => {
-    transitionPage(() => setHistory((current) => travel(current, 1)));
+    changePage(history.entries[history.index + 1] ?? view, () =>
+      setHistory((current) => travel(current, 1)),
+    );
     setSearch(false);
     setNotifications(false);
   };
@@ -1176,6 +1201,7 @@ export default function App() {
               <Chat
                 key={active.id}
                 session={active}
+                warmChatSwitch={warmChatSwitch}
                 projectChild={active.isOrchestrator && typeof view === "object" ? view.child ?? null : undefined}
                 projectSelectionVersion={projectSelectionVersion}
                 onProjectConversationChange={(child) => go({ session: active.id, ...(child ? { child } : {}) })}

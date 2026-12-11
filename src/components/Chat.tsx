@@ -108,10 +108,12 @@ export function Chat({
   projectSelectionVersion = 0,
   onProjectConversationChange,
   starting,
+  warmChatSwitch = false,
 }: {
   session: SessionRecord;
   /** The first prompt of a task whose worktree or agent is still starting. */
   starting?: { text: string; worktree: boolean };
+  warmChatSwitch?: boolean;
   projectChild?: string | null;
   projectSelectionVersion?: number;
   onProjectConversationChange?: (child: string | null) => void;
@@ -196,9 +198,12 @@ export function Chat({
       session.mode,
     ],
   );
-  // Commit tab selection with a blank pane first. Mounting a saved transcript
-  // can be expensive, so let React prepare it at interruptible priority.
-  const deferredConversation = useDeferredValue(conversation, null);
+  // A warm switch already prepares the transcript in a React transition.
+  // Other entry points defer the initial mount so the tab can open first.
+  const deferredConversation = useDeferredValue(
+    conversation,
+    warmChatSwitch ? undefined : null,
+  );
   const conversationReady =
     !!conversation && deferredConversation === conversation;
   const [childDrafts, setChildDraft] = useWorkerDrafts(
@@ -865,7 +870,7 @@ export function Chat({
         }
       }}
     >
-      <div className="chat-layout">
+      <div className="chat-layout" data-warm-switch={warmChatSwitch || undefined}>
         {tabsTarget &&
           createPortal(
             <div className="task-tabs-toolbar">

@@ -118,7 +118,7 @@ it("unmounts offscreen content, retains measured space and IDs, and protects foc
   ).toBe("640px");
 });
 
-it("glides follow-end scroll updates smoothly and cancels on user wheel input", () => {
+it("glides new output and stops when user input or a scroll reset interrupts it", () => {
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
     addEventListener() {},
@@ -141,6 +141,9 @@ it("glides follow-end scroll updates smoothly and cancels on user wheel input", 
       onScrollPosition={() => {}}
       minimapItems={[]}
     >
+      <VirtualTranscriptTurn id="old">
+        <p>Saved reply</p>
+      </VirtualTranscriptTurn>
       <VirtualTranscriptTurn id="live" live>
         <p>Streaming reply</p>
       </VirtualTranscriptTurn>
@@ -183,4 +186,52 @@ it("glides follow-end scroll updates smoothly and cancels on user wheel input", 
   frames.clear();
   for (const [, cb] of remaining) cb(now + 16);
   expect(viewport.scrollTop).toBe(stoppedAt);
+
+  viewport.setAttribute("data-autoscrolling", "");
+  viewport.scrollTo({ top: 400, behavior: "auto" });
+  const firstStep = [...frames.values()];
+  frames.clear();
+  for (const cb of firstStep) cb(now + 32);
+  expect(viewport.scrollTop).toBeGreaterThan(stoppedAt);
+
+  // The browser can restore an older position between glide frames.
+  viewport.scrollTop = 300;
+  const secondStep = [...frames.values()];
+  frames.clear();
+  for (const cb of secondStep) cb(now + 48);
+  expect(Element.prototype.scrollTo).toHaveBeenLastCalledWith({
+    top: 400,
+    behavior: "instant",
+  });
+  expect(frames.size).toBe(0);
+
+  // Opening a saved chat replaces estimates with measured historical rows.
+  // That correction should stay pinned rather than gliding through history.
+  const old = container.querySelector<HTMLElement>('[data-message-id="old"]')!;
+  vi.spyOn(old, "getBoundingClientRect").mockReturnValue({
+    height: 540,
+  } as DOMRect);
+  Object.defineProperty(viewport, "scrollHeight", {
+    configurable: true,
+    value: 1300,
+  });
+  const observer = observers.find((o) => o.target === old)!;
+  viewport.setAttribute("data-autoscrolling", "");
+  viewport.setAttribute("data-scrollable", "start");
+  act(() => {
+    observer.callback(
+      [
+        {
+          target: old,
+          isIntersecting: true,
+        } as unknown as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    );
+  });
+  // Preserve the bottom in the same commit, before ResizeObserver can move it.
+  expect(Element.prototype.scrollTo).toHaveBeenLastCalledWith({
+    top: 700,
+    behavior: "instant",
+  });
 });

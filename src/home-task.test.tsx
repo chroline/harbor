@@ -102,6 +102,7 @@ vi.mock("./lib/store", () => ({
         workspaces,
       },
       ready: true,
+      loadedTranscripts: new Set<string>(),
       error: null,
       refresh: async () => {
         await mocks.refresh();
