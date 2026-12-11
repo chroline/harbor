@@ -4,6 +4,9 @@
 // https://kobra.systems/components/file-diff
 // Original DOM, classes, numbering, change runs, and token rendering retained.
 // Harbor adaptations: TypeScript types, local imports, and px → rem dimensions.
+// Review-pane additions: a path that keeps the file name when it truncates, a
+// side label and single number column for split views, full-height bodies, and
+// an in-card note for changes with no lines.
 import { useMemo } from "react";
 import { Code } from "@/lib/icons";
 import { rem } from "@/lib/units";
@@ -54,10 +57,43 @@ export type FileDiffProps = {
   className?: string;
   mode?: "diff" | "read";
   showHeader?: boolean;
+  /** Names one side of a split view, e.g. "Before". Shown beside the path. */
+  label?: string;
+  /** Which line numbers a diff shows. A split side shows only its own. */
+  gutter?: "both" | "old" | "new";
+  /** Show every line instead of scrolling after ten. */
+  expanded?: boolean;
+  /** Explains a change with no lines, such as a binary file or a rename. */
+  note?: string;
 };
 
 // Longer snippets scroll instead of pushing the conversation down.
 const MAX_VISIBLE_LINES = 10;
+
+/** The directory gives way first, so a narrow heading still names the file. */
+function FilePath({ path }: { path: string }) {
+  const cut = path.lastIndexOf("/");
+  const text = "truncate font-mono text-xs text-foreground";
+  if (cut <= 0)
+    return (
+      <span dir="auto" title={path} className={cn(text, "min-w-0")}>
+        {path}
+      </span>
+    );
+  // The name does not shrink while the directory has width left: any shrink,
+  // even a fraction of a pixel, would put an ellipsis on it.
+  return (
+    <span title={path} className="file-diff-path flex min-w-0">
+      {/* Room for one letter and the ellipsis, so "s…/name" still reads as a path. */}
+      <span dir="auto" className={cn(text, "min-w-[2ch]")}>
+        {path.slice(0, cut)}
+      </span>
+      <span dir="auto" className={cn(text, "max-w-[calc(100%-2ch)] shrink-0")}>
+        {path.slice(cut)}
+      </span>
+    </span>
+  );
+}
 
 export function FileDiff({
   filename,
@@ -68,6 +104,10 @@ export function FileDiff({
   className,
   mode = "diff",
   showHeader = true,
+  label,
+  gutter = "both",
+  expanded = false,
+  note,
 }: FileDiffProps) {
   const numbered = useMemo(
     () => numberLines(lines, oldStart, newStart),
@@ -78,12 +118,22 @@ export function FileDiff({
     () => highlightCode(lines.map((line) => line.text).join("\n"), language),
     [lines, language],
   );
+  // Nothing was compared, so the note stands in for the counts and the body.
+  const explained = lines.length === 0 && !!note;
+  const showOld = mode === "diff" && gutter !== "new";
+  const showNew = mode !== "diff" || gutter !== "old";
   const digits = Math.max(
     2,
-    ...numbered.flatMap((line) => [line.old ?? 0, line.new ?? 0]).map((n) => String(n).length),
+    ...numbered
+      .flatMap((line) => [showOld ? (line.old ?? 0) : 0, showNew ? (line.new ?? 0) : 0])
+      .map((n) => String(n).length),
   );
   const added = lines.filter((line) => line.kind === "add").length;
   const removed = lines.filter((line) => line.kind === "remove").length;
+  // One side of a split counts only its own lines, and says nothing at zero.
+  const oneSided = mode === "diff" && gutter !== "both";
+  const countNew = showNew && !(oneSided && added === 0);
+  const countOld = showOld && !(oneSided && removed === 0);
 
   return (
     <figure
@@ -104,27 +154,33 @@ export function FileDiff({
             aria-hidden
             className="shrink-0 text-muted-foreground"
           />
-          <span
-            dir="auto"
-            className="truncate font-mono text-xs text-foreground"
-          >
-            {filename}
-          </span>
-          {mode === "diff" && (
+          <FilePath path={filename} />
+          {label && (
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {label}
+            </span>
+          )}
+          {mode === "diff" && !explained && (countNew || countOld) && (
             <>
               <span
                 aria-hidden
                 className="ms-auto flex h-4 shrink-0 items-center gap-1.5 font-mono text-xs"
               >
-                <span dir="ltr" className="text-success">
-                  +{added}
-                </span>
-                <span dir="ltr" className="text-destructive">
-                  -{removed}
-                </span>
+                {countNew && (
+                  <span dir="ltr" className="text-success">
+                    +{added}
+                  </span>
+                )}
+                {countOld && (
+                  <span dir="ltr" className="text-destructive">
+                    -{removed}
+                  </span>
+                )}
               </span>
               <span className="sr-only">
-                {added} added, {removed} removed
+                {[countNew && `${added} added`, countOld && `${removed} removed`]
+                  .filter(Boolean)
+                  .join(", ")}
               </span>
             </>
           )}
@@ -133,12 +189,21 @@ export function FileDiff({
       {/* One scroller for both axes, so the line numbers move with the code
           vertically. They stay at the left edge when scrolling sideways; the
           +/- marks scroll away with the code. */}
+      {explained ? (
+        <p className="file-diff-note px-3 py-2 text-xs text-muted-foreground">
+          {note}
+        </p>
+      ) : (
       <div
         dir="ltr"
         className="flex items-start overflow-auto"
-        style={{
-          maxHeight: `calc(${MAX_VISIBLE_LINES} * var(--diff-line) + 1rem)`,
-        }}
+        style={
+          expanded
+            ? undefined
+            : {
+                maxHeight: `calc(${MAX_VISIBLE_LINES} * var(--diff-line) + 1rem)`,
+              }
+        }
       >
         <div className="sticky left-0 z-10 flex shrink-0 bg-card">
         {mode === "diff" && (
@@ -161,10 +226,12 @@ export function FileDiff({
           {numbered.map((line, index) => (
             <div key={index} className={cn("flex", ROW[line.kind].tint)}>
               <span className="flex gap-2 border-r pr-2 pl-2.5">
-                {mode === "diff" && (
+                {showOld && (
                   <span className="file-diff-line-number">{line.old}</span>
                 )}
-                <span className="file-diff-line-number">{line.new}</span>
+                {showNew && (
+                  <span className="file-diff-line-number">{line.new}</span>
+                )}
               </span>
             </div>
           ))}
@@ -231,6 +298,7 @@ export function FileDiff({
           </code>
         </pre>
       </div>
+      )}
     </figure>
   );
 }

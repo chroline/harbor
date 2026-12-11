@@ -110,7 +110,9 @@ it("keeps multi-file deletions, binary changes, and rename-only changes visible"
   expect(patches[2].note).toContain("Renamed from");
   const { container } = render(<FilePatchDiff patch={patches[0]} split />);
   expect(container.querySelectorAll('[data-slot="file-diff"]')).toHaveLength(2);
-  expect(screen.getByText("0 added, 1 removed")).toBeTruthy();
+  // A split side counts only its own lines; the empty side says why it is empty.
+  expect(screen.getByText("1 removed")).toBeTruthy();
+  expect(screen.getByText("Content removed.")).toBeTruthy();
 });
 
 it("keeps four lines of context around each change and numbers each hunk", () => {
@@ -141,4 +143,56 @@ it("counts added and removed lines, and nothing when a side is unknown", () => {
   expect(diffStats("a\nb\n", "a\nc\nd\n")).toEqual({ added: 2, removed: 1 });
   expect(diffStats(null, "x\ny\n")).toEqual({ added: 2, removed: 0 });
   expect(diffStats(undefined, "x\n")).toEqual({ added: 0, removed: 0 });
+});
+
+it("numbers each side of a split view with its own lines only", () => {
+  const [patch] = filePatches(
+    "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -12,2 +40,3 @@\n same\n-old\n+new\n+next\n",
+  );
+  const { container } = render(<FilePatchDiff patch={patch} split />);
+  const numbers = [...container.querySelectorAll('[data-slot="file-diff"]')].map(
+    (side) =>
+      [...side.querySelectorAll(".file-diff-line-number")].map(
+        (cell) => cell.textContent,
+      ),
+  );
+  expect(numbers).toEqual([
+    ["12", "13"],
+    ["40", "41", "42"],
+  ]);
+});
+
+it("leaves the count off a split side that changed nothing", () => {
+  const [patch] = filePatches(
+    "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n same\n+new\n",
+  );
+  render(<FilePatchDiff patch={patch} split />);
+  expect(screen.getByText("1 added")).toBeTruthy();
+  expect(screen.queryByText("0 removed")).toBeNull();
+});
+
+it("explains a change with no lines inside its card, and a side with nothing to show", () => {
+  const patches = filePatches(
+    "diff --git a/image.png b/image.png\nindex 123..456 100644\nBinary files a/image.png and b/image.png differ\ndiff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+hello\n",
+  );
+  const binary = render(<FilePatchDiff patch={patches[0]} />);
+  const card = binary.container.querySelector('[data-slot="file-diff"]')!;
+  expect(card.textContent).toContain("Binary file changed.");
+  // No lines were compared, so there is no count to claim.
+  expect(screen.queryByText(/added/)).toBeNull();
+  binary.unmount();
+  const added = render(<FilePatchDiff patch={patches[1]} split />);
+  const [before, after] = added.container.querySelectorAll('[data-slot="file-diff"]');
+  expect(before.textContent).toContain("No previous content.");
+  expect(after.textContent).toContain("hello");
+});
+
+it("does not present text that is not a patch as a file change", () => {
+  expect(filePatches("fatal: bad revision 'HEAD'")).toEqual([]);
+});
+
+it("names the full path on a heading whose directory can truncate", () => {
+  render(<FileDiff filename="src/components/ui/file-diff.tsx" lines={[...demo]} />);
+  const heading = screen.getByTitle("src/components/ui/file-diff.tsx");
+  expect(heading.textContent).toBe("src/components/ui/file-diff.tsx");
 });

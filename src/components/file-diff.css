@@ -25,7 +25,11 @@
 }
 .diff-view > .file-change,
 .file-preview > .file-change {
-  margin: 0.625rem;
+  margin: 0.5rem;
+}
+/* Two columns show less of each line; the side label must stay readable. */
+.file-diff-split [data-slot="file-diff"] {
+  min-width: 0;
 }
 
 [data-slot="file-diff"] .file-diff-heading {

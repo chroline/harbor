@@ -51,7 +51,8 @@ const write = (patch: Partial<Tool> = {}): Tool => ({
 it("shows the written file and contents without the success receipt or raw JSON", () => {
   const { container } = render(<ToolCard tool={write()} />);
   fireEvent.click(screen.getByRole("button", { name: /write.*completed/i }));
-  expect(screen.getByText("/tmp/example.txt")).toBeTruthy();
+  // The heading splits directory from name so the name survives truncation.
+  expect(screen.getByTitle("/tmp/example.txt").textContent).toBe("/tmp/example.txt");
   expect(container.querySelector("pre")?.textContent?.trim()).toBe(
     "temp file written with the write tool",
   );
@@ -71,7 +72,8 @@ it("uses the recorded diff instead of the original input and supports empty file
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: /write.*completed/i }));
-  expect(screen.getByText("/tmp/empty.txt")).toBeTruthy();
+  // The heading splits directory from name so the name survives truncation.
+  expect(screen.getByTitle("/tmp/empty.txt").textContent).toBe("/tmp/empty.txt");
   expect(container.querySelector("pre")?.textContent?.trim()).toBe("");
   expect(container.textContent).not.toContain("temp file written");
   expect(container.textContent).not.toContain("Successfully wrote");

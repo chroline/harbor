@@ -13,10 +13,13 @@ export function FileChange({
   filename,
   before,
   after,
+  expanded,
 }: {
   filename: string;
   before?: string | null;
   after?: string | null;
+  /** Show whole hunks. The review pane scrolls as one column. */
+  expanded?: boolean;
 }) {
   // Only a real before/after diff has distant context to drop; an unknown
   // side is all context and shows whole.
@@ -33,6 +36,7 @@ export function FileChange({
           key={index}
           filename={filename}
           language={fileDiffLanguage(filename)}
+          expanded={expanded}
           {...hunk}
         />
       ))}
@@ -91,40 +95,56 @@ function Hunk({
   filename,
   hunk,
   split,
+  expanded,
 }: {
   filename: string;
   hunk: FileDiffHunk;
   split: boolean;
+  expanded?: boolean;
 }) {
   const language = fileDiffLanguage(filename);
+  // Each side numbers its own lines: the old file on the left, the new on the right.
   return split ? (
     <div className="file-diff-split">
       <FileDiff
-        filename={`${filename} · Before`}
+        filename={filename}
+        label="Before"
+        gutter="old"
         language={language}
         lines={hunk.lines.filter((line) => line.kind !== "add")}
         oldStart={hunk.oldStart}
-        newStart={hunk.oldStart}
+        expanded={expanded}
+        note="No previous content."
       />
       <FileDiff
-        filename={`${filename} · After`}
+        filename={filename}
+        label="After"
+        gutter="new"
         language={language}
         lines={hunk.lines.filter((line) => line.kind !== "remove")}
-        oldStart={hunk.newStart}
         newStart={hunk.newStart}
+        expanded={expanded}
+        note="Content removed."
       />
     </div>
   ) : (
-    <FileDiff filename={filename} language={language} {...hunk} />
+    <FileDiff
+      filename={filename}
+      language={language}
+      expanded={expanded}
+      {...hunk}
+    />
   );
 }
 
 export function FilePatchDiff({
   patch,
   split = false,
+  expanded,
 }: {
   patch: FilePatch;
   split?: boolean;
+  expanded?: boolean;
 }) {
   return (
     <div className="file-change">
@@ -135,12 +155,15 @@ export function FilePatchDiff({
             filename={patch.filename}
             hunk={hunk}
             split={split}
+            expanded={expanded}
           />
         ))
       ) : (
-        <FileDiff filename={patch.filename} lines={[]} />
+        <FileDiff filename={patch.filename} lines={[]} note={patch.note} />
       )}
-      {patch.note && <p className="file-change-note">{patch.note}</p>}
+      {patch.hunks.length > 0 && patch.note && (
+        <p className="file-change-note">{patch.note}</p>
+      )}
     </div>
   );
 }

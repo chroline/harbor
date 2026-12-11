@@ -102,7 +102,12 @@ export type FilePatch = {
 /** Each hunk keeps its own offsets; omitted context must not shift numbers. */
 export function filePatches(text: string): FilePatch[] {
   try {
-    return parsePatch(text).map((patch) => {
+    // Text that is not a patch parses to one nameless, empty entry. Leave it
+    // out so the caller can show the text itself.
+    const parsed = parsePatch(text).filter(
+      (patch) => patch.hunks.length || patch.oldFileName || patch.newFileName,
+    );
+    return parsed.map((patch) => {
       const path =
         patch.newFileName === "/dev/null"
           ? patch.oldFileName
