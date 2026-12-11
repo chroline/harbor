@@ -672,10 +672,37 @@ it("ignores duplicate archive requests while checking Git and deleting", async (
   expect(mocks.call).toHaveBeenCalledTimes(1);
   finishCheck(false);
   await waitFor(() => expect(mocks.call).toHaveBeenCalledTimes(2));
-  await selectSidebarAction(row, "Archive conversation…");
-  expect(mocks.call).toHaveBeenCalledTimes(2);
+  // Archiving is optimistic: the chat leaves the sidebar before it finishes.
+  expect(screen.queryByRole("button", { name: session.title })).toBeNull();
+  expect(mocks.refresh).not.toHaveBeenCalled();
   finishDelete();
   await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
+  expect(mocks.call).toHaveBeenCalledTimes(2);
+});
+
+it("brings a chat back with the error when archiving fails", async () => {
+  mocks.initialSessions = [session, { ...session, id: "other", title: "Another task" }];
+  let failDelete!: (error: Error) => void;
+  mocks.call.mockImplementation((command) =>
+    command === "delete_session"
+      ? new Promise((_, reject) => { failDelete = reject; })
+      : Promise.resolve(false),
+  );
+  render(<App />);
+  const row = screen.getByRole("button", { name: session.title });
+  fireEvent.click(row);
+  await selectSidebarAction(row, "Archive conversation…");
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: session.title })).toBeNull(),
+  );
+  expect(screen.queryByLabelText("Active chat")).toBeNull();
+  failDelete(new Error("Archive failed"));
+  await waitFor(() =>
+    expect(mocks.setError).toHaveBeenCalledWith("Error: Archive failed"),
+  );
+  expect(
+    await screen.findByRole("button", { name: session.title }),
+  ).toBeTruthy();
 });
 
 it("preserves navigation made while the worktree status check is pending", async () => {

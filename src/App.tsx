@@ -1,5 +1,5 @@
 import { ThinkingIndicator, ThinkingIndicatorGlyph } from "./components/ui/thinking-indicator";
-import { SidebarConversationRow } from "./components/SidebarConversationRow";
+import { ROW_LEAVE_MS, SidebarConversationRow } from "./components/SidebarConversationRow";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { projectIcons } from "./components/ProjectIcon";
 import { ProjectContext } from "./components/ProjectContext";
@@ -341,8 +341,17 @@ export default function App() {
   const [chatTabsTarget, setChatTabsTarget] = useState<HTMLDivElement | null>(
     null,
   );
-  const sessions = data.sessions.filter((s) => !s.archived);
-  const workspaceChats = sessions.filter((s) => !s.isOrchestrator && !s.parentSessionId);
+  // Chats being archived, as they were when archiving began. They leave at
+  // once; the sidebar keeps their rows from these snapshots only to collapse
+  // them away, even after the backend has marked them archived.
+  const [archiving, setArchiving] = useState<ReadonlyMap<string, SessionRecord>>(() => new Map());
+  const unarchived = data.sessions.filter((s) => !s.archived);
+  const sessions = unarchived.filter((s) => !archiving.has(s.id));
+  const sidebarSessions = [
+    ...sessions,
+    ...archiving.values(),
+  ];
+  const workspaceChats = sidebarSessions.filter((s) => !s.isOrchestrator && !s.parentSessionId);
   const projectWorkers = Object.fromEntries(sessions.filter(s=>s.isOrchestrator).map(root=>[root.id,sessions.filter(child=>child.parentSessionId===root.id)]));
   const [projectSelectionVersion, setProjectSelectionVersion] = useState(0);
   const sessionsRef = useRef(sessions);
@@ -358,7 +367,7 @@ export default function App() {
   const pinnedChats = sidebarOrder.sort(
     "pinned",
     pinnedChatIds.flatMap((id) => {
-      const session = sessions.find((s) => s.id === id);
+      const session = sidebarSessions.find((s) => s.id === id);
       return session && !session.parentSessionId ? [session] : [];
     }),
     (s) => s.id,
@@ -668,11 +677,27 @@ export default function App() {
       setAddingWorkspace(false);
     }
   };
-  const archiveChat = async (session: SessionRecord) => {
-    await call("delete_session", { sessionId: session.id });
+  // Optimistic: the chat leaves the sidebar now while its worktree archives in
+  // the background, and comes back with the error if archiving fails.
+  const archiveChat = (session: SessionRecord) => {
+    const settle = () =>
+      setArchiving((current) => {
+        const next = new Map(current);
+        next.delete(session.id);
+        return next;
+      });
+    setArchiving((current) => new Map(current).set(session.id, session));
     setDeleting(null);
     if (activeIdRef.current === session.id) go("home");
-    await refresh();
+    // A quick archive must not cut the row's collapse short.
+    const collapsed = new Promise((resolve) => setTimeout(resolve, ROW_LEAVE_MS + 60));
+    void call("delete_session", { sessionId: session.id })
+      .then(() => Promise.all([refresh(), collapsed]))
+      .catch((e) => {
+        setError(String(e));
+        return refresh().catch(() => {});
+      })
+      .finally(settle);
   };
   const requestArchive = async (session: SessionRecord) => {
     if (archivePending.current || deleting) return;
@@ -692,7 +717,7 @@ export default function App() {
         : false;
       const latest = sessionsRef.current.find((s) => s.id === session.id) ?? session;
       if (dirty || isActive(latest)) setDeleting(latest);
-      else await archiveChat(latest);
+      else archiveChat(latest);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -705,7 +730,7 @@ export default function App() {
     archivePending.current = true;
     setDeleteBusy(true);
     try {
-      await archiveChat(deleting);
+      archiveChat(deleting);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -730,7 +755,7 @@ export default function App() {
         icon: providerGlyph(s.providerId),
       })),
     ],
-    [data.projects, data.sessions, data.workspaces],
+    [data.projects, data.sessions, data.workspaces, archiving],
   );
   // A project was last updated when any of its conversations or agents was.
   const projectUpdatedAt = (projectId: string) =>
@@ -744,7 +769,7 @@ export default function App() {
     items = recent ? [...items].sort(newestFirst) : sidebarOrder.sort(group, items, (s) => s.id);
     return items.map((s) => <SidebarConversationRow key={s.id}
       title={s.title} icon={providerGlyph(s.providerId)} status={s.status} unseen={unseen.has(s.id)}
-      topLevel={pinned} pinned={pinnedChatIds.includes(s.id)}
+      topLevel={pinned} pinned={pinnedChatIds.includes(s.id)} leaving={archiving.has(s.id)}
       active={active?.id === s.id && !(s.isOrchestrator && typeof view === "object" && view.child)}
       reorder={recent ? undefined : sidebarOrder.row(group,s.id,s.title,items.map(item=>item.id))}
       onOpen={()=>go({session:s.id})} onTogglePin={()=>togglePinnedChat(s.id)} onArchive={()=>void requestArchive(s)}>
@@ -977,12 +1002,12 @@ export default function App() {
                   // Expanded trees show the mark on each chat. Collapsed, the
                   // parent is the only visible signal that something inside
                   // is working or waiting.
+                  const marked = workspaceSessions.filter((s) => !archiving.has(s.id));
                   const workspaceMark = summarizeSessionMarks(
-                    open ? [] : workspaceSessions.map((s) => s.status),
+                    open ? [] : marked.map((s) => s.status),
                     open
                       ? 0
-                      : workspaceSessions.filter((s) => unseen.has(s.id))
-                          .length,
+                      : marked.filter((s) => unseen.has(s.id)).length,
                   );
                   const startWorkspaceTask = () => {
                     setCollapsedWorkspaces((current) => {
