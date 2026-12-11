@@ -412,7 +412,9 @@ impl Coordinator {
     pub async fn steer(&self, state: &Arc<AppState>, session: &str, child: &Option<String>) {
         let result=async {
             let (rpc,wire,_)=target(state,session,child).await?;
-            let was_busy=rpc.busy.load(Ordering::SeqCst) || child.as_ref().and_then(|id| state.db.get::<SubagentRecord>("subagent",&crate::worker_key(session,id)).ok()).is_some_and(|w| crate::subagents::is_working(&w.state));
+            // The agent can be working without Harbor's prompt. Steer still interrupts it.
+            let server_turn=child.is_none() && state.db.get::<SessionRecord>("session",session).ok().is_some_and(|s| s.status=="working") && !rpc.busy.load(Ordering::SeqCst);
+            let was_busy=rpc.busy.load(Ordering::SeqCst) || server_turn || child.as_ref().and_then(|id| state.db.get::<SubagentRecord>("subagent",&crate::worker_key(session,id)).ok()).is_some_and(|w| crate::subagents::is_working(&w.state));
             rpc.cancel_requests().await;
             if was_busy {
                 rpc.notify("session/cancel",serde_json::json!({"sessionId":wire})).await?;

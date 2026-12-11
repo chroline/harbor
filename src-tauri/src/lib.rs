@@ -44,7 +44,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex as StdMutex,
+        Arc, Mutex as StdMutex, OnceLock, Weak,
     },
     time::Duration,
 };
@@ -73,6 +73,10 @@ pub struct AppState {
     operations: operations::Operations,
     quitting: AtomicBool,
 }
+fn session_accepts_turn(session: &SessionRecord, wire_id: &str) -> bool {
+    !session.archived && session.mode == "gui" && session.acp_session_id.as_deref() == Some(wire_id)
+}
+
 impl AppState {
     fn emit(&self, id: &str, kind: &str, mut payload: Value) {
         if kind == "terminal/data" {
@@ -175,6 +179,44 @@ impl AppState {
             Err(e) => {
                 let _ = self.app.emit("storage-error", e);
             }
+        }
+    }
+    /// `session/prompt` is only the turns Harbor starts. An agent can keep
+    /// executing after that response, and the updates are ordinary session
+    /// traffic. Follow those for every provider.
+    fn note_external_turn(&self, id: &str, payload: &Value, rpc: &Rpc) {
+        let Some(turn) = sessions::external_turn(&payload["update"]) else {
+            return;
+        };
+        let Some(wire_id) = payload["sessionId"].as_str() else {
+            return;
+        };
+        let Ok(session) = self.db.get::<SessionRecord>("session", id) else {
+            return;
+        };
+        if !session_accepts_turn(&session, wire_id)
+            || sessions::external_turn_status(&session.status, turn, rpc.busy.load(Ordering::SeqCst)).is_none()
+        {
+            return;
+        }
+        let mut transitioned = None;
+        if self
+            .update(id, |session| {
+                if session_accepts_turn(session, wire_id) {
+                    let own_prompt = rpc.busy.load(Ordering::SeqCst);
+                    transitioned = sessions::external_turn_status(&session.status, turn, own_prompt);
+                    if let Some(status) = transitioned {
+                        session.status = status.into();
+                    }
+                }
+            })
+            .is_err()
+        {
+            return;
+        }
+        if transitioned == Some("completed") {
+            self.emit(id, "turn_complete", json!({"stopReason":"end_turn"}));
+            self.notify("Agent finished", &session.title);
         }
     }
     fn update(
@@ -430,6 +472,9 @@ async fn connect(
     let buffer = Arc::new(StdMutex::new(Vec::<(String, Value)>::new()));
     let replay_cb = replay.clone();
     let buffer_cb = buffer.clone();
+    // Read prompt ownership from the connection delivering the update.
+    let live_rpc = Arc::new(OnceLock::<Weak<Rpc>>::new());
+    let live_rpc_cb = live_rpc.clone();
     let sink: Sink = Arc::new(move |kind, payload| {
         if let Some(state) = weak.upgrade() {
             if state.generations.lock().unwrap().get(&session_id) != Some(&generation) {
@@ -454,6 +499,11 @@ async fn connect(
             let wire_id = if kind == "request" { payload["params"]["sessionId"].as_str() } else if kind == "session/update" { payload["sessionId"].as_str() } else { None };
             if wire_id.is_some_and(|child| state.child_transports.lock().unwrap().contains_key(&worker_key(&session_id,child))) { return; }
             state.emit(&session_id, kind, payload.clone());
+            if kind == "session/update" {
+                if let Some(rpc) = live_rpc_cb.get().and_then(Weak::upgrade) {
+                    state.note_external_turn(&session_id, &payload, &rpc);
+                }
+            }
             if kind == "request" {
                 let _ = state.update(&session_id, |s| s.status = "needs_input".into());
                 state.notify(
@@ -496,6 +546,7 @@ async fn connect(
             return Err(e);
         }
     };
+    let _ = live_rpc.set(Arc::downgrade(&rpc));
     state
         .connections
         .lock()

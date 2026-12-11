@@ -1,6 +1,7 @@
 //! ACP v1 JSON-RPC transport. Unknown extension payloads are retained verbatim.
 use crate::types::ProviderDefinition;
 use crate::adapters::{self, Capability};
+use crate::adapters::claude_code::turns as claude_turns;
 use crate::adapters::contract::{PlanProtocol,PermissionResponse};
 use crate::adapters::{codex::questions as codex_questions, grok_build::questions as grok_questions, SupportedProviderId};
 use serde_json::{json, Value};
@@ -492,6 +493,17 @@ impl Rpc {
         }
         let method = msg["method"].as_str().unwrap_or("");
         let params = msg["params"].clone();
+        if self.provider_id == SupportedProviderId::Claude
+            && method == claude_turns::SDK_MESSAGE
+            && msg.get("id").is_none()
+        {
+            // Keep only the lifecycle signal. The SDK payload can include
+            // transcript text and provider accounting details.
+            if let Some(update) = claude_turns::turn_end_update(&params) {
+                (self.sink)("session/update", update);
+            }
+            return;
+        }
         if method == "session/update" && params["update"]["sessionUpdate"] == "current_mode_update" {
             if let (Some(sid),Some(mode))=(params["sessionId"].as_str(),params["update"]["currentModeId"].as_str()) {
                 self.current_modes.lock().await.insert(sid.into(),mode.into());
@@ -895,6 +907,50 @@ mod tests {
             .unwrap();
         let id = session["sessionId"].as_str().unwrap().to_string();
         (rpc, temp, events, id)
+    }
+    #[tokio::test]
+    async fn claude_autonomous_turn_finishes_after_a_real_result() {
+        use crate::sessions::{external_turn, external_turn_status};
+
+        let (rpc, _temp, events, sid) = fixture_for("claude").await;
+        let sdk_message = |message: Value| {
+            json!({"method":"_claude/sdkMessage","params":{"sessionId":sid,"message":message}})
+        };
+        rpc.receive(json!({"method":"session/update","params":{"sessionId":sid,"update":{
+            "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Follow-up"}
+        }}})).await;
+        rpc.receive(sdk_message(json!({
+            "type":"result","subtype":"success","num_turns":0,"is_error":false,
+            "origin":{"kind":"task-notification"}
+        }))).await;
+        assert_eq!(
+            events.lock().unwrap().last().unwrap().1["update"]["sessionUpdate"],
+            "agent_message_chunk",
+        );
+        rpc.receive(json!({"method":"session/update","params":{"sessionId":sid,"update":{
+            "sessionUpdate":"usage_update","used":10,"size":100,"_meta":{"_claude/origin":{"kind":"task-notification"}}
+        }}})).await;
+        rpc.receive(sdk_message(json!({
+            "type":"result","subtype":"success","num_turns":1,"is_error":false,
+            "origin":{"kind":"task-notification"}
+        }))).await;
+        assert_eq!(
+            events.lock().unwrap().last().unwrap().1["update"]["_meta"]["claude/turn"],
+            "idle",
+        );
+        rpc.receive(sdk_message(json!({
+            "type":"system","subtype":"session_state_changed","state":"idle"
+        }))).await;
+        let mut status = "completed";
+        let transitions = events.lock().unwrap().iter().filter_map(|(kind, payload)| {
+            assert_ne!(kind, "_claude/sdkMessage");
+            assert_eq!(payload["sessionId"], sid);
+            let turn = external_turn(&payload["update"])?;
+            status = external_turn_status(status, turn, false)?;
+            Some(status)
+        }).collect::<Vec<_>>();
+        assert_eq!(transitions, ["working", "completed"]);
+        rpc.stop().await;
     }
     #[cfg(unix)]
     #[tokio::test]

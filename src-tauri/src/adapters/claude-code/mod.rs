@@ -1,6 +1,7 @@
 use super::contract::*;
 use crate::types::SupportedProviderId;
 use serde_json::Value;
+pub(crate) mod turns;
 const HANDOFF_REASON:&str="Claude Code native handoff is unverified: the tested CLI did not complete the ACP-to-terminal-to-ACP acceptance check. Continue in Chat or use a separate shell tab.";
 pub struct ClaudeCode;
 impl Adapter for ClaudeCode {
@@ -52,10 +53,10 @@ impl Adapter for ClaudeCode {
             reason: "Claude Code uses ACP mode/permission messages".into(),
         }
     }
-    fn native_resume_args(&self, session: &str) -> Capability<Vec<String>> {
     fn fork_protocol(&self) -> Capability<&'static dyn ForkProtocol> {
         Capability::Supported(&ACP_FORK)
     }
+    fn native_resume_args(&self, session: &str) -> Capability<Vec<String>> {
         Capability::Supported(vec!["--resume".into(), session.into()])
     }
     fn handoff(&self, _: &HandoffContext<'_>) -> HandoffAssessment {
