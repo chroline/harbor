@@ -68,13 +68,19 @@ export function elicitationQuestions(params: Record<string, unknown>) {
       /^question_\d+_custom$/.test(entry.id) &&
       entry.field.title === "Other" &&
       params.toolCallId;
-    // OpenCode's question tool pairs q<N> with a free-text q<N>_custom field.
+    // OpenCode's question tool pairs q<N> with a free-text q<N>_custom field;
+    // Google Antigravity's ask_question tool pairs q<N> with q<N>_other.
     const opencode = /^q\d+_custom$/.test(entry.id) && params.toolCallId;
+    const antigravity = /^q\d+_other$/.test(entry.id) && params.toolCallId;
     const parent = str(
       marker.questionId,
       str(
         codex.questionId,
-        legacy || opencode ? entry.id.replace(/_custom$/, "") : "",
+        legacy || opencode
+          ? entry.id.replace(/_custom$/, "")
+          : antigravity
+            ? entry.id.replace(/_other$/, "")
+            : "",
       ),
     );
     if (
@@ -85,7 +91,8 @@ export function elicitationQuestions(params: Record<string, unknown>) {
         codex.isOtherAnswer ||
         codex.role === "user_note" ||
         legacy ||
-        opencode)
+        opencode ||
+        antigravity)
     )
       companions.set(parent, entry);
   }
@@ -118,6 +125,7 @@ export function elicitationQuestions(params: Record<string, unknown>) {
           "Codex needs your input to continue.",
           "Please answer the following questions.",
           "Questions",
+          "The agent has a question.",
         ].includes(message)
       )
         title = message;

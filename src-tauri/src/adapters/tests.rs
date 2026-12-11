@@ -118,6 +118,10 @@ mod tests {
             native_resume_args("opencode", "same").unwrap(),
             ["--session", "same"]
         );
+        assert_eq!(
+            native_resume_args("antigravity", "same").unwrap(),
+            ["--resume", "same"]
+        );
         assert!(native_resume_args("custom", "same").is_err());
         let opencode = crate::types::providers()
             .into_iter()
@@ -128,13 +132,28 @@ mod tests {
         // Unverified until a live terminal round trip passes, even for one binary.
         let version = "opencode v2.3.0";
         assert!(!verified_versions(&opencode, &json!({}), version, version, true));
+        let antigravity = crate::types::providers()
+            .into_iter()
+            .find(|p| p.id == "antigravity")
+            .unwrap();
+        assert_eq!(antigravity.command, "agy");
+        assert_eq!(antigravity.args, ["acp"]);
+        // Unverified until a live terminal round trip passes, even for one binary.
+        let agy_version = "1.5.23";
+        assert!(!verified_versions(
+            &antigravity,
+            &json!({}),
+            agy_version,
+            agy_version,
+            true
+        ));
     }
     #[test]
     fn grok_keeps_native_image_reads_instead_of_delegating_to_a_text_reader() {
         let caps = client_capabilities("grok");
         assert_eq!(caps["fs"]["readTextFile"], false);
         assert_eq!(caps["fs"]["writeTextFile"], true);
-        for provider in ["claude", "codex", "opencode"] {
+        for provider in ["claude", "codex", "opencode", "antigravity"] {
             assert_eq!(client_capabilities(provider)["fs"]["readTextFile"], true);
         }
     }
@@ -194,7 +213,7 @@ mod tests {
         assert_eq!(v["sessionId"], "parent");
         assert_eq!(v["update"]["sessionId"], "child");
         assert_eq!(v["update"]["_legacy"], p["update"]);
-        for id in [SupportedProviderId::Claude, SupportedProviderId::Grok] {
+        for id in [SupportedProviderId::Claude, SupportedProviderId::Grok, SupportedProviderId::Antigravity] {
             assert_eq!(get(id).normalize_update(p.clone()), p);
         }
     }
@@ -329,7 +348,7 @@ fn fork_uses_one_request_and_keeps_each_providers_wire_format() {
         cwd: "/repo".into(),
         mcp_servers: vec![],
     };
-    for id in ["codex", "claude", "opencode"] {
+    for id in ["codex", "claude", "opencode", "antigravity"] {
         let Capability::Supported(protocol) = resolve(id).unwrap().fork_protocol() else {
             panic!("{id} has no fork protocol");
         };

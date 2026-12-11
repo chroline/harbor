@@ -73,8 +73,9 @@ const unfence = (text: string) =>
 /** Use explicit tool identity and file operations, never infer an operation from its title. */
 export function toolActivityKind(tool: Tool): string {
   const name = tool.name?.toLowerCase();
-  if (name === "write") return "write";
-  if (name === "edit" || name === "multiedit") return "edit";
+  if (name === "write" || name === "write_file") return "write";
+  if (name === "edit" || name === "edit_file" || name === "multiedit")
+    return "edit";
   if (
     name === "exec_command" &&
     tool.kind === "read" &&
@@ -175,6 +176,7 @@ export function toolPresentation(tool: Tool) {
   const command =
     str(input.command) ||
     str(input.cmd) ||
+    str(input.CommandLine) ||
     tool.command ||
     str(reviewAction?.command);
   const cwd = command
@@ -192,7 +194,10 @@ export function toolPresentation(tool: Tool) {
     queries.push(str(action.query));
   const url = openAction ? str(action.url) : undefined;
   const path =
-    str(input.file_path) || str(input.path) || tool.locations?.[0]?.path;
+    str(input.file_path) ||
+    str(input.path) ||
+    str(input.Path) ||
+    tool.locations?.[0]?.path;
   const start =
     typeof input.offset === "number" ? input.offset : tool.locations?.[0]?.line;
   const end =
@@ -248,6 +253,7 @@ export function toolPresentation(tool: Tool) {
     title = title.slice(0, title.indexOf(": "));
   const task =
     str(input.prompt) ||
+    str(input.Prompt) ||
     str(response.prompt) ||
     (["subagenthandback", "spawn_agent", "send_message"].includes(name)
       ? str(input.message)
@@ -307,14 +313,15 @@ export function toolPresentation(tool: Tool) {
       if (key === "description" && value === suppliedTitle) return false;
       if (key === "skill" && inlineSkill) return false;
       if (key === "query" && value === inlineContext) return false;
-      if (command && ["command", "cmd"].includes(key)) return false;
+      if (command && ["command", "cmd", "CommandLine"].includes(key))
+        return false;
       if (cwd && key === "cwd") return false;
       if (reviewAction && key === "action") return false;
       if ((searchAction || openAction) && ["action", "query"].includes(key))
         return false;
-      if (path && ["file_path", "path", "offset", "limit"].includes(key))
+      if (path && ["file_path", "path", "Path", "offset", "limit"].includes(key))
         return false;
-      if (task && ["prompt", "message"].includes(key) && value === task)
+      if (task && ["prompt", "Prompt", "message"].includes(key) && value === task)
         return false;
       if (context && ["skill", "query"].includes(key) && value === context)
         return false;

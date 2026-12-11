@@ -86,8 +86,8 @@ export function Settings() {
 
         </div>
         <p className="section-description">
-          Connect Claude Code, OpenAI Codex, Grok Build, and OpenCode. Your existing logins stay with
-          each provider.
+          Connect Claude Code, OpenAI Codex, Grok Build, OpenCode, and Google Antigravity. Your
+          existing logins stay with each provider.
         </p>
         <Picker
           label="Agent connection"

@@ -971,7 +971,8 @@ a {
 }
 .provider-icon.codex,
 .provider-icon.grok,
-.provider-icon.opencode {
+.provider-icon.opencode,
+.provider-icon.antigravity {
   color: var(--foreground);
 }
 .home-footer {

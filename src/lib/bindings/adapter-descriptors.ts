@@ -2,6 +2,35 @@
 import type { AdapterDescriptor } from './AdapterDescriptor';
 import type { SupportedProviderId } from './SupportedProviderId';
 export const adapterDescriptors = {
+  "antigravity": {
+    "args": [
+      "acp"
+    ],
+    "color": "mint",
+    "command": "agy",
+    "controlLabels": [],
+    "id": "antigravity",
+    "installHint": "Install the Google Antigravity CLI (agy) from https://antigravity.google, then run agy acp --login",
+    "name": "Google Antigravity",
+    "nativeCommand": "agy",
+    "nativeHandoff": {
+      "reason": "Only exact provider/version round trips in this adapter may enable handoff",
+      "status": "unverified"
+    },
+    "nativePlanExtension": {
+      "reason": "Uses advertised ACP modes; no native plan extension required",
+      "status": "unsupported"
+    },
+    "planApproval": {
+      "reason": "Google Antigravity leaves Plan by switching the advertised Mode; it sends no plan approval request",
+      "status": "unsupported"
+    },
+    "transport": "acp_v1",
+    "workers": {
+      "kind": "unsupported",
+      "reason": "Google Antigravity does not publish structured worker session identities over ACP"
+    }
+  },
   "claude": {
     "args": [],
     "color": "peach",

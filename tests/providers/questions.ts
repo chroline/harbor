@@ -116,4 +116,35 @@ export const questionRequests: Record<string, Interaction> = {
       },
     },
   },
+  // Captured from Google Antigravity 1.5.23's ask_question tool over ACP.
+  antigravity: {
+    id: 0,
+    method: "elicitation/create",
+    params: {
+      mode: "form",
+      sessionId: "wire-root",
+      toolCallId: "question-tool",
+      message: "The agent has a question.",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: {
+            type: "string",
+            title: "What's your favorite color?",
+            oneOf: [
+              { const: "1", title: "Blue", description: "Calm and classic" },
+              { const: "2", title: "Green", description: "Fresh and natural" },
+              { const: "3", title: "Red", description: "Bold and energetic" },
+            ],
+          },
+          q1_other: {
+            type: "string",
+            title: "Other",
+            description:
+              "Optional free-form answer to: What's your favorite color?",
+          },
+        },
+      },
+    },
+  },
 };

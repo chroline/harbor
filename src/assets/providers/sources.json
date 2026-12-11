@@ -23,6 +23,12 @@
       "retrieved": "2026-11-16",
       "sha256": "b60bce4476ce81c772f78313e497b98f9489a67580fd89f39354b527241edbc6",
       "changes": "None. Displayed as an alpha mask at the requested icon size."
+    },
+    "antigravity": {
+      "url": "https://raw.githubusercontent.com/agentclientprotocol/registry/a3d294f480dee2e506a1c51f802455d4d49783a2/antigravity-acp/icon.svg",
+      "retrieved": "2026-12-03",
+      "sha256": "ef068db27db956dbf947b59a3e6d21e8aa170656c55ff04d0b66fa673ea852c1",
+      "changes": "None. Displayed as an alpha mask at the requested icon size."
     }
   }
 }

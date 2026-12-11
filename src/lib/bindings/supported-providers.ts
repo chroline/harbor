@@ -43,5 +43,16 @@ export const supportedProviders = [
     "nativeCommand": "opencode",
     "installHint": "Install OpenCode: curl -fsSL https://opencode.ai/install | bash; then run opencode auth login",
     "color": "mint"
+  },
+  {
+    "id": "antigravity",
+    "name": "Google Antigravity",
+    "command": "agy",
+    "args": [
+      "acp"
+    ],
+    "nativeCommand": "agy",
+    "installHint": "Install the Google Antigravity CLI (agy) from https://antigravity.google, then run agy acp --login",
+    "color": "mint"
   }
 ] satisfies (ProviderDefinition & { id: SupportedProviderId })[];

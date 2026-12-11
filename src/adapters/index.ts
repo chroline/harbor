@@ -1,10 +1,12 @@
 import type { SupportedProviderId } from "@/lib/bindings/SupportedProviderId";
 import type { AdapterRegistry, PlanReview } from "./contract";
+import { antigravity } from "./antigravity";
 import { claudeCode } from "./claude-code";
 import { codex } from "./codex";
 import { grokBuild } from "./grok-build";
 import { opencode } from "./opencode";
 export const adapters = {
+  antigravity,
   claude: claudeCode,
   codex,
   grok: grokBuild,

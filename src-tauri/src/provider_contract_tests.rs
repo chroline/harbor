@@ -24,7 +24,7 @@ fn fixture(id: &str, scenario: &str) -> ProviderDefinition {
 }
 #[tokio::test]
 async fn every_provider_diagnoses_auth_protocol_and_success_without_prompts() {
-    for id in ["codex", "claude", "grok", "opencode"] {
+    for id in ["codex", "claude", "grok", "opencode", "antigravity"] {
         for (scenario, expected) in [
             ("normal", ProbeStatus::Ready),
             ("auth", ProbeStatus::AuthenticationRequired),
@@ -62,7 +62,7 @@ async fn every_provider_diagnoses_auth_protocol_and_success_without_prompts() {
 }
 #[tokio::test]
 async fn every_provider_roundtrips_configuration_questions_permissions_and_history() {
-    for id in ["codex", "claude", "grok", "opencode"] {
+    for id in ["codex", "claude", "grok", "opencode", "antigravity"] {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().to_str().unwrap();
         let events = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
@@ -96,7 +96,7 @@ async fn every_provider_roundtrips_configuration_questions_permissions_and_histo
             &rpc,
             sid,
             &mut config,
-            &if matches!(id, "grok" | "opencode") {
+            &if matches!(id, "grok" | "opencode" | "antigravity") {
                 json!({"model":"deep"})
             } else {
                 json!({"model":"deep","fast-mode":true})
@@ -106,7 +106,9 @@ async fn every_provider_roundtrips_configuration_questions_permissions_and_histo
         .await
         .unwrap();
         assert_eq!(model_config::selections(&config)["model"], "deep");
-        if !matches!(id, "grok" | "opencode") {
+        if id == "antigravity" {
+            assert_eq!(model_config::selections(&config)["thought_level"], "high");
+        } else if !matches!(id, "grok" | "opencode") {
             assert_eq!(model_config::selections(&config)["fast-mode"], true);
             assert_eq!(model_config::selections(&config)["effort"], "high");
         }
@@ -117,7 +119,15 @@ async fn every_provider_roundtrips_configuration_questions_permissions_and_histo
             ),
             (
                 "question",
-                if id == "grok" { json!({"action":"accept","content":{"question_0":"backend"}}) } else if id == "opencode" { json!({"action":"accept","content":{"q0":"backend"}}) } else { json!({"action":"accept","content":{"scope":"backend"}}) },
+                if id == "grok" {
+                    json!({"action":"accept","content":{"question_0":"backend"}})
+                } else if id == "opencode" {
+                    json!({"action":"accept","content":{"q0":"backend"}})
+                } else if id == "antigravity" {
+                    json!({"action":"accept","content":{"q1":"1"}})
+                } else {
+                    json!({"action":"accept","content":{"scope":"backend"}})
+                },
             ),
         ] {
             let prompt = rpc.request(
@@ -200,6 +210,14 @@ async fn every_provider_roundtrips_configuration_questions_permissions_and_histo
             assert!(captured
                 .iter()
                 .any(|(kind, p)| !adapters::resolve(id).unwrap().worker_announcements(kind, p).is_empty()));
+        } else if id == "antigravity" {
+            assert!(matches!(
+                adapters::resolve(id).unwrap().descriptor().workers,
+                adapters::WorkerStrategy::Unsupported { .. }
+            ));
+            assert!(captured
+                .iter()
+                .all(|(kind, p)| adapters::resolve(id).unwrap().worker_announcements(kind, p).is_empty()));
         } else {
             assert!(captured
                 .iter()
@@ -217,7 +235,7 @@ async fn every_provider_roundtrips_configuration_questions_permissions_and_histo
 }
 #[tokio::test]
 async fn every_provider_cancels_pending_forms_and_rejects_crashed_turns() {
-    for id in ["codex", "claude", "grok", "opencode"] {
+    for id in ["codex", "claude", "grok", "opencode", "antigravity"] {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().to_str().unwrap();
         let rpc = Rpc::start(&fixture(id, "normal"), cwd, Arc::new(|_, _| {}))

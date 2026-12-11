@@ -12,13 +12,14 @@ export function run(provider) {
   let trace;
   // OpenCode advertises Build/Plan only as a `mode` config option, never as ACP modes.
   const opencode = provider === 'opencode';
-  const modeChoices = provider === 'grok' ? ['default', 'plan'] : provider === 'claude' ? ['default', 'acceptEdits', 'plan'] : opencode ? ['build', 'plan'] : ['read-only', 'workspace-write', 'agent'];
-  const defaultMode = provider === 'claude' ? 'default' : opencode ? 'build' : 'agent';
+  const antigravity = provider === 'antigravity';
+  const modeChoices = provider === 'grok' ? ['default', 'plan'] : provider === 'claude' ? ['default', 'acceptEdits', 'plan'] : antigravity ? ['default', 'accept-edits', 'auto', 'plan'] : opencode ? ['build', 'plan'] : ['read-only', 'workspace-write', 'agent'];
+  const defaultMode = provider === 'claude' || antigravity ? 'default' : opencode ? 'build' : 'agent';
   const modes = (currentModeId = defaultMode) => provider === 'grok' || opencode ? {} : {modes:{currentModeId, availableModes:modeChoices.map(id=>({id,name:id}))}};
   const options = (model = 'fast') => [
     { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value:'fast',name:'Fast' },{value:'deep',name:'Deep'}] },
-    ...(provider === 'grok' || opencode ? [] : [{ id:'effort',name:'Reasoning',category:'thought_level',type:'select',currentValue:model === 'fast' ? 'low' : 'high',options:(model === 'fast' ? ['low'] : ['high','max']).map(value => ({value,name:value})) }]),
-    ...(provider === 'grok' || opencode ? [] : [
+    ...(provider === 'grok' || opencode ? [] : [{ id: antigravity ? 'thought_level' : 'effort', name: antigravity ? 'Thinking Level' : 'Reasoning', category: 'thought_level', type: 'select', currentValue: model === 'fast' ? 'low' : 'high', options: (model === 'fast' ? ['low'] : ['high','max']).map(value => ({value,name:value})) }]),
+    ...(provider === 'grok' || opencode || antigravity ? [] : [
       { id:'fast-mode',name:'Fast mode',category:'model_config',type:'boolean',currentValue:false },
     ]),
     ...(provider === 'grok' ? [] : [
@@ -110,27 +111,34 @@ export function run(provider) {
               ? await request('_x.ai/ask_user_question',{sessionId:p.sessionId,toolCallId:'question-tool',mode:'default',questions:[{question:'Choose scope',multiSelect:null,options:[{label:'backend',description:'Backend'}]}]})
               : opencode
               ? await request('elicitation/create',{mode:'form',sessionId:p.sessionId,toolCallId:'question-tool',message:'Questions',requestedSchema:{type:'object',required:[],properties:{q0:{type:'string',title:'Scope',description:'Choose scope',oneOf:[{const:'backend',title:'backend',description:'Backend'}]},q0_custom:{type:'string',title:'Scope (other)',description:'Type your own answer'}}}})
+              : antigravity
+              ? await request('elicitation/create',{mode:'form',sessionId:p.sessionId,toolCallId:'question-tool',message:'The agent has a question.',requestedSchema:{type:'object',properties:{q1:{type:'string',title:'Choose scope',oneOf:[{const:'1',title:'backend'}]},q1_other:{type:'string',title:'Other',description:'Optional free-form answer to: Choose scope'}}}})
               : await request('elicitation/create',{mode:'form',sessionId:p.sessionId,message:'Choose scope',requestedSchema:{type:'object',required:['scope'],properties:{scope:{type:'string',oneOf:[{const:'backend',title:'Backend'}]}}}});
             if (provider==='grok' && result.outcome!=='cancelled' && (result.outcome!=='accepted' || result.answers?.['Choose scope']?.[0]!=='backend')) { fail('Invalid native question response'); break; }
             update(p.sessionId,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(result)}});
           }
           if (text==='worker') {
-            const child=`${provider}-child`;
-            await writeFile(join(session.cwd,`${child}.json`),JSON.stringify(['worker-original-context']));
-            if (provider==='codex') update(p.sessionId,{sessionUpdate:'subagent_spawned',subagentSessionId:child,name:'Scout',task:'Inspect'});
-            else if (provider==='claude') update(p.sessionId,{sessionUpdate:'subagent_update',sessionId:child,title:'Scout',state:{type:'working'}});
-            if (opencode) {
-              // OpenCode forwards child activity on the parent stream, tagged with the child session.
-              const meta={'opencode/child-session':{id:child,parentID:p.sessionId,depth:1,title:'Scout'}};
-              update(p.sessionId,{sessionUpdate:'tool_call_update',toolCallId:'spawn',status:'completed',rawInput:{agent:'explore',description:'Scout'},rawOutput:{metadata:{sessionID:child,status:'running'}}});
-              update(p.sessionId,{sessionUpdate:'tool_call',toolCallId:`${child}:read`,title:'Scout: read',kind:'read',status:'pending',_meta:meta});
-              update(p.sessionId,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'worker-original-context'},_meta:meta});
+            if (antigravity) {
+              update(p.sessionId,{sessionUpdate:'tool_call',toolCallId:'spawn',name:'invoke_subagent',kind:'other',status:'in_progress',title:'Run invoke_subagent',rawInput:{Prompt:'Inspect',Role:'Scout',TypeName:'research'}});
+              update(p.sessionId,{sessionUpdate:'tool_call_update',toolCallId:'spawn',name:'invoke_subagent',kind:'other',status:'completed',title:'Run invoke_subagent',rawInput:{Prompt:'Inspect',Role:'Scout',TypeName:'research'}});
+            } else {
+              const child=`${provider}-child`;
+              await writeFile(join(session.cwd,`${child}.json`),JSON.stringify(['worker-original-context']));
+              if (provider==='codex') update(p.sessionId,{sessionUpdate:'subagent_spawned',subagentSessionId:child,name:'Scout',task:'Inspect'});
+              else if (provider==='claude') update(p.sessionId,{sessionUpdate:'subagent_update',sessionId:child,title:'Scout',state:{type:'working'}});
+              if (opencode) {
+                // OpenCode forwards child activity on the parent stream, tagged with the child session.
+                const meta={'opencode/child-session':{id:child,parentID:p.sessionId,depth:1,title:'Scout'}};
+                update(p.sessionId,{sessionUpdate:'tool_call_update',toolCallId:'spawn',status:'completed',rawInput:{agent:'explore',description:'Scout'},rawOutput:{metadata:{sessionID:child,status:'running'}}});
+                update(p.sessionId,{sessionUpdate:'tool_call',toolCallId:`${child}:read`,title:'Scout: read',kind:'read',status:'pending',_meta:meta});
+                update(p.sessionId,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'worker-original-context'},_meta:meta});
+              }
+              else update(child,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'worker-original-context'}});
+              if (provider==='grok') update(p.sessionId,{sessionUpdate:'tool_call_update',toolCallId:'spawn',rawOutput:{type:'SubagentCompleted',subagent_id:child,resume_from_hint:child}});
+              else if (provider==='codex') update(p.sessionId,{sessionUpdate:'subagent_state_update',subagentSessionId:child,state:'idle'});
+              else if (opencode) update(p.sessionId,{sessionUpdate:'tool_call_update',toolCallId:'spawn',status:'completed',rawOutput:{metadata:{sessionID:child,status:'completed'}}});
+              else update(p.sessionId,{sessionUpdate:'subagent_update',sessionId:child,state:{type:'idle'}});
             }
-            else update(child,{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'worker-original-context'}});
-            if (provider==='grok') update(p.sessionId,{sessionUpdate:'tool_call_update',toolCallId:'spawn',rawOutput:{type:'SubagentCompleted',subagent_id:child,resume_from_hint:child}});
-            else if (provider==='codex') update(p.sessionId,{sessionUpdate:'subagent_state_update',subagentSessionId:child,state:'idle'});
-            else if (opencode) update(p.sessionId,{sessionUpdate:'tool_call_update',toolCallId:'spawn',status:'completed',rawOutput:{metadata:{sessionID:child,status:'completed'}}});
-            else update(p.sessionId,{sessionUpdate:'subagent_update',sessionId:child,state:{type:'idle'}});
           }
           const history=JSON.parse(await readFile(join(session.cwd,`${p.sessionId}.json`),'utf8'));
           const answer=text==='recall' ? history.join(' ') : `remembered:${text}`;

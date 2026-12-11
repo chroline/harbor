@@ -44,7 +44,9 @@ export function ToolGlyph({ kind, name }: { kind: string; name?: string }) {
   const namedIcon = (
     {
       write: FilePlus,
+      write_file: FilePlus,
       edit: Pencil,
+      edit_file: Pencil,
       multiedit: Pencil,
       skill: BookOpen,
       // Code Mode's JavaScript sandbox, not a shell command.
@@ -53,6 +55,7 @@ export function ToolGlyph({ kind, name }: { kind: string; name?: string }) {
       agent: Network,
       task: Network,
       subagent: Network,
+      invoke_subagent: Network,
       mcp__opencode__subagent: Network,
       subagenthandback: CornerDownLeft,
       taskoutput: CornerDownLeft,

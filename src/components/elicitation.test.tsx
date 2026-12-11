@@ -123,7 +123,7 @@ it("validates typed fields while preserving numeric defaults and secrets", () =>
     content: { count: 2, secret: "abcd" },
   });
 });
-it.each(["codex", "claude", "grok", "opencode"])(
+it.each(["codex", "claude", "grok", "opencode", "antigravity"])(
   "renders %s questions with visible choices and inline custom input",
   (provider) => {
     const onAnswer = vi.fn();
@@ -148,13 +148,17 @@ it.each(["codex", "claude", "grok", "opencode"])(
       target: { value: "Navy, specifically" },
     });
     fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
-    const field = { codex: "color", opencode: "q0" }[provider] ?? "question_0";
+    const field =
+      { codex: "color", opencode: "q0", antigravity: "q1" }[provider] ??
+      "question_0";
     const custom =
-      { codex: "color_note", opencode: "q0_custom" }[provider] ??
-      "question_0_custom";
+      { codex: "color_note", opencode: "q0_custom", antigravity: "q1_other" }[
+        provider
+      ] ?? "question_0_custom";
+    const expectedChoice = provider === "antigravity" ? "1" : "Blue";
     expect(onAnswer).toHaveBeenCalledWith({
       action: "accept",
-      content: { [field]: "Blue", [custom]: "Navy, specifically" },
+      content: { [field]: expectedChoice, [custom]: "Navy, specifically" },
     });
   },
 );

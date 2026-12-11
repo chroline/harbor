@@ -246,7 +246,12 @@ pub fn move_context(
 async fn runtime_version(provider: &ProviderDefinition) -> Option<String> {
     let id = require_provider(&provider.id).ok()?;
     // These CLIs serve ACP from the same binary as the native runtime.
-    if matches!(id, SupportedProviderId::Grok | SupportedProviderId::OpenCode) {
+    if matches!(
+        id,
+        SupportedProviderId::Grok
+            | SupportedProviderId::OpenCode
+            | SupportedProviderId::Antigravity
+    ) {
         return adapters::version(&provider.command, &["--version"]).await;
     }
     let override_key = if id == SupportedProviderId::Codex {

@@ -1,6 +1,6 @@
 # Provider adapters
 
-Harbor registers Claude Code (`claude`), OpenAI Codex (`codex`), Grok Build (`grok`), and OpenCode (`opencode`). Provider-specific behavior belongs in these directories:
+Harbor registers Claude Code (`claude`), OpenAI Codex (`codex`), Grok Build (`grok`), OpenCode (`opencode`), and Google Antigravity (`antigravity`). Provider-specific behavior belongs in these directories:
 
 | Integration | Backend | Frontend |
 | --- | --- | --- |
@@ -8,12 +8,13 @@ Harbor registers Claude Code (`claude`), OpenAI Codex (`codex`), Grok Build (`gr
 | OpenAI Codex | `src-tauri/src/adapters/codex/` | `src/adapters/codex/` |
 | Grok Build | `src-tauri/src/adapters/grok-build/` | `src/adapters/grok-build/` |
 | OpenCode | `src-tauri/src/adapters/opencode/` | `src/adapters/opencode/` |
+| Google Antigravity | `src-tauri/src/adapters/antigravity/` | `src/adapters/antigravity/` |
 
 ## Contracts and ownership
 
 `src-tauri/src/adapters/contract.rs` defines the required `Adapter` trait. It has no default methods: omitting a policy is a compiler error. Each integration supplies its descriptor, executable search paths, version arguments, client extensions, plan protocol, fork protocol, native resume arguments, terminal compatibility assessment, legacy update normalization, and native worker receipt conversion. Workers declare parent relay, direct attachment, or unsupported behavior. Unsupported hooks return `Capability::Unsupported { reason }`; descriptors distinguish implemented, unsupported, and unverified features. An implemented native plan extension still checks the installed version and arguments before activation.
 
-`ForkProtocol` accepts one request: the source session, its working directory, and any MCP servers. Codex, Claude Code, and OpenCode write ACP `session/fork` and read `sessionId`. The copy is active and can be prompted. Grok Build writes `x.ai/session/fork` (`sourceSessionId`, `sourceCwd`, `newCwd`, `sessionKind: fork`) and reads `newSessionId`. That call only copies the saved session, so the new id is inactive until the normal session open path runs. Grok rejects a request that includes MCP servers because its extension has no field for them.
+`ForkProtocol` accepts one request: the source session, its working directory, and any MCP servers. Codex, Claude Code, OpenCode, and Google Antigravity write ACP `session/fork` and read `sessionId`. The copy is active and can be prompted. Grok Build writes `x.ai/session/fork` (`sourceSessionId`, `sourceCwd`, `newCwd`, `sessionKind: fork`) and reads `newSessionId`. That call only copies the saved session, so the new id is inactive until the normal session open path runs. Grok rejects a request that includes MCP servers because its extension has no field for them.
 
 The shared transport owns stable ACP v1 initialization, requests, streaming, cancellation, process cleanup, and session identity checks. Model/mode discovery, authentication, attachments, ordinary permissions, and session new/load/resume use advertised ACP capabilities rather than separate implementations per provider. An adapter supplies only additional provider policies. Grok's native plan protocol and worker receipts are isolated under `grok-build/`; OpenCode's child-session routing is isolated under `opencode/`; Claude and Codex use their advertised ACP plan flows.
 

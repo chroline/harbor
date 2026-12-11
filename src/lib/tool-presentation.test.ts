@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   resultText,
+  toolActivityKind,
   toolActivityLabel,
   toolPresentation,
 } from "./tool-presentation";
@@ -343,4 +344,38 @@ it("labels skill and Code Mode execute rows with a verb", () => {
     toolActivityLabel(tool({ name: "execute", title: "execute", status }));
   expect(run("in_progress")).toBe("Running code");
   expect(run("completed")).toBe("Ran code");
+});
+
+it("normalizes Google Antigravity tool inputs and write_file activity kinds", () => {
+  expect(
+    toolActivityKind(
+      tool({
+        name: "write_file",
+        kind: "edit",
+        content: [{ type: "diff", path: "/repo/hello.txt", newText: "hello\n" }],
+      }),
+    ),
+  ).toBe("write");
+  const presented = toolPresentation(
+    tool({
+      name: "run_command",
+      kind: "execute",
+      status: "completed",
+      title: "echo hello",
+      rawInput: { CommandLine: "echo hello", WaitMsBeforeAsync: 5000 },
+    }),
+  );
+  expect(presented.command).toBe("echo hello");
+  expect(presented.parameters).toEqual({ WaitMsBeforeAsync: 5000 });
+  expect(
+    toolActivityLabel(
+      tool({
+        name: "run_command",
+        kind: "execute",
+        status: "completed",
+        title: "echo hello",
+        rawInput: { CommandLine: "echo hello" },
+      }),
+    ),
+  ).toBe("Ran echo hello");
 });

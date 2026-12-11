@@ -70,7 +70,7 @@ To repeat Plan acceptance, set `HARBOR_SMOKE_PROVIDER`, `HARBOR_SMOKE_COMMAND`, 
 
 ## Repeating live checks
 
-Set `HARBOR_SMOKE_PROVIDER` to one of `claude`, `codex`, `grok`, or `opencode`, `HARBOR_SMOKE_COMMAND` to its ACP executable, `HARBOR_SMOKE_ARGS` to a JSON argument array, and `HARBOR_SMOKE_WORKDIR` to an isolated repository. Run the ignored `live_tests::live_provider_smoke` test with:
+Set `HARBOR_SMOKE_PROVIDER` to one of `claude`, `codex`, `grok`, `opencode`, or `antigravity`, `HARBOR_SMOKE_COMMAND` to its ACP executable, `HARBOR_SMOKE_ARGS` to a JSON argument array, and `HARBOR_SMOKE_WORKDIR` to an isolated repository. Run the ignored `live_tests::live_provider_smoke` test with:
 
 - `HARBOR_SMOKE_CONNECT_ONLY=1 HARBOR_SMOKE_CONFIG_ROUNDTRIP=1` for no-prompt configuration discovery/change/restore.
 - `HARBOR_SMOKE_WORKER_ROUNDTRIP=1` for real worker continuation and original-context recall.
