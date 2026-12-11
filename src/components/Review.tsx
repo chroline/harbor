@@ -2,10 +2,19 @@ import {
   ThinkingIndicator,
   ThinkingIndicatorGlyph,
 } from "./ui/thinking-indicator";
-import { rem } from "@/lib/units";
+import { cssLengthToPixels, rem } from "@/lib/units";
 import { ActionList } from "./fluid";
 import { TabsSubtle, TabsSubtleItem } from "./ui/tabs-subtle";
 import { ScrollArea } from "./ui/scroll-area";
+import {
+  Banner,
+  BannerAction,
+  BannerActions,
+  BannerDescription,
+  BannerTitle,
+} from "./ui/banner";
+import { Button } from "./ui/button";
+import { Tooltip } from "./ui/tooltip";
 import { useEffect, useState, useRef, useMemo } from "react";
 import { filePatches } from "@/lib/file-diff";
 import { FileChange, FilePatchDiff } from "./FileDiff";
@@ -18,52 +27,95 @@ import {
   X,
 } from "@/lib/icons";
 import { call } from "../lib/api";
-import { IconButton } from "./shared";
 import { useStore } from "../lib/store";
 type ReviewData = { diff: string; files: string[]; status: string };
-export function Review({
-  sessionId,
-  onClose,
-}: {
-  sessionId: string;
-  onClose: () => void;
-}) {
+
+/** Two columns of code need this much room; narrower, Split is unavailable. */
+const SPLIT_MIN_WIDTH = "35rem";
+
+/** File name first, so a long directory truncates and the name stays readable. */
+function FileLabel({ path }: { path: string }) {
+  const cut = path.lastIndexOf("/");
+  return (
+    <span className="review-file-label" title={path}>
+      <span className="review-file-name">{path.slice(cut + 1)}</span>
+      {cut > 0 && (
+        <>
+          {" "}
+          <span className="review-file-dir">{path.slice(0, cut)}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+export function Review({ sessionId, onClose }: { sessionId: string; onClose?: () => void }) {
   const { setError } = useStore();
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    // Below this width the pane replaces the conversation, so focus follows it.
     const query = matchMedia("(max-width: 68.75rem)");
     const focusReview = () => {
-      if (query.matches)
-        panel.current
-          ?.querySelector<HTMLButtonElement>(
-            'button[aria-label="Close review"]',
-          )
-          ?.focus();
+      if (query.matches) panel.current?.focus({ preventScroll: true });
     };
     focusReview();
     query.addEventListener("change", focusReview);
     return () => query.removeEventListener("change", focusReview);
   }, []);
+  const [width, setWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const node = panel.current;
+    if (!node) return;
+    const observer = new ResizeObserver((entries) => {
+      const next = entries[0]?.contentRect.width;
+      if (next) setWidth(next);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const [data, setData] = useState<ReviewData | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [file, setFile] = useState("");
   const [text, setText] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [split, setSplit] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
   const patches = useMemo(() => filePatches(data?.diff ?? ""), [data?.diff]);
   const selectedPatch = patches.find((patch) => patch.filename === file);
   const selectedFile = useRef("");
+  const request = useRef(0);
+  const canSplit =
+    width === null || width >= cssLengthToPixels(SPLIT_MIN_WIDTH);
+  const sideBySide = split && canSplit;
   const refresh = async () => {
+    // Only the latest request may write; an older one can resolve late.
+    const id = ++request.current;
     setBusy(true);
+    setAnnouncement("Refreshing changes");
     try {
-      setData(await call<ReviewData>("get_review", { sessionId }));
+      const next = await call<ReviewData>("get_review", { sessionId });
+      if (request.current !== id) return;
+      setData(next);
+      setLoadError("");
+      setAnnouncement("Changes updated");
+      if (selectedFile.current && !next.files.includes(selectedFile.current)) {
+        selectedFile.current = "";
+        setFile("");
+      }
     } catch (e) {
-      setError(String(e));
+      if (request.current !== id) return;
+      setLoadError(String(e));
+      setAnnouncement("");
     } finally {
-      setBusy(false);
+      if (request.current === id) setBusy(false);
     }
   };
   useEffect(() => {
+    setData(null);
+    setLoadError("");
+    selectedFile.current = "";
+    setFile("");
     void refresh();
   }, [sessionId]);
   const select = async (path: string) => {
@@ -79,81 +131,143 @@ export function Review({
       if (selectedFile.current === path) setPreviewError(String(e));
     }
   };
-  return (
-    <aside ref={panel} className="review-pane">
-      <div className="panel-heading">
-        <span>
-          <FileCode2 size={rem(15)} /> Changes
+  const showAll = () => {
+    selectedFile.current = "";
+    setFile("");
+  };
+  const files = data?.files ?? [];
+  const body = (
+    <div ref={panel} className="review-body" tabIndex={-1} aria-busy={busy}>
+      <div className="review-toolbar">
+        {onClose && (
+          <Button size="icon-compact" variant="ghost" aria-label="Close review" onClick={onClose}>
+            <X size={rem(14)} />
+          </Button>
+        )}
+        <span className="sr-only" aria-live="polite">
+          {announcement}
         </span>
-        <div>
-          <IconButton label="Refresh changes" onClick={() => void refresh()}>
+        <Tooltip content="Refresh changes" side="left">
+          <Button
+            size="icon-compact"
+            variant="ghost"
+            aria-label="Refresh changes"
+            className="icon-button"
+            onClick={() => {
+              if (!busy) void refresh();
+            }}
+          >
             {busy ? (
-              <ThinkingIndicatorGlyph size={14} />
+              <ThinkingIndicatorGlyph size={rem(14)} />
             ) : (
               <RefreshCw size={rem(14)} />
             )}
-          </IconButton>
+          </Button>
+        </Tooltip>
+        {patches.length > 0 && (
           <TabsSubtle
-            selectedIndex={split ? 1 : 0}
+            size="compact"
+            selectedIndex={sideBySide ? 1 : 0}
             onSelect={(index) => {
-              setFile("");
+              if (index === 1 && !canSplit) return;
+              showAll();
               setSplit(index === 1);
             }}
             aria-label="Diff layout"
           >
             <TabsSubtleItem index={0} label="Unified" icon={Rows3} />
-            <TabsSubtleItem index={1} label="Split" icon={Columns2} />
+            {/* Stays focusable when unavailable so the reason can be read. */}
+            <TabsSubtleItem
+              index={1}
+              label="Split"
+              icon={Columns2}
+              aria-disabled={!canSplit || undefined}
+              title={
+                canSplit
+                  ? undefined
+                  : "Widen the sidebar to compare side by side"
+              }
+              className={canSplit ? undefined : "cursor-default opacity-50"}
+            />
           </TabsSubtle>
-          <IconButton label="Close review" onClick={onClose}>
-            <X size={rem(14)} />
-          </IconButton>
-        </div>
+        )}
       </div>
-      <ScrollArea className="review-file-scroll">
-        <ActionList
-          className="review-file-list"
-          items={[
-            {
-              id: "all",
-              content: (
-                <>
-                  All changes <span>{data?.files.length ?? 0}</span>
-                </>
-              ),
-              selected: !file,
-              onClick: () => setFile(""),
-            },
-            ...(data?.files ?? []).map((path) => ({
-              id: path,
-              content: (
-                <>
-                  <FileCode2 size={rem(14)} />
-                  <span>{path}</span>
-                </>
-              ),
-              selected: file === path,
-              onClick: () => void select(path),
-            })),
-          ]}
-        />
-      </ScrollArea>
+      {loadError && (
+        <Banner status="error" size="compact" className="review-alert">
+          <BannerTitle>
+            {data ? "Could not refresh changes" : "Could not load changes"}
+          </BannerTitle>
+          <BannerDescription>
+            {loadError}
+            {data && (
+              <>
+                <br />
+                Showing the last loaded changes.
+              </>
+            )}
+          </BannerDescription>
+          <BannerActions>
+            <BannerAction disabled={busy} onClick={() => void refresh()}>
+              Try again
+            </BannerAction>
+          </BannerActions>
+        </Banner>
+      )}
+      {files.length > 0 && (
+        <ScrollArea className="review-file-scroll">
+          <ActionList
+            className="review-file-list"
+            items={[
+              {
+                id: "all",
+                content: (
+                  <>
+                    All changes{" "}
+                    <span className="review-file-count">{files.length}</span>
+                  </>
+                ),
+                selected: !file,
+                onClick: showAll,
+              },
+              ...files.map((path) => ({
+                id: path,
+                content: (
+                  <>
+                    <FileCode2 size={rem(14)} />
+                    <FileLabel path={path} />
+                  </>
+                ),
+                selected: file === path,
+                onClick: () => void select(path),
+                // Every row carries the control so selecting a row does not
+                // remount its button and drop keyboard focus.
+                trailing: (
+                  <Tooltip content="Open in external editor" side="left">
+                    <Button
+                      size="icon-compact"
+                      variant="ghost"
+                      aria-label={`Open ${path} in external editor`}
+                      className="icon-button review-file-open"
+                      tabIndex={file === path ? 0 : -1}
+                      onClick={() =>
+                        void call("open_in_editor", { sessionId, path }).catch(
+                          (e) => setError(String(e)),
+                        )
+                      }
+                    >
+                      <ExternalLink size={rem(14)} />
+                    </Button>
+                  </Tooltip>
+                ),
+              })),
+            ]}
+          />
+        </ScrollArea>
+      )}
       {file ? (
         <div className="file-preview">
-          <div className="file-toolbar">
-            <span>{file}</span>
-            <IconButton
-              label="Open in external editor"
-              onClick={() =>
-                void call("open_in_editor", { sessionId, path: file }).catch(
-                  (e) => setError(String(e)),
-                )
-              }
-            >
-              <ExternalLink size={rem(14)} />
-            </IconButton>
-          </div>
           {selectedPatch ? (
-            <FilePatchDiff patch={selectedPatch} split={split} />
+            <FilePatchDiff patch={selectedPatch} split={sideBySide} expanded />
           ) : previewError ? (
             <p className="file-change-note" role="status">
               {previewError}
@@ -167,6 +281,7 @@ export function Review({
                   : undefined
               }
               after={text}
+              expanded
             />
           ) : (
             <ThinkingIndicator
@@ -179,7 +294,12 @@ export function Review({
         <div className="diff-view">
           {patches.length ? (
             patches.map((patch) => (
-              <FilePatchDiff key={patch.filename} patch={patch} split={split} />
+              <FilePatchDiff
+                key={patch.filename}
+                patch={patch}
+                split={sideBySide}
+                expanded
+              />
             ))
           ) : (
             <pre className="review-diff-source" dir="ltr" tabIndex={0}>
@@ -187,21 +307,26 @@ export function Review({
             </pre>
           )}
         </div>
-      ) : (
+      ) : data ? (
         <div className="empty-panel">
-          <FileCode2 size={rem(28)} />
           <h3>
-            {data?.files.length
+            {files.length
               ? "New files in this worktree"
               : "A clean starting point"}
           </h3>
           <p>
-            {data?.files.length
+            {files.length
               ? "Select a file to preview its contents."
               : "File changes will appear here as your agent works."}
           </p>
         </div>
+      ) : loadError ? null : (
+        <ThinkingIndicator
+          className="file-change-note"
+          label="Loading changes…"
+        />
       )}
-    </aside>
+    </div>
   );
+  return onClose ? <aside className="review-pane">{body}</aside> : body;
 }

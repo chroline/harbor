@@ -2010,6 +2010,34 @@ html.standalone {
   flex: 1;
   min-height: 0;
 }
+.review-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.review-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  padding: 0.5rem 0.5rem 0.25rem;
+  flex-shrink: 0;
+}
+.review-alert {
+  flex-shrink: 0;
+  /* The banner is full width by default; here it sits inside the card inset. */
+  width: auto;
+  margin: 0.25rem 0.5rem;
+  overflow-wrap: anywhere;
+}
+.review-toolbar > div {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
 .file-toolbar {
   display: flex;
   align-items: center;
@@ -3248,12 +3276,82 @@ html.transitioning *::after {
 .fluid-questionnaire .questionnaire-option > :first-child {
   margin-top: 0.125rem;
 }
+/* Short windows give the list less, so the diff below keeps room. */
 .review-file-scroll {
-  max-height: 13.75rem;
+  max-height: min(13.75rem, 30vh);
   flex-shrink: 0;
 }
 .review-file-scroll [data-slot="scroll-area-viewport"] {
-  max-height: 13.75rem;
+  max-height: min(13.75rem, 30vh);
+}
+/* Radix sizes its content as a table, which grows to the longest path and
+   pushes rows past the card. Rows should fit the column and truncate. */
+.review-file-scroll [data-slot="scroll-area-viewport"] > div {
+  display: block !important;
+  min-width: 0 !important;
+}
+.review-file-list {
+  padding-inline: 0.25rem;
+}
+.review-file-list .fluid-action-row {
+  gap: 0.5rem;
+  min-height: 1.75rem;
+  padding: 0.25rem 0.5rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.review-file-list .fluid-action-row > svg {
+  flex-shrink: 0;
+}
+/* Selection has its own fill; weight alone was too easy to miss. */
+.review-file-list .fluid-action-row[aria-current="true"] {
+  background: var(--active);
+  font-weight: 500;
+}
+/* Every file row ends in its open-in-editor control, selected or not. */
+.review-file-list .fluid-action-row-wrap > .fluid-action-row,
+.review-file-list .fluid-action-row-wrap[data-selected] > .fluid-action-row {
+  padding-inline-end: 2rem;
+}
+.review-file-count {
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+/* One line per file: the name stays whole and the directory gives way. */
+.review-file-list .review-file-label {
+  display: flex;
+  flex: 1;
+  gap: 0.375rem;
+  min-width: 0;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.review-file-name,
+.review-file-dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The name never shrinks while the directory has width left: any shrink at
+   all, even a fraction of a pixel, would put an ellipsis on it. */
+.review-file-name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  color: var(--foreground);
+}
+.review-file-dir {
+  flex: 0 1 auto;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.review-file-open {
+  opacity: 0;
+}
+.fluid-action-row-wrap:hover .review-file-open,
+.fluid-action-row-wrap[data-selected] .review-file-open,
+.review-file-open:focus-visible {
+  opacity: 1;
 }
 .panel-heading > div {
   min-width: 0;
