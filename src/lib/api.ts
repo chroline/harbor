@@ -30,4 +30,5 @@ export const browserBootstrap: Bootstrap = {
   worktrees: [],
   archives: [],
   settings: { theme: "dark", notifications: false },
+  linearConnected: false,
 };

@@ -56,6 +56,20 @@ pub enum CommandRequest {
     SaveSettings {
         settings: Value,
     },
+    GithubAccount,
+    LinearAccount,
+    SaveLinearKey {
+        key: String,
+    },
+    DisconnectLinear,
+    PullRequestForSession {
+        #[ts(rename = "sessionId")]
+        session_id: String,
+    },
+    MergePullRequest {
+        #[ts(rename = "sessionId")]
+        session_id: String,
+    },
     SetSidebarCollapsed {
         collapsed: bool,
         animate: bool,
@@ -478,6 +492,8 @@ pub struct Bootstrap {
     pub worktrees: Vec<WorktreeRecord>,
     pub archives: Vec<ArchiveRecord>,
     pub settings: Value,
+    // Whether a Linear API key is stored. The key itself stays in the credentials record.
+    pub linear_connected: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]

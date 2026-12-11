@@ -7,4 +7,4 @@ import type { SessionRecord } from "./SessionRecord";
 import type { Workspace } from "./Workspace";
 import type { WorktreeRecord } from "./WorktreeRecord";
 
-export type Bootstrap = { projects: Array<Project>, workspaces: Array<Workspace>, providers: Array<ProviderDefinition>, sessions: Array<SessionRecord>, worktrees: Array<WorktreeRecord>, archives: Array<ArchiveRecord>, settings: JsonValue, };
+export type Bootstrap = { projects: Array<Project>, workspaces: Array<Workspace>, providers: Array<ProviderDefinition>, sessions: Array<SessionRecord>, worktrees: Array<WorktreeRecord>, archives: Array<ArchiveRecord>, settings: JsonValue, linearConnected: boolean, };

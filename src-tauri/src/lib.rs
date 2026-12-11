@@ -17,6 +17,7 @@ mod message_images;
 pub mod adapters;
 mod operations;
 mod prompt_queue;
+mod pull_requests;
 mod providers;
 mod projects;
 mod project_delete;
@@ -71,6 +72,7 @@ pub struct AppState {
     title_generator: titles::Generator,
     generations: StdMutex<HashMap<String, String>>,
     operations: operations::Operations,
+    pull_requests: pull_requests::Cache,
     quitting: AtomicBool,
 }
 fn session_accepts_turn(session: &SessionRecord, wire_id: &str) -> bool {
@@ -228,6 +230,9 @@ impl AppState {
         let _ = self.app.emit("session-changed", &s);
         Ok(s)
     }
+    pub(crate) fn emit_pull_request(&self, snapshot: &pull_requests::PullRequestSnapshot) {
+        let _ = self.app.emit("pull-request-changed", snapshot);
+    }
     fn notify(&self, title: &str, body: &str) {
         let enabled = self
             .db
@@ -352,6 +357,7 @@ async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Bootstrap, 
             .db
             .get("settings", "app")
             .unwrap_or(json!({"theme":"dark","notifications":false})),
+        linear_connected: pull_requests::linear_connected(&state.db),
     })).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
@@ -2121,9 +2127,11 @@ pub fn run() {
                 title_generator: titles::Generator::default(),
                 generations: StdMutex::new(HashMap::new()),
                 operations: operations::Operations::default(),
+                pull_requests: pull_requests::Cache::default(),
                 quitting: AtomicBool::new(false),
             });
             app.manage(state.clone());
+            pull_requests::start_refresh(state.clone());
             #[cfg(debug_assertions)]
             project_agent_acceptance::start(state).map_err(std::io::Error::other)?;
             #[cfg(target_os = "macos")]
@@ -2226,6 +2234,12 @@ pub fn run() {
             save_workspace,
             save_provider,
             save_settings,
+            pull_requests::github_account,
+            pull_requests::linear_account,
+            pull_requests::save_linear_key,
+            pull_requests::disconnect_linear,
+            pull_requests::pull_request_for_session,
+            pull_requests::merge_pull_request,
             set_sidebar_collapsed,
             list_editors,
             probe_provider,

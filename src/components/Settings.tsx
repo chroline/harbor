@@ -1,14 +1,14 @@
 import { ThinkingIndicatorGlyph } from "./ui/thinking-indicator";
 import { rem } from "@/lib/units";
 import { RadioGroup, RadioItem } from "./ui/radio-group";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   isPermissionGranted,
   requestPermission,
 } from "@tauri-apps/plugin-notification";
 import { PlugZap } from "@/lib/icons";
 import { Button } from "./ui/button";
-import { Picker } from "./fluid";
+import { Field, Picker } from "./fluid";
 import { Switch } from "./ui/switch";
 import { providerGlyph } from "./shared";
 import { ProviderEditor } from "./ProviderEditor";
@@ -19,6 +19,182 @@ import { skylineCities, skylineCity } from "../lib/skyline-city";
 import { skylineTimesOfDay, skylineTimeOfDay } from "../lib/skyline-period";
 import { timeForTheme, useSkylineTheme } from "../lib/skyline-theme";
 import type { EditorChoice } from "../lib/bindings/EditorChoice";
+import type { GithubAccount } from "../lib/bindings/GithubAccount";
+import type { LinearAccount } from "../lib/bindings/LinearAccount";
+
+function errorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof error.message === "string"
+  )
+    return error.message;
+  return String(error);
+}
+
+function readGithub(value: unknown): GithubAccount | null {
+  if (!value || typeof value !== "object") return null;
+  const account = value as Partial<GithubAccount>;
+  if (typeof account.connected !== "boolean") return null;
+  return {
+    connected: account.connected,
+    login: typeof account.login === "string" && account.login ? account.login : null,
+    hint: typeof account.hint === "string" ? account.hint : null,
+  };
+}
+
+function readLinear(value: unknown): boolean | null {
+  if (!value || typeof value !== "object") return null;
+  const account = value as Partial<LinearAccount>;
+  return typeof account.connected === "boolean" ? account.connected : null;
+}
+
+function Connections() {
+  const { data, refresh, setError } = useStore();
+  const [github, setGithub] = useState<GithubAccount | null>(null);
+  const [linearConnected, setLinearConnected] = useState<boolean | null>(
+    typeof data.linearConnected === "boolean" ? data.linearConnected : null,
+  );
+  const [linearKey, setLinearKey] = useState("");
+  const [linearError, setLinearError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const accountRead = useRef(0);
+  const linearErrorId = useId();
+
+  useEffect(() => {
+    if (!desktop) return;
+    let active = true;
+    const read = accountRead.current;
+    void call<GithubAccount>("github_account")
+      .then((account) => {
+        const next = readGithub(account);
+        if (active && next) setGithub(next);
+      })
+      .catch((error) => {
+        if (active) setError(errorText(error));
+      });
+    void call<LinearAccount>("linear_account")
+      .then((account) => {
+        const connected = readLinear(account);
+        if (active && accountRead.current === read && connected !== null)
+          setLinearConnected(connected);
+      })
+      .catch((error) => {
+        if (active) setError(errorText(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [setError]);
+
+  const runLinear = async (action: "save" | "disconnect") => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    accountRead.current += 1;
+    setBusy(true);
+    setLinearError(null);
+    let changed = false;
+    try {
+      if (action === "save") {
+        await call("save_linear_key", { key: linearKey });
+        changed = true;
+        setLinearKey("");
+        setLinearConnected(true);
+      } else {
+        await call("disconnect_linear");
+        changed = true;
+        setLinearKey("");
+        setLinearConnected(false);
+      }
+      await refresh();
+    } catch (error) {
+      if (changed) setError(errorText(error));
+      else setLinearError(errorText(error));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+
+  const githubDetail = !desktop
+    ? "Open the desktop app to check the GitHub CLI."
+    : !github
+      ? "Checking GitHub…"
+      : github.connected
+        ? github.login
+          ? `Signed in as ${github.login}`
+          : "Signed in"
+        : (github.hint ?? "");
+  const linearDetail = !desktop
+    ? "Open the desktop app to save a Linear API key."
+    : linearConnected === null
+      ? "Checking Linear…"
+      : linearConnected
+        ? "A personal API key is saved on this Mac."
+        : "Personal API key. Harbor stores it on this Mac and leaves it out of settings.";
+
+  return (
+    <section className="settings-section">
+      <h2>Connections</h2>
+      <div className="setting-row">
+        <div>
+          <strong>GitHub</strong>
+          <p>{githubDetail}</p>
+        </div>
+      </div>
+      <div className="setting-row">
+        <div>
+          <strong>Linear</strong>
+          <p>{linearDetail}</p>
+          {linearError && (
+            <div id={linearErrorId} role="alert">
+              {linearError}
+            </div>
+          )}
+        </div>
+        {desktop && linearConnected === false && (
+          <form
+            className="settings-connection-actions"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void runLinear("save");
+            }}
+          >
+            <Field
+              aria-label="Linear API key"
+              aria-invalid={linearError ? true : undefined}
+              aria-describedby={linearError ? linearErrorId : undefined}
+              type="password"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              placeholder="Personal API key"
+              value={linearKey}
+              disabled={busy}
+              onValueChange={setLinearKey}
+            />
+            <Button type="submit" disabled={busy}>
+              Save
+            </Button>
+          </form>
+        )}
+        {desktop && linearConnected === true && (
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void runLinear("disconnect")}
+          >
+            Disconnect
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
 
 export function Settings() {
   const { data, refresh, setError } = useStore();
@@ -116,6 +292,7 @@ export function Settings() {
           />
         )}
       </section>
+      <Connections />
       <section className="settings-section">
         <h2>Appearance</h2>
         <div className="setting-row">

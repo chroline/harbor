@@ -50,6 +50,7 @@ const data: Bootstrap = {
     notifications: false,
     skylineTimeOfDay: skylineTimeOfDay(new URLSearchParams(location.search).get("skyline")),
   },
+  linearConnected: false,
 };
 if (showcase) populateShowcase(data);
 const archiveAlignment = new URLSearchParams(location.search).has("archive-alignment");

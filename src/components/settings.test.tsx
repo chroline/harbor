@@ -13,6 +13,7 @@ const mock = vi.hoisted(() => ({
   setError: vi.fn(),
   settings: { editor: "/Applications/Zed.app" } as Record<string, unknown>,
   providers: [] as ProviderDefinition[],
+  linearConnected: false,
   open: vi.fn(),
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mock.open }));
@@ -23,11 +24,37 @@ vi.mock("../lib/api", () => ({
 }));
 vi.mock("../lib/store", () => ({
   useStore: () => ({
-    data: { providers: mock.providers, settings: mock.settings },
+    data: {
+      providers: mock.providers,
+      settings: mock.settings,
+      linearConnected: mock.linearConnected,
+    },
     refresh: mock.refresh,
     setError: mock.setError,
   }),
 }));
+
+const editorChoices = [
+  { value: "/Applications/Zed.app", label: "Zed" },
+  { value: "/Applications/Local Editor.app", label: "Local Editor" },
+];
+
+function mockSettingsCommands(
+  github: { connected: boolean; login: string | null; hint: string | null } = {
+    connected: false,
+    login: null,
+    hint: "Run gh auth login.",
+  },
+  linearConnected = false,
+  extra?: (command: string, args: unknown) => unknown,
+) {
+  mock.call.mockImplementation(async (command: string, args?: unknown) => {
+    if (command === "list_editors") return editorChoices;
+    if (command === "github_account") return github;
+    if (command === "linear_account") return { connected: linearConnected };
+    return extra?.(command, args);
+  });
+}
 beforeAll(() => {
   window.matchMedia = vi.fn().mockReturnValue({
     matches: true,
@@ -51,16 +78,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   mock.settings = { editor: "/Applications/Zed.app" };
   mock.providers = [];
+  mock.linearConnected = false;
   mock.refresh.mockResolvedValue(undefined);
   mock.open.mockResolvedValue(null);
-  mock.call.mockImplementation(async (command: string) =>
-    command === "list_editors"
-      ? [
-          { value: "/Applications/Zed.app", label: "Zed" },
-          { value: "/Applications/Local Editor.app", label: "Local Editor" },
-        ]
-      : undefined,
-  );
+  mockSettingsCommands();
 });
 
 const grok: ProviderDefinition = {
@@ -267,11 +288,11 @@ it("saves Antigravity auto-approval as a launch argument and can turn it back of
   const antigravity = supportedProviders.find((provider) => provider.id === "antigravity")!;
   const launch = { ...antigravity, args: ["acp", "--sandbox"] };
   mock.providers = [launch, grok];
-  const defaultCall = mock.call.getMockImplementation();
-  mock.call.mockImplementation(async (command, args) => {
-    if (command !== "save_provider") return defaultCall?.(command, args);
-    const { provider } = args as { provider: ProviderDefinition };
-    mock.providers = [provider, grok];
+  mockSettingsCommands(undefined, false, (command, args) => {
+    if (command === "save_provider") {
+      const { provider } = args as { provider: ProviderDefinition };
+      mock.providers = [provider, grok];
+    }
   });
   const user = userEvent.setup();
   render(<Settings />);
@@ -334,4 +355,88 @@ it("keeps the provider draft and shows save failure in the form, then permits re
   await waitFor(() =>
     expect(screen.queryByRole("textbox", { name: "Executable" })).toBeNull(),
   );
+});
+
+it("shows the signed-in GitHub login and the gh hint when signed out", async () => {
+  mockSettingsCommands({ connected: true, login: "octocat", hint: null });
+  const { unmount } = render(<Settings />);
+  expect(await screen.findByText("Signed in as octocat")).toBeTruthy();
+  expect(screen.queryByText("Run gh auth login.")).toBeNull();
+  unmount();
+  mockSettingsCommands({
+    connected: false,
+    login: null,
+    hint: "Install the GitHub CLI (gh), then run gh auth login.",
+  });
+  render(<Settings />);
+  expect(
+    await screen.findByText(
+      "Install the GitHub CLI (gh), then run gh auth login.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Signed in as/)).toBeNull();
+});
+
+it("saves a Linear API key outside settings and disconnects it", async () => {
+  const user = userEvent.setup();
+  render(<Settings />);
+  const field = await screen.findByLabelText("Linear API key");
+  expect((field as HTMLInputElement).type).toBe("password");
+  await user.type(field, "lin_api_secretvalue");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(
+    await screen.findByRole("button", { name: "Disconnect" }),
+  ).toBeTruthy();
+  expect(mock.call).toHaveBeenCalledWith("save_linear_key", {
+    key: "lin_api_secretvalue",
+  });
+  expect(
+    mock.call.mock.calls.filter(([command]) => command === "save_settings"),
+  ).toEqual([]);
+  expect(screen.queryByDisplayValue("lin_api_secretvalue")).toBeNull();
+  expect(document.body.textContent).not.toContain("lin_api_secretvalue");
+  await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  expect(await screen.findByLabelText("Linear API key")).toHaveProperty(
+    "value",
+    "",
+  );
+  expect(mock.call).toHaveBeenCalledWith("disconnect_linear");
+  expect(mock.refresh).toHaveBeenCalled();
+});
+
+it("surfaces a blank Linear key rejected by the backend", async () => {
+  mockSettingsCommands(
+    { connected: false, login: null, hint: "Run gh auth login." },
+    false,
+    (command) => {
+      if (command === "save_linear_key") throw "Enter a Linear API key";
+    },
+  );
+  const user = userEvent.setup();
+  render(<Settings />);
+  await user.click(await screen.findByRole("button", { name: "Save" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Enter a Linear API key",
+  );
+  expect(mock.call).toHaveBeenCalledWith("save_linear_key", { key: "" });
+  expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
+  expect(
+    mock.call.mock.calls.filter(([command]) => command === "save_settings"),
+  ).toEqual([]);
+});
+
+it("reports Linear as connected from bootstrap without a key in settings", () => {
+  mock.linearConnected = true;
+  mock.settings = { editor: "/Applications/Zed.app", theme: "dark" };
+  mockSettingsCommands(
+    { connected: true, login: "octocat", hint: null },
+    true,
+  );
+  render(<Settings />);
+  expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  expect(screen.queryByLabelText("Linear API key")).toBeNull();
+  expect(mock.settings).toEqual({
+    editor: "/Applications/Zed.app",
+    theme: "dark",
+  });
 });

@@ -1198,6 +1198,22 @@ a {
   width: var(--settings-control-width, 18rem);
   flex-shrink: 0;
 }
+.settings-connection-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+.settings-connection-actions > :first-child {
+  width: var(--settings-control-width, 18rem);
+  min-width: 0;
+}
+.setting-row [role="alert"] {
+  color: var(--destructive);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  margin-top: 0.375rem;
+}
 .settings-footnote {
   display: flex;
   gap: 0.5625rem;
@@ -3075,12 +3091,15 @@ html.transitioning *::after {
 }
 @container (max-width: 30rem) {
   .setting-row:has(.harbor-picker),
-  .setting-row:has(.theme-choices) {
+  .setting-row:has(.theme-choices),
+  .setting-row:has(.settings-connection-actions) {
     flex-direction: column;
     align-items: stretch;
     gap: 0.75rem;
   }
-  .editor-setting.harbor-picker {
+  .editor-setting.harbor-picker,
+  .settings-connection-actions,
+  .settings-connection-actions > :first-child {
     width: 100%;
   }
 }

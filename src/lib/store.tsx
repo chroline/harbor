@@ -22,6 +22,7 @@ import type { Bootstrap } from "./bindings/Bootstrap";
 import type { SessionRecord } from "./bindings/SessionRecord";
 import type { SessionEvent } from "./bindings/SessionEvent";
 import type { RecentEvents } from "./bindings/RecentEvents";
+import type { PullRequestSnapshot } from "./bindings/PullRequestSnapshot";
 type Store = {
   data: Bootstrap;
   ready: boolean;
@@ -35,6 +36,9 @@ type Store = {
   setError: (error: string | null) => void;
   updateSession: (s: SessionRecord) => void;
   configuration: SessionConfiguration;
+  /** In-memory pull requests, keyed by session. Not written onto SessionRecord. */
+  pullRequests: Record<string, PullRequestSnapshot>;
+  rememberPullRequest: (snapshot: PullRequestSnapshot) => void;
 };
 const Context = createContext<Store | null>(null);
 export function StoreProvider({
@@ -55,6 +59,10 @@ export function StoreProvider({
   const hydrated = useRef(new Set<string>());
   const visible = useRef(new Set<string>());
   const [error, setError] = useState<string | null>(null);
+  const [pullRequests, setPullRequests] = useState<Record<string, PullRequestSnapshot>>({});
+  const rememberPullRequest = (snapshot: PullRequestSnapshot) => {
+    setPullRequests((current) => ({ ...current, [snapshot.sessionId]: snapshot }));
+  };
   const pending = useRef<SessionEvent[]>([]);
   const loading = useRef(new Set<string>());
   const live = useRef<Record<string, SessionEvent[]>>({});
@@ -200,6 +208,10 @@ export function StoreProvider({
             (payload: SessionRecord) => updateSession(payload),
           ],
           [
+            "pull-request-changed",
+            (payload: PullRequestSnapshot) => rememberPullRequest(payload),
+          ],
+          [
             "session-event",
             (payload: SessionEvent) => {
               pending.current.push(payload);
@@ -268,6 +280,8 @@ export function StoreProvider({
         setError,
         updateSession,
         configuration,
+        pullRequests,
+        rememberPullRequest,
       }}
     >
       {children}
