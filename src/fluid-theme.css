@@ -1,5 +1,5 @@
 /* Fluid Functionalism app/globals.css sections 1–2 and registry type-scale.
- * Only px → rem conversion at a 16px root. See docs/vendor/fluid-theme. */
+ * Adapted for Harbor's rem scale and flat surfaces. See docs/vendor/fluid-theme. */
 :root {
   color-scheme: light dark;
 }
@@ -8,7 +8,6 @@
 .light,
 .dark {
   /* ── Surfaces (8-level ladder) ──
-     The index still runs 1–8 so each step keeps its shadow recipe.
      The paints are Tailwind neutral, and only three of them: light is
      neutral-50 then white, dark is 900, then 800, then 700. */
   --surface-1: light-dark(var(--color-neutral-50), var(--color-neutral-900));
@@ -34,11 +33,8 @@
   --accent-foreground: light-dark(var(--color-neutral-900), var(--color-neutral-100));
   --selected: light-dark(var(--color-neutral-300), var(--color-neutral-600));
 
-  /* ── Borders ──
-     --border mixes from --foreground, so it tracks the theme automatically —
-     including inside nested forced scopes, where light-dark() re-resolves
-     --foreground before the mix happens. */
-  --border: color-mix(in oklab, var(--foreground) 12%, transparent);
+  /* ── Borders ── */
+  --border: var(--tint);
   --ring: light-dark(var(--color-neutral-200), var(--color-neutral-700));
   --input: light-dark(var(--color-neutral-200), var(--color-neutral-700));
 
@@ -79,142 +75,8 @@
   --tint: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.25));
   --tint-hover: light-dark(rgb(0 0 0 / 0.065), rgb(255 255 255 / 0.2));
 
-  /* ── Shadow recipes ──
-     Light: additive stacked drops, halving offsets (1/3/6/12/24/48/96 px).
-     Dark: inset highlight + inset ring + stacked drops (per CodePen).
-     Structurally different, so each ladder is written out once here and the
-     active --shadow-N is selected per theme in section 2.
-     --shadow-color is intentionally static: it is also consumed directly by
-     components (input-message edge drop) and has never varied by theme. */
-  --shadow-color: rgb(0 0 0 / 0.06);
-  --shadow-light-1: 0 0 0 0.0625rem var(--shadow-color);
-  --shadow-light-2:
-    0 0 0 0.0625rem var(--shadow-color),
-    0 0.0625rem 0.0625rem -0.03125rem var(--shadow-color);
-  --shadow-light-3:
-    0 0 0 0.0625rem var(--shadow-color),
-    0 0.0625rem 0.0625rem -0.03125rem var(--shadow-color),
-    0 0.1875rem 0.1875rem -0.09375rem var(--shadow-color);
-  --shadow-light-4:
-    0 0 0 0.0625rem var(--shadow-color),
-    0 0.0625rem 0.0625rem -0.03125rem var(--shadow-color),
-    0 0.1875rem 0.1875rem -0.09375rem var(--shadow-color),
-    0 0.375rem 0.375rem -0.1875rem var(--shadow-color);
-  --shadow-light-5:
-    0 0 0 0.0625rem var(--shadow-color),
-    0 0.0625rem 0.0625rem -0.03125rem var(--shadow-color),
-    0 0.1875rem 0.1875rem -0.09375rem var(--shadow-color),
-    0 0.375rem 0.375rem -0.1875rem var(--shadow-color),
-    0 0.75rem 0.75rem -0.375rem var(--shadow-color);
-  --shadow-light-6:
-    0 0 0 0.0625rem var(--shadow-color),
-    0 0.0625rem 0.0625rem -0.03125rem var(--shadow-color),
-    0 0.1875rem 0.1875rem -0.09375rem var(--shadow-color),
-    0 0.375rem 0.375rem -0.1875rem var(--shadow-color),
-    0 0.75rem 0.75rem -0.375rem var(--shadow-color),
-    0 1.5rem 1.5rem -0.75rem var(--shadow-color);
-  --shadow-light-7:
-    0 0 0 0.0625rem var(--shadow-color),
-    0 0.0625rem 0.0625rem -0.03125rem var(--shadow-color),
-    0 0.1875rem 0.1875rem -0.09375rem var(--shadow-color),
-    0 0.375rem 0.375rem -0.1875rem var(--shadow-color),
-    0 0.75rem 0.75rem -0.375rem var(--shadow-color),
-    0 1.5rem 1.5rem -0.75rem var(--shadow-color),
-    0 3rem 3rem -1.5rem var(--shadow-color);
-  --shadow-light-8:
-    0 0 0 0.0625rem var(--shadow-color),
-    0 0.0625rem 0.0625rem -0.03125rem var(--shadow-color),
-    0 0.1875rem 0.1875rem -0.09375rem var(--shadow-color),
-    0 0.375rem 0.375rem -0.1875rem var(--shadow-color),
-    0 0.75rem 0.75rem -0.375rem var(--shadow-color),
-    0 1.5rem 1.5rem -0.75rem var(--shadow-color),
-    0 3rem 3rem -1.5rem var(--shadow-color),
-    0 6rem 6rem -3rem var(--shadow-color);
-  /* Surface-2/3 with the hairline moved INSIDE the box — for cards whose
-     border must stay within their own edge (the sidebar's stacked footer
-     callouts). Dark's recipes already draw their ring inset, so the dark
-     scopes alias --shadow-dark-2/3 directly. */
-  --shadow-light-2-inset:
-    inset 0 0 0 0.0625rem var(--shadow-color),
-    0 0.0625rem 0.0625rem -0.03125rem var(--shadow-color);
-  --shadow-light-3-inset:
-    inset 0 0 0 0.0625rem var(--shadow-color),
-    0 0.0625rem 0.0625rem -0.03125rem var(--shadow-color),
-    0 0.1875rem 0.1875rem -0.09375rem var(--shadow-color);
-
-  --dm-hi-base: rgba(255, 255, 255, 0.01);
-  --dm-hi-mid: rgba(255, 255, 255, 0.02);
-  --dm-hi-high: rgba(255, 255, 255, 0.04);
-  --dm-hi-peak: rgba(255, 255, 255, 0.06);
-  --dm-ring-base: rgba(255, 255, 255, 0.02);
-  --dm-ring-mid: rgba(255, 255, 255, 0.04);
-  --dm-ring-high: rgba(255, 255, 255, 0.06);
-  --dm-drop: rgba(0, 0, 0, 0.18);
-  --shadow-dark-1: inset 0 0 0 0.0625rem var(--dm-ring-base);
-  --shadow-dark-2:
-    inset 0 0.0625rem 0 0 var(--dm-hi-base),
-    inset 0 0 0 0.0625rem var(--dm-ring-base),
-    0 0.0625rem 0.0625rem -0.03125rem var(--dm-drop);
-  --shadow-dark-3:
-    inset 0 0.0625rem 0 0 var(--dm-hi-mid),
-    inset 0 0 0 0.0625rem var(--dm-ring-base),
-    0 0 0 0.0625rem rgba(0, 0, 0, 0.12),
-    0 0.0625rem 0.0625rem -0.03125rem var(--dm-drop),
-    0 0.1875rem 0.1875rem -0.09375rem var(--dm-drop);
-  --shadow-dark-4:
-    inset 0 0.0625rem 0 0 var(--dm-hi-mid),
-    inset 0 0 0 0.0625rem var(--dm-ring-mid),
-    0 0 0 0.0625rem rgba(0, 0, 0, 0.14),
-    0 0.0625rem 0.0625rem -0.03125rem var(--dm-drop),
-    0 0.1875rem 0.1875rem -0.09375rem var(--dm-drop),
-    0 0.375rem 0.375rem -0.1875rem var(--dm-drop);
-  --shadow-dark-5:
-    inset 0 0.0625rem 0 0 var(--dm-hi-high),
-    inset 0 0 0 0.0625rem var(--dm-ring-mid),
-    0 0 0 0.0625rem rgba(0, 0, 0, 0.16),
-    0 0.0625rem 0.0625rem -0.03125rem var(--dm-drop),
-    0 0.1875rem 0.1875rem -0.09375rem var(--dm-drop),
-    0 0.375rem 0.375rem -0.1875rem var(--dm-drop),
-    0 0.75rem 0.75rem -0.375rem var(--dm-drop);
-  --shadow-dark-6:
-    inset 0 0.0625rem 0 0 var(--dm-hi-high),
-    inset 0 0 0 0.0625rem var(--dm-ring-high),
-    0 0 0 0.0625rem rgba(0, 0, 0, 0.18),
-    0 0.0625rem 0.0625rem -0.03125rem var(--dm-drop),
-    0 0.1875rem 0.1875rem -0.09375rem var(--dm-drop),
-    0 0.375rem 0.375rem -0.1875rem var(--dm-drop),
-    0 0.75rem 0.75rem -0.375rem var(--dm-drop),
-    0 1.5rem 1.5rem -0.75rem var(--dm-drop);
-  --shadow-dark-7:
-    inset 0 0.0625rem 0 0 var(--dm-hi-peak),
-    inset 0 0 0 0.0625rem var(--dm-ring-high),
-    0 0 0 0.0625rem rgba(0, 0, 0, 0.2),
-    0 0.0625rem 0.0625rem -0.03125rem var(--dm-drop),
-    0 0.1875rem 0.1875rem -0.09375rem var(--dm-drop),
-    0 0.375rem 0.375rem -0.1875rem var(--dm-drop),
-    0 0.75rem 0.75rem -0.375rem var(--dm-drop),
-    0 1.5rem 1.5rem -0.75rem var(--dm-drop), 0 3rem 3rem -1.5rem var(--dm-drop);
-  --shadow-dark-8:
-    inset 0 0.0625rem 0 0 var(--dm-hi-peak),
-    inset 0 0 0 0.0625rem var(--dm-ring-high),
-    0 0 0 0.0625rem rgba(0, 0, 0, 0.22),
-    0 0.0625rem 0.0625rem -0.03125rem var(--dm-drop),
-    0 0.1875rem 0.1875rem -0.09375rem var(--dm-drop),
-    0 0.375rem 0.375rem -0.1875rem var(--dm-drop),
-    0 0.75rem 0.75rem -0.375rem var(--dm-drop),
-    0 1.5rem 1.5rem -0.75rem var(--dm-drop), 0 3rem 3rem -1.5rem var(--dm-drop),
-    0 6rem 6rem -3rem var(--dm-drop);
-
-  --shadow-1: var(--shadow-light-1);
-  --shadow-2: var(--shadow-light-2);
-  --shadow-3: var(--shadow-light-3);
-  --shadow-4: var(--shadow-light-4);
-  --shadow-5: var(--shadow-light-5);
-  --shadow-6: var(--shadow-light-6);
-  --shadow-7: var(--shadow-light-7);
-  --shadow-8: var(--shadow-light-8);
-  --shadow-2-inset: var(--shadow-light-2-inset);
-  --shadow-3-inset: var(--shadow-light-3-inset);
+  /* A hairline separates overlapping surfaces without adding depth or changing layout. */
+  --surface-edge: 0 0 0 0.0625rem var(--border);
 }
 
 /* ============================================================================
@@ -222,54 +84,23 @@
    ----------------------------------------------------------------------------
    `color-scheme` is what flips every light-dark() token above; the classes
    work on <html> (ThemeProvider) and on any subtree (forced-theme previews).
-   The only values that need manual switching are the --overlay triplet and
-   the shadow recipe selection — see the section-1 note.
+   The --overlay triplet switches separately.
 ============================================================================ */
 
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
     --overlay: 255 255 255;
-    --shadow-1: var(--shadow-dark-1);
-    --shadow-2: var(--shadow-dark-2);
-    --shadow-3: var(--shadow-dark-3);
-    --shadow-4: var(--shadow-dark-4);
-    --shadow-5: var(--shadow-dark-5);
-    --shadow-6: var(--shadow-dark-6);
-    --shadow-7: var(--shadow-dark-7);
-    --shadow-8: var(--shadow-dark-8);
-    --shadow-2-inset: var(--shadow-dark-2);
-    --shadow-3-inset: var(--shadow-dark-3);
   }
 }
 
 .light {
   color-scheme: light;
   --overlay: 0 0 0;
-  --shadow-2-inset: var(--shadow-light-2-inset);
-  --shadow-3-inset: var(--shadow-light-3-inset);
-  --shadow-1: var(--shadow-light-1);
-  --shadow-2: var(--shadow-light-2);
-  --shadow-3: var(--shadow-light-3);
-  --shadow-4: var(--shadow-light-4);
-  --shadow-5: var(--shadow-light-5);
-  --shadow-6: var(--shadow-light-6);
-  --shadow-7: var(--shadow-light-7);
-  --shadow-8: var(--shadow-light-8);
 }
 
 .dark {
   color-scheme: dark;
   --overlay: 255 255 255;
-  --shadow-2-inset: var(--shadow-dark-2);
-  --shadow-3-inset: var(--shadow-dark-3);
-  --shadow-1: var(--shadow-dark-1);
-  --shadow-2: var(--shadow-dark-2);
-  --shadow-3: var(--shadow-dark-3);
-  --shadow-4: var(--shadow-dark-4);
-  --shadow-5: var(--shadow-dark-5);
-  --shadow-6: var(--shadow-dark-6);
-  --shadow-7: var(--shadow-dark-7);
-  --shadow-8: var(--shadow-dark-8);
 }
 
 :root {

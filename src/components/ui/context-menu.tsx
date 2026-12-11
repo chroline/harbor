@@ -160,7 +160,7 @@ function ContextMenuSubContent({
   return (
     <ContextMenuContent
       data-slot="context-menu-sub-content"
-      className="cn-menu-target cn-menu-translucent shadow-lg"
+      className="cn-menu-target cn-menu-translucent"
       side="right"
       {...props}
     />

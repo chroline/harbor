@@ -5,20 +5,12 @@
   --ui-tsc-text: rgba(0, 0, 0, 0.61);
   --ui-tsc-icon: rgba(0, 0, 0, 0.447);
   --ui-tsc-faint: rgba(0, 0, 0, 0.27);
-  --ui-tsc-hairline: rgba(0, 0, 0, 0.1);
   --ui-tsc-success: #1a9a52;
   --ui-tsc-danger: #e5484d;
   --ui-tsc-accent: rgba(0, 96, 226, 0.765);
   --ui-tsc-focus: rgba(0, 96, 226, 0.35);
-  --ui-tsc-shadow:
-    0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1),
-    0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-tsc-shadow-hover:
-    0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 1px 1px -1px rgba(0, 0, 0, 0.12),
-    0 1px 3px 0 rgba(0, 0, 0, 0.07);
-  --ui-tsc-shadow-float:
-    0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 1px -1px rgba(0, 0, 0, 0.1),
-    0 1px 2px 0 rgba(0, 0, 0, 0.05), 0 10px 24px -10px rgba(0, 0, 0, 0.14);
+  --ui-tsc-edge: 0 0 0 0.5px var(--border);
+  --ui-tsc-edge-hover: 0 0 0 0.5px var(--tint-hover);
   --ui-tsc-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --ui-tsc-width: 356px;
   --ui-tsc-offset: 24px;
@@ -147,7 +139,7 @@
   overflow: hidden;
   border-radius: 10px;
   background: var(--ui-tsc-card);
-  box-shadow: var(--ui-tsc-shadow-float);
+  box-shadow: var(--ui-tsc-edge);
 }
 .ui-tsc__toast:focus-visible .ui-tsc__card {
   outline: 2px solid var(--ui-tsc-focus);
@@ -257,7 +249,7 @@
 }
 :where(.ui-tsc) .ui-tsc__action {
   background: var(--ui-tsc-card);
-  box-shadow: var(--ui-tsc-shadow);
+  box-shadow: var(--ui-tsc-edge);
   color: var(--ui-tsc-strong);
 }
 .ui-tsc__action {
@@ -272,7 +264,7 @@
   white-space: nowrap;
 }
 .ui-tsc__action:hover {
-  box-shadow: var(--ui-tsc-shadow-hover);
+  box-shadow: var(--ui-tsc-edge-hover);
 }
 .ui-tsc__action:active {
   transform: scale(0.97);
@@ -297,7 +289,7 @@
 }
 :where(.ui-tsc) .ui-tsc__close {
   background: var(--ui-tsc-card);
-  box-shadow: var(--ui-tsc-shadow);
+  box-shadow: var(--ui-tsc-edge);
   color: var(--ui-tsc-icon);
 }
 .ui-tsc__close::before {
@@ -307,7 +299,7 @@
 }
 .ui-tsc__close:hover {
   color: var(--ui-tsc-ink);
-  box-shadow: var(--ui-tsc-shadow-hover);
+  box-shadow: var(--ui-tsc-edge-hover);
 }
 .ui-tsc__toast:not([data-behind]):hover .ui-tsc__close,
 .ui-tsc__toast:not([data-behind]):focus-within .ui-tsc__close {
@@ -324,7 +316,7 @@
   right: 12px;
   bottom: 0;
   height: 1px;
-  background: var(--ui-tsc-hairline);
+  background: var(--border);
   transform-origin: left;
   animation-name: ui-tsc-timer;
   animation-timing-function: linear;
@@ -444,18 +436,10 @@
   --ui-tsc-text: rgba(255, 255, 255, 0.62);
   --ui-tsc-icon: rgba(255, 255, 255, 0.46);
   --ui-tsc-faint: rgba(255, 255, 255, 0.3);
-  --ui-tsc-hairline: rgba(255, 255, 255, 0.14);
   --ui-tsc-success: #3ec27a;
   --ui-tsc-danger: #ff6369;
   --ui-tsc-accent: #4d8dff;
   --ui-tsc-focus: rgba(77, 141, 255, 0.5);
-  --ui-tsc-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-tsc-shadow-hover:
-    0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-tsc-shadow-float:
-    0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4),
-    0 12px 28px -10px rgba(0, 0, 0, 0.6);
 }
 :where(.dark, [data-theme="dark"]) .ui-tsc .ui-tsc__action {
   background: rgba(255, 255, 255, 0.06);

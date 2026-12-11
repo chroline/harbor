@@ -323,7 +323,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             // The off fill is --accent, which disappears on the window canvas.
             boxShadow: checked
               ? undefined
-              : "inset 0 0 0 0.0625rem color-mix(in srgb, var(--foreground) 22%, transparent)",
+              : "inset 0 0 0 0.0625rem var(--border)",
           }}
           // The primitive toggles through onCheckedChange; stopping the click
           // here keeps the row's onClick from toggling a second time.
@@ -335,7 +335,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             <motion.span
               // Pinned to the top-left and placed only by the x and y transforms;
               // width and height carry the hover and press shapes.
-              className="absolute top-0 left-0 block rounded-full bg-white shadow-sm"
+              className="absolute top-0 left-0 block rounded-full bg-white"
               initial={false}
               style={{ x: motionX }}
               animate={{

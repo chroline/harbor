@@ -826,7 +826,7 @@ export default function App() {
           </div>
           <SidebarTrigger size="icon-compact" />
           <IconButton label="Search · ⌘ K" onClick={() => setSearch(true)}>
-            <Search size={rem(18)} />
+            <Search size={rem(16)} />
           </IconButton>
         </div>
         <ChromeSidebarTrack />

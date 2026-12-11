@@ -36,10 +36,7 @@
   border-radius: 6px;
   color: var(--muted-foreground);
   --plan-icon-fill: var(--surface-3);
-  --plan-icon-lip: light-dark(#ffffffb3, transparent);
-  --plan-icon-shade: light-dark(#0000000a, transparent);
   --plan-icon-edge: var(--border);
-  --plan-icon-contact: light-dark(#00000008, transparent);
 }
 .harbor-agent-card-icon::before {
   content: "";
@@ -49,13 +46,7 @@
   pointer-events: none;
   border-radius: inherit;
   background: var(--plan-icon-fill);
-  box-shadow:
-    inset 0 1px 0 var(--plan-icon-lip),
-    inset 0 -1px 0 var(--plan-icon-shade),
-    0 0 0 1px var(--plan-icon-edge),
-    0 0.5px 0.5px var(--plan-icon-contact),
-    0 1px 1px -0.5px var(--plan-icon-contact),
-    0 2px 2px -1px var(--plan-icon-contact);
+  box-shadow: 0 0 0 1px var(--plan-icon-edge);
 }
 .harbor-agent-card-icon svg {
   width: 16px;
@@ -65,7 +56,7 @@
   margin-top: 16px;
   border-radius: 14px;
   background: var(--background);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 45%, transparent);
+  box-shadow: inset 0 0 0 1px var(--border);
   padding: 12px;
 }
 .harbor-agent-card-footer {

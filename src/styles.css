@@ -55,14 +55,14 @@
   --color-surface-6: var(--surface-6);
   --color-surface-7: var(--surface-7);
   --color-surface-8: var(--surface-8);
-  --shadow-surface-1: var(--shadow-1);
-  --shadow-surface-2: var(--shadow-2);
-  --shadow-surface-3: var(--shadow-3);
-  --shadow-surface-4: var(--shadow-4);
-  --shadow-surface-5: var(--shadow-5);
-  --shadow-surface-6: var(--shadow-6);
-  --shadow-surface-7: var(--shadow-7);
-  --shadow-surface-8: var(--shadow-8);
+  --shadow-surface-1: var(--surface-edge);
+  --shadow-surface-2: var(--surface-edge);
+  --shadow-surface-3: var(--surface-edge);
+  --shadow-surface-4: var(--surface-edge);
+  --shadow-surface-5: var(--surface-edge);
+  --shadow-surface-6: var(--surface-edge);
+  --shadow-surface-7: var(--surface-edge);
+  --shadow-surface-8: var(--surface-edge);
   --text-display: var(--fs-display);
   --text-display--line-height: var(--lh-display);
   --text-title: var(--fs-title);
@@ -75,14 +75,6 @@
   --text-caption--line-height: var(--lh-caption);
   --text-micro: var(--fs-micro);
   --text-micro--line-height: var(--lh-micro);
-  --color-dm-drop: var(--dm-drop);
-  --color-dm-ring-high: var(--dm-ring-high);
-  --color-dm-ring-mid: var(--dm-ring-mid);
-  --color-dm-ring-base: var(--dm-ring-base);
-  --color-dm-hi-peak: var(--dm-hi-peak);
-  --color-dm-hi-high: var(--dm-hi-high);
-  --color-dm-hi-mid: var(--dm-hi-mid);
-  --color-dm-hi-base: var(--dm-hi-base);
   --color-warning: var(--warning);
   --color-success: var(--success);
   --color-info: var(--info);
@@ -110,15 +102,6 @@
   --fs-display-compact: var(--fs-display-compact);
   --lh-display: var(--lh-display);
   --fs-display: var(--fs-display);
-  --shadow-8: var(--shadow-8);
-  --shadow-7: var(--shadow-7);
-  --shadow-6: var(--shadow-6);
-  --shadow-5: var(--shadow-5);
-  --shadow-4: var(--shadow-4);
-  --shadow-3: var(--shadow-3);
-  --shadow-2: var(--shadow-2);
-  --shadow-1: var(--shadow-1);
-  --color-shadow-color: var(--shadow-color);
   --color-tint-hover: var(--tint-hover);
   --color-tint: var(--tint);
   --color-focus-ring: var(--focus-ring);
@@ -170,7 +153,12 @@
 .dark {
   --cursor-bg-chrome: light-dark(var(--color-neutral-50), var(--color-neutral-900));
   --cursor-bg-sidebar: light-dark(var(--color-neutral-100), var(--color-neutral-900));
-  --window-root-wash: light-dark(rgb(255 255 255 / 60%), rgb(0 0 0 / 60%));
+  /* Cursor's Agents window chat surface: its `chrome` color at 84% (light) and
+     72% (dark) over the native vibrancy (cursor-core-themes.ts, cursor-surfaces.ts). */
+  --window-root-wash: light-dark(
+    color-mix(in srgb, oklch(0.9911 0 0) 84%, transparent),
+    color-mix(in srgb, oklch(0.191 0 0) 72%, transparent)
+  );
   --window-tint: light-dark(
     color-mix(in srgb, var(--cursor-bg-sidebar) 42%, transparent),
     color-mix(in srgb, var(--cursor-bg-sidebar) 36%, transparent)
@@ -182,8 +170,7 @@
   );
   --shell-card: var(--frame-background);
   --shell-card-backdrop-filter: blur(16px) saturate(1.2);
-  --chat-text-size: 0.875rem;
-  --shell-card-shadow: var(--shadow-3);
+  --shell-card-shadow: var(--surface-edge);
   --chrome-solid: light-dark(var(--color-neutral-100), var(--color-neutral-900));
   --glass-chat-backdrop:
     linear-gradient(var(--shell-card), var(--shell-card)),
@@ -203,13 +190,14 @@
   --divider: var(--border);
   --panel: var(--surface-2);
   --soft-accent: var(--hover);
-  --shadow: var(--shadow-3);
   --dim: var(--muted-foreground);
   --primary: var(--foreground);
   --primary-foreground: var(--background);
   --secondary: var(--muted);
   --popover: var(--surface-3);
   --composer-background: var(--surface-2);
+  --chat-text-size: 0.875rem;
+  --harbor-toolbar-icon-size: 1.125rem;
   --link-color: light-dark(#2672d6, #80b5ff);
   font-family: var(--font-sans);
   font-size: 1rem;
@@ -275,7 +263,7 @@ select {
   appearance: none;
   background: var(--secondary);
   color: var(--foreground);
-  border: 0.0625rem solid var(--input);
+  border: 0.0625rem solid var(--border);
   border-radius: var(--radius-lg);
   padding: 0.5rem 1.75rem 0.5rem 0.625rem;
   max-width: 100%;
@@ -364,7 +352,7 @@ a {
   font-weight: 400;
 }
 .field-label textarea {
-  border: 0.0625rem solid var(--input);
+  border: 0.0625rem solid var(--border);
   border-radius: var(--radius-lg);
   background: transparent;
   padding: 0.625rem;
@@ -598,14 +586,14 @@ a {
   padding-left: 0.125rem;
   margin-right: 0.25rem;
 }
-/* Fullscreen hides the lights until the menu bar is shown. The 18px glyph
+/* Fullscreen hides the lights until the menu bar is shown. The 16px glyph
    is centered in a 32px button, so pull that centering back and line the
    ink up with the sidebar row icons. */
 .app-shell[data-fullscreen] {
   --topbar-pinned-width: 5.0625rem;
 }
 .app-shell[data-fullscreen] .topbar-pinned {
-  padding-left: calc(var(--shell-card-inset) + 0.4375rem);
+  padding-left: calc(var(--shell-card-inset) + 0.375rem);
 }
 .app-shell[data-fullscreen] .topbar-pinned .window-controls {
   display: none;
@@ -618,8 +606,8 @@ a {
 }
 .topbar-pinned .icon-button svg,
 .topbar-pinned [data-sidebar="trigger"] svg {
-  width: 1.125rem;
-  height: 1.125rem;
+  width: 1rem;
+  height: 1rem;
 }
 .topbar button {
   height: 2rem;
@@ -638,8 +626,8 @@ a {
   position: static;
 }
 .topbar button svg {
-  width: 1.125rem;
-  height: 1.125rem;
+  width: var(--harbor-toolbar-icon-size);
+  height: var(--harbor-toolbar-icon-size);
 }
 .topbar-left {
   container: sidebar-chrome / inline-size;
@@ -2584,7 +2572,6 @@ html.standalone {
     bottom: 0;
     width: 55%;
     z-index: 10;
-    box-shadow: -1.25rem 0 2.5rem #0002;
   }
 }
 @media (max-width: 40rem) {
@@ -3253,8 +3240,6 @@ html.transitioning *::after {
     border-radius: 0.25rem;
     border: 0.0625rem solid
       var(--border, color-mix(in oklab, currentColor 14%, transparent));
-    box-shadow: 0 0.0625rem 0
-      var(--border, color-mix(in oklab, currentColor 14%, transparent));
   }
   :where(.typeset :is(h1, h2, h3, h4, h5, h6) :is(code, kbd)):not(
     :where(.typeset .not-typeset, .typeset .not-typeset *)
@@ -3380,6 +3365,7 @@ html.transitioning *::after {
   pointer-events: none;
 }
 .app-shell.sidebar-collapsed .harbor-sidebar-handle {
+  visibility: hidden;
   width: 0;
   margin: 0;
   overflow: hidden;
@@ -4262,14 +4248,14 @@ html.transitioning *::after {
   opacity: var(--skyline-image-opacity);
   pointer-events: none;
   user-select: none;
-  /* Shrinks with the sidebar card, and disappears once the card has left. */
-  --skyline-fade: min(9rem, var(--skyline-left, 0px));
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 var(--skyline-fade)
-  );
-  mask-image: linear-gradient(to right, transparent, #000 var(--skyline-fade));
+  --skyline-fade-width: min(9rem, 50%);
+  --skyline-fade-mask:
+    linear-gradient(to right, transparent, #000 var(--skyline-fade-width) calc(100% - var(--skyline-fade-width)), transparent),
+    linear-gradient(to bottom, transparent, #000 var(--skyline-fade-width) calc(100% - var(--skyline-fade-width)), transparent);
+  -webkit-mask-image: var(--skyline-fade-mask);
+  -webkit-mask-composite: source-in, source-over;
+  mask-image: var(--skyline-fade-mask);
+  mask-composite: intersect;
 }
 html:not(.desktop) .app-shell,
 html:not(.desktop) body {

@@ -50,7 +50,6 @@
     bottom: 0;
     z-index: 20;
     max-width: 85vw;
-    box-shadow: -4px 0 20px #0002;
   }
   .workspace-body:has(.project-context-pane) {
     position: relative;

@@ -141,10 +141,11 @@ assert.equal(
       .filter((icon) => icon.getClientRects().length)
       .every((icon) => {
         const r = icon.getBoundingClientRect();
+        const size = icon.closest(".topbar-pinned") ? 16 : 18;
         return (
           Math.abs(r.top + r.height / 2 - center) < 0.1 &&
-          r.width === 18 &&
-          r.height === 18
+          r.width === size &&
+          r.height === size
         );
       });
   }),

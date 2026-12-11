@@ -27,27 +27,18 @@ for (const provider of ["codex", "claude", "grok"]) {
     const c = document.querySelector('[data-slot="plan-card"][data-state="pending"]'),
       v = c.querySelector(".harbor-plan-card-preview"),
       s = getComputedStyle(c);
+    const message = document.querySelector('.transcript-user [data-slot="bubble-content"]');
+    const messageStyle = getComputedStyle(message);
+    const composerStyle = getComputedStyle(document.querySelector(".task-composer"));
     return {
       width: c.getBoundingClientRect().width,
-      messageWidth: document
-        .querySelector('.transcript-user [data-slot="bubble-content"]')
-        .getBoundingClientRect().width,
+      messageWidth: message.getBoundingClientRect().width,
       surfaceMatches:
-        s.backgroundColor ===
-          getComputedStyle(
-            document.querySelector(
-              '.transcript-user [data-slot="bubble-content"]',
-            ),
-          ).backgroundColor &&
-        s.boxShadow ===
-          getComputedStyle(
-            document.querySelector(
-              '.transcript-user [data-slot="bubble-content"]',
-            ),
-          ).boxShadow,
+        s.backgroundColor === composerStyle.backgroundColor &&
+        s.boxShadow === messageStyle.boxShadow,
       padding: s.padding,
       radius: s.borderRadius,
-      messageRadius: getComputedStyle(document.querySelector('.transcript-user [data-slot="bubble-content"]')).borderRadius,
+      messageRadius: messageStyle.borderRadius,
       text: c.innerText,
       preview: v.clientHeight,
       overflow: v.scrollHeight > v.clientHeight,
@@ -190,5 +181,5 @@ await p.evaluate(() =>
   }),
 );
 console.log(
-  "PASS: full-column cards and matching message surfaces for all three providers; fading preview; keyboard full-plan access; exact inline approval IDs; pending/error/retry; long title and content at compact size; light rendering.",
+  "PASS: full-column cards with composer fill and message outlines for all three providers; fading preview; keyboard full-plan access; exact inline approval IDs; pending/error/retry; long title and content at compact size; light rendering.",
 );

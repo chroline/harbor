@@ -1033,7 +1033,7 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
             transition={spring.fast}
             style={{
               backgroundColor: thumbColor ?? "white",
-              boxShadow: "0 0.0625rem 0.1875rem rgba(0,0,0,0.16), 0 0 0 0.03125rem rgba(0,0,0,0.05)",
+              boxShadow: "0 0 0 0.03125rem var(--border)",
               border: thumbBorderColor ? `0.0625rem solid ${thumbBorderColor}` : undefined,
             }}
           />

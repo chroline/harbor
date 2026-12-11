@@ -629,25 +629,15 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
     const trimmed = value.trim();
     const canSend = !disabled && (trimmed.length > 0 || filesArr.length > 0);
 
-    // Edge = the box-shadow's 0.0625rem ring, recoloured in place per state so the
-    // stroke gains contrast without ever appearing to thicken (no second
-    // border band layered beside it). The soft drop shadow is kept so the
-    // composer holds its lift across states. Applied inline (not via a Tailwind
-    // `shadow-*` utility, which mangles multi-layer arbitrary values) with the
-    // precedence drag > focus > hover; when none are active, the className's
-    // `shadow-surface-3` supplies the resting edge and elevation.
-    const EDGE_DROP = [
-      "0 0.0625rem 0.0625rem -0.03125rem",
-      "0 0.1875rem 0.1875rem -0.09375rem",
-    ].map((layer) => `${layer} light-dark(var(--shadow-color), var(--dm-drop))`).join(", ");
+    // Recolor the resting hairline for each interaction state.
     const edgeShadow = dragOver
-      ? `0 0 0 0.0625rem #6B97FF, ${EDGE_DROP}`
+      ? "0 0 0 0.0625rem var(--focus-ring)"
       : quietFrame
         ? undefined
         : focusVisible
-          ? `0 0 0 0.0625rem color-mix(in oklab, var(--foreground) 20%, transparent), ${EDGE_DROP}`
+          ? "0 0 0 0.0625rem color-mix(in oklab, var(--foreground) 20%, transparent)"
           : hovered && clickToFocus && !disabled
-            ? `0 0 0 0.0625rem var(--border), ${EDGE_DROP}`
+            ? "0 0 0 0.0625rem var(--border)"
             : undefined;
 
     const handleSend = useCallback(() => {
@@ -1074,10 +1064,6 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
           addFiles(Array.from(event.clipboardData.files));
         }}
         className={cn(
-          // The edge is the box-shadow's hairline ring (from surface-2), not a
-          // border. State changes recolor that same 0.0625rem ring in place rather
-          // than layering a second colored border beside it — so hover / focus
-          // bump *contrast* without ever appearing to thicken the stroke.
           "relative flex flex-col gap-1 p-2 transition-[box-shadow,color] duration-80",
           surfaceClasses(2, 3),
           shape.container,
