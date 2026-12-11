@@ -10,9 +10,9 @@ Recovered on 2026-10-27 from the browser-delivered public demo:
 `src/components/ui/toaster.tsx` extracts the original component and shared store,
 renames module-level symbols, resolves React/JSX imports locally, and adds typed
 public exports. The demo controls and sample content are excluded.
-`src/components/ui/toaster.css` is the original embedded style string formatted
-as CSS, with the glyph-specific drawing rules removed; it is still injected
-with the original React style precedence/href.
+`src/components/ui/toaster.css` keeps the stack transitions and uses Harbor's
+surface, type, and status tokens for the cards. It is injected with the original
+React style precedence/href.
 
 The store, id updates, promise transitions, measured stack
 layout, hover/focus/touch expansion, paused and queued timers, visibility handling,
@@ -25,15 +25,12 @@ startup notifications; the active conversation stays quiet. Background completio
 input requests, errors and cleanup use optional Open chat actions. Dismissal,
 resumption, opening a chat, archival, and deletion clear the relevant toast.
 Global application errors remain until dismissed and update in place. Detached
-windows also use the toaster for application errors. The persistent notification
-bell and native desktop notification preference retain their existing purposes.
+windows also use the stack for application errors.
 
-Harbor adds a top offset to clear the titlebar and uses the shared Tabler icon
-wrappers for success, error, info, loading, and dismissal. Loading keeps its spin
-and settled statuses keep their pop animation. Card geometry, colors, typography,
-and stack motion come from Affect UI. One default stack per window also supports
-the original `toast`, `toast.success/error/info/loading`, `toast.promise`, and
-`toast.dismiss` APIs from event handlers or effects elsewhere in the app.
+Harbor aligns the stack under the titlebar and uses its shared icons and buttons.
+Input requests and cleanup use the warning color, matching the sidebar's
+attention indicators. One default stack per window supports `toast`,
+`toast.success/error/info/warning/loading`, `toast.promise`, and `toast.dismiss`.
 
 Validation: production build; application and toast tests for in-place errors,
 status transitions, action navigation, startup/active-chat suppression, deleted

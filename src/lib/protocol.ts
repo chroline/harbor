@@ -1059,7 +1059,7 @@ export function sessionIsLoading(status: string) {
   return SESSION_LOADING.has(status);
 }
 
-/** The user has to act. Same set as the notification bell. */
+/** The chat is waiting for the user to act. */
 export function sessionNeedsAttention(status: string) {
   return SESSION_ATTENTION.has(status);
 }

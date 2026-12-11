@@ -7,6 +7,7 @@ const main = async (fn) => (await page.cdp("Runtime.evaluate", {
 })).result.value;
 await page.goto("http://127.0.0.1:1420/tests/ui.html?empty");
 await page.waitForSelector('button[aria-label="Start task"]');
+assert.equal(await page.evaluate(() => document.querySelector('.topbar-notification-button, .notification-menu')), null);
 await main(() => window.__harborFixture.notification("Could not save workspace"));
 await page.waitForSelector('.ui-tsc__toast[data-type="error"]');
 assert.equal(await page.evaluate(() => document.querySelectorAll('.app-error-banner').length), 0);
@@ -15,12 +16,12 @@ await main(() => window.__harborFixture.notification("Could not reconnect to the
 await page.waitForFunction(() => document.querySelector('.ui-tsc__copy:not(.ui-tsc__ghost)')?.textContent.includes("Could not reconnect"));
 assert.equal(await page.evaluate(() => document.querySelectorAll('.ui-tsc__toast:not([data-removing])').length), 1);
 assert.equal(await page.evaluate(() => document.querySelector('.ui-tsc__toast').dataset.toastId), first);
-await page.fill('[role="textbox"][aria-label="Describe a new task"]', "Notification test chat");
-await page.click('button[aria-label="Start task"]');
-await page.waitForSelector('[role="textbox"][aria-label="Message your agent"]');
-// Clear the fixture's unimplemented-command error, then check keyboard focus return.
-await page.click('button[aria-label="Dismiss notification"]');
+await page.click('button[aria-label="Dismiss notification"]', { label: "Dismiss the application error" });
 await page.waitForSelector('.ui-tsc__toast:not([data-removing])', {state:"detached"});
+await page.fill('[role="textbox"][aria-label="Describe a new task"]', "Notification test chat");
+await page.waitForSelector('button[aria-label="Start task"]:enabled');
+await page.press('[role="textbox"][aria-label="Describe a new task"]', "Enter");
+await page.waitForSelector('[role="textbox"][aria-label="Message your agent"]');
 await page.focus('[role="textbox"][aria-label="Message your agent"]');
 await main(() => window.__harborFixture.notification("Keyboard dismissal check"));
 await page.waitForSelector('.ui-tsc__toast:not([data-removing])');
@@ -38,13 +39,20 @@ await main(async () => {
 });
 await main(async () => {
   const saved=window.__harborFixture.snapshot();
+  saved.data.sessions[0].status="completed";
+  await window.__harborFixture.restore(saved);
+});
+await page.waitForSelector('.ui-tsc__toast[data-type="success"]:not([data-removing])');
+await main(async () => {
+  const saved=window.__harborFixture.snapshot();
   saved.data.sessions[0].status="needs_input";
   await window.__harborFixture.restore(saved);
 });
-await page.waitForSelector('.ui-tsc__toast[data-type="info"]');
+await page.waitForSelector('.ui-tsc__toast[data-type="warning"]:not([data-removing])');
+assert.equal(await page.evaluate(() => document.querySelectorAll('.ui-tsc__toast:not([data-removing])').length), 1);
 await page.click('loc=role:button[name="Open chat"]');
 await page.waitForSelector('[role="textbox"][aria-label="Message your agent"]');
-assert.equal(await page.evaluate(() => document.querySelectorAll('.ui-tsc__toast[data-type="info"]:not([data-removing])').length), 0);
+assert.equal(await page.evaluate(() => document.querySelectorAll('.ui-tsc__toast[data-type="warning"]:not([data-removing])').length), 0);
 if (await page.evaluate(() => !!document.querySelector('.ui-tsc__toast[data-type="error"]:not([data-removing])'))) {
   await page.click('button[aria-label="Dismiss notification"]');
 }
@@ -60,8 +68,8 @@ await main(() => window.__resolveToast());
 await page.waitForSelector('.ui-tsc__toast[data-toast-id="qa-export"][data-type="success"]');
 await main(async () => {
   const {toast}=await import('/src/components/ui/toaster.tsx');
-  toast.info("Agent needs your input",{description:"Review the implementation plan",duration:Infinity});
-  toast.error("Could not sync",{description:"The agent connection was interrupted",duration:Infinity});
+  toast.warning("Agent needs your input",{description:"Review the implementation plan",duration:Infinity});
+  toast.error("Could not sync the workspace because the connection to the agent was interrupted during the update",{duration:Infinity});
 });
 await page.waitForFunction(() => document.querySelectorAll('.ui-tsc__toast:not([data-removing])').length === 3);
 await page.hover('.ui-tsc__toast[data-type="error"]');
@@ -69,9 +77,42 @@ await page.waitForSelector('.ui-tsc[data-expanded]');
 await page.cdp("Emulation.setDeviceMetricsOverride",{width:1100,height:760,deviceScaleFactor:1,mobile:false});
 await page.hover('.ui-tsc__toast[data-type="error"]');
 await page.waitForFunction(() => !document.querySelector('.ui-tsc').getAnimations({subtree:true}).some(a => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity));
+const titleAlignment = await page.evaluate(() => {
+  const measure = (type) => {
+    const toast = document.querySelector(`.ui-tsc__toast[data-type="${type}"]`);
+    const icon = toast.querySelector(".ui-tsc__icon").getBoundingClientRect();
+    const title = toast.querySelector(".ui-tsc__title");
+    const rect = title.getBoundingClientRect();
+    return {
+      topOffset: rect.top - icon.top,
+      centerOffset: (rect.top + rect.bottom - icon.top - icon.bottom) / 2,
+      height: rect.height,
+      lineHeight: parseFloat(getComputedStyle(title).lineHeight),
+    };
+  };
+  return { wrapped: measure("error"), withBody: measure("warning"), single: measure("success") };
+});
+assert.ok(titleAlignment.wrapped.height > 2 * titleAlignment.wrapped.lineHeight);
+assert.ok(Math.abs(titleAlignment.wrapped.topOffset) < 0.5);
+assert.ok(Math.abs(titleAlignment.withBody.topOffset) < 0.5);
+assert.ok(Math.abs(titleAlignment.single.centerOffset) < 0.5);
+const readSurfaces = () => page.evaluate(() => {
+  const surface = (selector) => {
+    const style = getComputedStyle(document.querySelector(selector));
+    return [style.backgroundColor, style.backdropFilter, style.boxShadow];
+  };
+  return {
+    notification: surface('.ui-tsc__card'),
+    sidebar: surface('#harbor-sidebar [data-sidebar="sidebar"]'),
+  };
+});
+const dark = await readSurfaces();
+assert.deepEqual(dark.notification, dark.sidebar);
 console.log(await page.screenshot({path:"/tmp/harbor-affect-toaster-dark.png"}));
 await main(() => {document.documentElement.classList.remove("dark");document.documentElement.classList.add("light");});
-assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.ui-tsc__card')).backgroundColor), "rgb(255, 255, 255)");
+const light = await readSurfaces();
+assert.deepEqual(light.notification, light.sidebar);
+assert.notEqual(light.notification[0], dark.notification[0]);
 await page.hover('.ui-tsc__toast[data-type="error"]');
 await page.waitForFunction(() => !document.querySelector('.ui-tsc').getAnimations({subtree:true}).some(a => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity));
 console.log(await page.screenshot({path:"/tmp/harbor-affect-toaster-light.png"}));
@@ -79,5 +120,5 @@ await page.cdp("Emulation.setDeviceMetricsOverride",{width:390,height:760,device
 assert.equal(await page.evaluate(() => {
   const r=document.querySelector('.ui-tsc').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;
 }),true);
-console.log("Passed: app error replacement/dismissal, F8/Escape and focus return, background attention with Open chat, promise morph, stacking/expansion, light/dark colors, and narrow gutters.");
+console.log("Passed: app error replacement/dismissal, F8/Escape and focus return, automatic completion and input alerts with Open chat, promise morph, stacking/expansion, title alignment, light/dark colors, and narrow gutters.");
 if (!globalThis.HARBOR_QA_SPACE) await task.finish({keep:[]});

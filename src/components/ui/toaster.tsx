@@ -1,13 +1,13 @@
 // @ts-nocheck
 // Affect UI Toaster (Clean), recovered from the public demo on 2026-10-27.
-// Original store, DOM, timer, gestures and keyboard behavior retained.
-// Status and dismiss glyphs use Harbor's shared Tabler icon wrappers.
+// Original store, timers, gestures and keyboard behavior retained.
 // Recovered JavaScript internals; explicit public TypeScript API below.
 import { ThinkingIndicatorGlyph } from "./thinking-indicator";
+import { Button } from "./button";
 import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import toasterStyles from "./toaster.css?inline";
-import { CheckCircle, CircleAlert, Info, X } from "@/lib/icons";
+import { Bell, CheckCircle, CircleAlert, Info, X } from "@/lib/icons";
 /* empty css             */ var toasts = [],
   listeners = new Set(),
   serverToasts = [],
@@ -140,6 +140,7 @@ var toastApi = Object.assign((e, t) => upsertToast(`default`, e, t), {
   success: (e, t) => upsertToast(`success`, e, t),
   error: (e, t) => upsertToast(`error`, e, t),
   info: (e, t) => upsertToast(`info`, e, t),
+  warning: (e, t) => upsertToast(`warning`, e, t),
   loading: (e, t) => upsertToast(`loading`, e, t),
   promise: promiseToast,
   dismiss: dismissToast,
@@ -150,17 +151,12 @@ function StatusIcon({ type }: { type: string }) {
       ? ThinkingIndicatorGlyph
       : type === "success"
         ? CheckCircle
-        : type === "error"
+        : type === "error" || type === "warning"
           ? CircleAlert
-          : Info;
-  return (
-    <Icon
-      className="ui-tsc__status"
-    />
-  );
-}
-function CloseIcon() {
-  return <X className="ui-tsc__glyph" />;
+          : type === "info"
+            ? Info
+            : Bell;
+  return <Icon className="ui-tsc__status" />;
 }
 var toastKey = (e) => String(e.id),
   validDuration = (e) =>
@@ -327,9 +323,7 @@ function ToastCard({
   let B = !A && e.icon != null && e.type !== `loading`,
     V = B
       ? e.icon
-      : e.type === "default"
-        ? null
-        : (0, jsxRuntime.jsx)(StatusIcon, { type: e.type }, e.type);
+      : (0, jsxRuntime.jsx)(StatusIcon, { type: e.type }, e.type);
   return (0, jsxRuntime.jsx)(`li`, {
     className: `ui-tsc__toast`,
     "data-toast-id": toastKey(e),
@@ -362,15 +356,13 @@ function ToastCard({
             (0, jsxRuntime.jsxs)(`div`, {
               ref: _,
               className: `ui-tsc__content`,
-              "data-action": e.action ? `` : void 0,
               children: [
-                V &&
-                  (0, jsxRuntime.jsx)(`span`, {
-                    className: `ui-tsc__icon`,
-                    "data-type": B ? `custom` : e.type,
-                    onErrorCapture: () => j(!0),
-                    children: V,
-                  }),
+                (0, jsxRuntime.jsx)(`span`, {
+                  className: `ui-tsc__icon`,
+                  "data-type": B ? `custom` : e.type,
+                  onErrorCapture: () => j(!0),
+                  children: V,
+                }),
                 (0, jsxRuntime.jsxs)(`div`, {
                   className: `ui-tsc__text`,
                   children: [
@@ -422,8 +414,10 @@ function ToastCard({
                   ],
                 }),
                 e.action &&
-                  (0, jsxRuntime.jsx)(`button`, {
+                  (0, jsxRuntime.jsx)(Button, {
                     type: `button`,
+                    variant: `secondary`,
+                    size: `compact`,
                     className: `ui-tsc__action`,
                     title:
                       typeof e.action.label == `string`
@@ -438,6 +432,16 @@ function ToastCard({
                       dir: `auto`,
                       children: e.action.label,
                     }),
+                  }),
+                c &&
+                  (0, jsxRuntime.jsx)(Button, {
+                    type: `button`,
+                    variant: `ghost`,
+                    size: `icon-compact`,
+                    className: `ui-tsc__close`,
+                    "aria-label": `Dismiss notification`,
+                    onClick: () => dismissToast(e.id),
+                    children: (0, jsxRuntime.jsx)(X, {}),
                   }),
               ],
             }),
@@ -457,14 +461,6 @@ function ToastCard({
               ),
           ],
         }),
-        c &&
-          (0, jsxRuntime.jsx)(`button`, {
-            type: `button`,
-            className: `ui-tsc__close`,
-            "aria-label": `Dismiss notification`,
-            onClick: () => dismissToast(e.id),
-            children: (0, jsxRuntime.jsx)(CloseIcon, {}),
-          }),
       ],
     }),
   });
@@ -764,6 +760,7 @@ export type ToastApi = ToastFunction & {
   success: ToastFunction;
   error: ToastFunction;
   info: ToastFunction;
+  warning: ToastFunction;
   loading: ToastFunction;
   dismiss: (id?: ToastId) => void;
   promise: <T>(

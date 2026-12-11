@@ -619,18 +619,8 @@ a {
 .topbar button {
   height: 2rem;
 }
-.topbar .icon-button,
-.topbar-notification-button {
+.topbar .icon-button {
   width: 2rem;
-}
-.topbar-notification-button {
-  position: relative;
-  overflow: visible;
-}
-/* The icon-only button wraps its label in a shrink-wrapped relative span,
-   so a count anchored there covers the bell. Anchor to the button instead. */
-.topbar-notification-button > span:last-child {
-  position: static;
 }
 .topbar button svg {
   width: var(--harbor-toolbar-icon-size);
@@ -774,21 +764,6 @@ a {
 }
 .preview-label {
   display: none;
-}
-.notification-count {
-  position: absolute;
-  display: grid;
-  place-items: center;
-  right: 0.0625rem;
-  top: 0.0625rem;
-  font-size: 0.5rem;
-  line-height: 1;
-  min-width: 0.625rem;
-  height: 0.625rem;
-  padding: 0 0.125rem;
-  border-radius: var(--radius-full);
-  color: var(--background);
-  background: #dec18b;
 }
 .main-content {
   flex: 1;
@@ -3549,18 +3524,11 @@ html.transitioning *::after {
 .fluid-action-row small {
   margin-left: auto;
 }
-.notification-menu {
-  width: 20.625rem;
-  max-width: calc(100vw - 2rem);
+.harbor-toaster.ui-tsc {
+  --ui-tsc-offset: 0.75rem;
 }
-.empty-notifications {
-  padding: 0.75rem;
-  font-size: 0.875rem;
-  color: var(--muted-foreground);
-}
-/* Affect UI owns the cards; clear Harbor's titlebar at the top edge. */
 .harbor-toaster.ui-tsc[data-y="top"] {
-  top: max(4rem, var(--ui-tsc-offset));
+  top: max(calc(var(--shell-card-inset) + 2.75rem), var(--ui-tsc-offset));
 }
 
 .provider-editor {

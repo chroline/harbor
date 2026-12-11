@@ -115,7 +115,7 @@ export function AppNotifications({
         session.status === "needs_input" ||
         session.status === "cleanup_pending"
       ) {
-        toast.info(
+        toast.warning(
           session.status === "needs_input"
             ? "Agent needs your input"
             : "Worktree cleanup needed",
@@ -134,6 +134,6 @@ export function AppNotifications({
   }, [sessions, ready, activeSessionId, id]);
 
   return (
-    <Toaster position="top-right" offset={24} className="harbor-toaster" />
+    <Toaster position="top-right" className="harbor-toaster" />
   );
 }

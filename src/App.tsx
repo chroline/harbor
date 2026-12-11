@@ -14,7 +14,6 @@ import {
 } from "./lib/attachments";
 import { normalizeCommandAliases } from "./lib/commands";
 import { pixelsToRem, rem } from "@/lib/units";
-import { MenuItem } from "./components/ui/menu-item";
 import {
   SidebarProvider,
   Sidebar,
@@ -50,12 +49,6 @@ import { WorkspacePicker } from "./components/WorkspacePicker";
 import { WorktreePicker } from "./components/WorktreePicker";
 import { AppNotifications } from "./components/AppNotifications";
 import {
-  DropdownMenu,
-  DropdownTrigger,
-  DropdownContent,
-  DropdownLabel,
-} from "./components/ui/dropdown";
-import {
   startTransition,
   useEffect,
   useLayoutEffect,
@@ -76,7 +69,6 @@ import {
   CheckCheck,
   Command,
   X,
-  Bell,
   Archive,
   Trash2,
 } from "@/lib/icons";
@@ -105,7 +97,6 @@ import { call, desktop, json } from "./lib/api";
 import {
   record,
   str,
-  sessionNeedsAttention,
   summarizeSessionMarks,
 } from "./lib/protocol";
 import type { SessionRecord } from "./lib/bindings/SessionRecord";
@@ -316,7 +307,6 @@ export default function App() {
   const [deleting, setDeleting] = useState<SessionRecord | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const archivePending = useRef(false);
-  const [notifications, setNotifications] = useState(false);
   const [tabDividerVisible, setTabDividerVisible] = useState(false);
   const [chatTabsTarget, setChatTabsTarget] = useState<HTMLDivElement | null>(
     null,
@@ -355,7 +345,6 @@ export default function App() {
     }),
     (s) => s.id,
   );
-  const needs = sessions.filter((s) => sessionNeedsAttention(s.status));
   const active =
     typeof view === "object"
       ? sessions.find((s) => s.id === view.session)
@@ -386,7 +375,6 @@ export default function App() {
       setHistory((current) => visit(current, next));
     });
     setSearch(false);
-    setNotifications(false);
     setContextOpen(false);
     setStartingProject(null);
   };
@@ -550,14 +538,12 @@ export default function App() {
       setHistory((current) => travel(current, -1)),
     );
     setSearch(false);
-    setNotifications(false);
   };
   const goForward = () => {
     changePage(history.entries[history.index + 1] ?? view, () =>
       setHistory((current) => travel(current, 1)),
     );
     setSearch(false);
-    setNotifications(false);
   };
   useEffect(() => {
     if (!ready) return;
@@ -633,7 +619,6 @@ export default function App() {
         e.preventDefault();
         setHistory((current) => travel(current, e.key === "[" ? -1 : 1));
         setSearch(false);
-        setNotifications(false);
       }
     };
     window.addEventListener("keydown", key);
@@ -852,43 +837,6 @@ export default function App() {
         <div className="topbar-right">
           {contextProject && <Button variant="ghost" size="compact" aria-expanded={contextOpen} onClick={() => setContextOpen((v) => !v)}>Context</Button>}
           {!desktop && <span className="preview-label">Browser preview</span>}
-          {view === "home" && (
-            <DropdownMenu open={notifications} onOpenChange={setNotifications}>
-              <DropdownTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-compact"
-                    className="topbar-notification-button"
-                    aria-label="Agent notifications"
-                  >
-                    <Bell size={rem(16)} />
-                    {needs.length > 0 && (
-                      <span className="notification-count">{needs.length}</span>
-                    )}
-                  </Button>
-                }
-              />
-              <DropdownContent align="end" className="notification-menu">
-                <DropdownLabel>Notifications</DropdownLabel>
-                {needs.length ? (
-                  needs.map((item, index) => (
-                    <MenuItem
-                      key={item.id}
-                      index={index}
-                      icon={providerGlyph(item.providerId)}
-                      label={item.title}
-                      onSelect={() => go({ session: item.id })}
-                    />
-                  ))
-                ) : (
-                  <p className="empty-notifications">
-                    No pending notifications.
-                  </p>
-                )}
-              </DropdownContent>
-            </DropdownMenu>
-          )}
         </div>
       </header>
       <div className="workspace-body">

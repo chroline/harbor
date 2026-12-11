@@ -1210,7 +1210,7 @@ it("marks working chats with the thinking indicator and chats that need you with
       .getByRole("button", { name: session.title })
       .querySelector('[data-sidebar="menu-status"]'),
   ).toBeNull();
-  expect(document.querySelector(".notification-count")?.textContent).toBe("2");
+  expect(screen.queryByRole("button", { name: "Agent notifications" })).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "repo" }));
   const collapsed = screen.getByRole("button", { name: /repo,\s*Working/ });
