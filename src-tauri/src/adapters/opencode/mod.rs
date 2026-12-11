@@ -58,6 +58,9 @@ impl Adapter for OpenCode {
             reason: "OpenCode uses ACP config options for Build and Plan".into(),
         }
     }
+    fn fork_protocol(&self) -> Capability<&'static dyn ForkProtocol> {
+        Capability::Supported(&ACP_FORK)
+    }
     fn native_resume_args(&self, session: &str) -> Capability<Vec<String>> {
         Capability::Supported(vec!["--session".into(), session.into()])
     }

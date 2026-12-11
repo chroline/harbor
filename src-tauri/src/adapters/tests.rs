@@ -1,3 +1,4 @@
+use super::contract::{ForkRequest, ForkedSession, ForkedSessionState};
 use super::*;
 use crate::providers::apply_configuration_update;
 fn normalize_update(payload: Value) -> Value {
@@ -315,4 +316,64 @@ fn unsupported_hooks_are_explicit_and_invalid_wire_data_is_rejected() {
         }
     }
     assert!(resolve("custom").is_err());
+}
+#[test]
+fn fork_uses_one_request_and_keeps_each_providers_wire_format() {
+    let fork = ForkRequest {
+        session_id: "parent".into(),
+        cwd: "/repo".into(),
+        mcp_servers: vec![json!({"name": "workspace"})],
+    };
+    let plain = ForkRequest {
+        session_id: "parent".into(),
+        cwd: "/repo".into(),
+        mcp_servers: vec![],
+    };
+    for id in ["codex", "claude", "opencode"] {
+        let Capability::Supported(protocol) = resolve(id).unwrap().fork_protocol() else {
+            panic!("{id} has no fork protocol");
+        };
+        assert_eq!(protocol.method(), "session/fork");
+        assert_eq!(
+            protocol.request(&fork).unwrap(),
+            json!({"sessionId":"parent","cwd":"/repo","mcpServers":[{"name":"workspace"}]})
+        );
+        assert_eq!(
+            protocol
+                .forked_session(&json!({"sessionId":"child","configOptions":[]}))
+                .unwrap(),
+            ForkedSession {
+                session_id: "child".into(),
+                state: ForkedSessionState::Active,
+            }
+        );
+        assert!(protocol
+            .forked_session(&json!({"newSessionId":"child"}))
+            .is_err());
+    }
+    let Capability::Supported(grok) = resolve("grok").unwrap().fork_protocol() else {
+        panic!("grok has no fork protocol");
+    };
+    assert_eq!(grok.method(), "x.ai/session/fork");
+    assert_eq!(
+        grok.request(&plain).unwrap(),
+        json!({"sourceSessionId":"parent","sourceCwd":"/repo","newCwd":"/repo","sessionKind":"fork"})
+    );
+    assert!(grok.request(&fork).is_err());
+    assert_eq!(
+        grok.forked_session(&json!({"newSessionId":"child","chatMessagesCopied":2}))
+            .unwrap(),
+        ForkedSession {
+            session_id: "child".into(),
+            state: ForkedSessionState::Inactive,
+        }
+    );
+    assert!(grok.forked_session(&json!({"sessionId":"child"})).is_err());
+    assert!(grok
+        .request(&ForkRequest {
+            session_id: String::new(),
+            cwd: "/repo".into(),
+            mcp_servers: vec![],
+        })
+        .is_err());
 }

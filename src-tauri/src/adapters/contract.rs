@@ -119,6 +119,69 @@ pub struct HandoffAssessment {
     pub reason: String,
 }
 
+/// One fork request for every provider. Each adapter writes its own method and
+/// reads its own response. Codex, Claude Code, and OpenCode use ACP
+/// `session/fork`, which leaves the copy active. Grok Build uses
+/// `x.ai/session/fork`, which only copies the saved session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForkRequest {
+    pub session_id: String,
+    pub cwd: String,
+    pub mcp_servers: Vec<Value>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForkedSessionState {
+    /// Prompt this session without loading it again.
+    Active,
+    /// The copy exists, and the normal session open path must run before a prompt.
+    Inactive,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForkedSession {
+    pub session_id: String,
+    pub state: ForkedSessionState,
+}
+pub trait ForkProtocol: Send + Sync + std::fmt::Debug {
+    fn method(&self) -> &'static str;
+    fn request(&self, fork: &ForkRequest) -> Result<Value, String>;
+    fn forked_session(&self, response: &Value) -> Result<ForkedSession, String>;
+}
+#[derive(Debug)]
+pub struct AcpFork;
+pub static ACP_FORK: AcpFork = AcpFork;
+impl ForkProtocol for AcpFork {
+    fn method(&self) -> &'static str {
+        "session/fork"
+    }
+    fn request(&self, fork: &ForkRequest) -> Result<Value, String> {
+        require_fork_identity(fork)?;
+        Ok(serde_json::json!({
+            "sessionId": fork.session_id,
+            "cwd": fork.cwd,
+            "mcpServers": fork.mcp_servers,
+        }))
+    }
+    fn forked_session(&self, response: &Value) -> Result<ForkedSession, String> {
+        session_id_field(response, "sessionId").map(|session_id| ForkedSession {
+            session_id,
+            state: ForkedSessionState::Active,
+        })
+    }
+}
+fn require_fork_identity(fork: &ForkRequest) -> Result<(), String> {
+    if fork.session_id.is_empty() || fork.cwd.is_empty() {
+        return Err("A fork needs the source session and its working directory".into());
+    }
+    Ok(())
+}
+fn session_id_field(response: &Value, field: &str) -> Result<String, String> {
+    response[field]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| format!("Fork response is missing {field}"))
+}
+
 /// JSON is accepted only at the untrusted ACP extension boundary. Implementations
 /// validate their native schemas and return typed, shared approval structures.
 pub trait PlanProtocol: Send + Sync + std::fmt::Debug {
@@ -296,6 +359,7 @@ pub trait Adapter: Send + Sync {
     fn version_args(&self) -> &'static [&'static str];
     fn client_extensions(&self) -> ClientExtensions;
     fn plan_protocol(&self) -> Capability<&'static dyn PlanProtocol>;
+    fn fork_protocol(&self) -> Capability<&'static dyn ForkProtocol>;
     fn native_resume_args(&self, session: &str) -> Capability<Vec<String>>;
     fn handoff(&self, context: &HandoffContext<'_>) -> HandoffAssessment;
     fn normalize_update(&self, payload: Value) -> Value;

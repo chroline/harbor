@@ -53,6 +53,9 @@ impl Adapter for ClaudeCode {
         }
     }
     fn native_resume_args(&self, session: &str) -> Capability<Vec<String>> {
+    fn fork_protocol(&self) -> Capability<&'static dyn ForkProtocol> {
+        Capability::Supported(&ACP_FORK)
+    }
         Capability::Supported(vec!["--resume".into(), session.into()])
     }
     fn handoff(&self, _: &HandoffContext<'_>) -> HandoffAssessment {

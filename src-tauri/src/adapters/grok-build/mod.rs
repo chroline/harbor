@@ -1,6 +1,7 @@
 use super::contract::*;
 use crate::types::SupportedProviderId;
 use serde_json::Value;
+pub(crate) mod fork;
 pub(crate) mod plan;
 pub(crate) mod questions;
 mod workers;
@@ -59,6 +60,9 @@ impl Adapter for GrokBuild {
     }
     fn plan_protocol(&self) -> Capability<&'static dyn PlanProtocol> {
         Capability::Supported(&plan::GrokPlan)
+    }
+    fn fork_protocol(&self) -> Capability<&'static dyn ForkProtocol> {
+        Capability::Supported(&fork::GROK_FORK)
     }
     fn native_resume_args(&self, session: &str) -> Capability<Vec<String>> {
         Capability::Supported(vec![
