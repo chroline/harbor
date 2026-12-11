@@ -308,18 +308,27 @@ function TranscriptTurn({
 
 export function ChatTranscript({
   entries,
+  providerId,
   renderTool,
   renderPlan,
   working = false,
   children,
 }: {
   entries: TimelineEntry[];
+  providerId?: string;
   renderTool: (tool: Tool) => ReactNode;
   renderPlan?: (interaction: RecordedInteraction) => ReactNode;
   working?: boolean;
   children?: ReactNode;
 }) {
-  const groups = groupActivity(entries);
+  const visibleEntries =
+    providerId === "codex"
+      ? entries.filter(
+          (entry) =>
+            entry.type !== "tool" || entry.tool.title !== "Guardian Review",
+        )
+      : entries;
+  const groups = groupActivity(visibleEntries);
   const [expandedMessages, setExpandedMessages] = useState<Set<string>>(
     () => new Set(),
   );
@@ -350,7 +359,7 @@ export function ChatTranscript({
   const latestUser = [...entries]
     .reverse()
     .find((entry) => entry.type === "message" && entry.message.role === "user");
-  const streamingId = activeStreamId(entries, working);
+  const streamingId = activeStreamId(visibleEntries, working);
   const inScroller = useTranscriptScroller();
   const Container = inScroller ? Fragment : "div";
   const rows = groups.map((group, index) => {

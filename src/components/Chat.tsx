@@ -570,10 +570,9 @@ export function Chat({
     [transcript, child, conversationReady],
   );
   const visibleRequests = useMemo(() => transcript.requests.filter((request) => {
-    if (!session.isOrchestrator) return true;
     const meta = record(request.params._meta);
     // Legacy async receipts cannot be answered without inventing another user prompt.
-    if (meta.harborCodexAsyncQuestion === true) return false;
+    if (session.isOrchestrator && meta.harborCodexAsyncQuestion === true) return false;
     const wire = str(request.params.sessionId);
     const owner = str(request.params._harborChildId) || str(meta.harborWorkerContextId) ||
       (wire && wire !== session.acpSessionId && wire !== session.id ? wire : "");
@@ -706,6 +705,7 @@ export function Chat({
     () => (
       <ChatTranscript
         entries={entries}
+        providerId={session.providerId}
         renderPlan={(interaction) =>
           interaction.status === "pending" &&
           connected &&

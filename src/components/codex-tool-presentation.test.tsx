@@ -85,24 +85,20 @@ it("distinguishes new Codex files from edits using explicit diff metadata", () =
   expect(toolActivityKind(patch)).toBe("edit");
 });
 
-it("renders Codex search actions once and keeps guardian rationale without action plumbing", () => {
+it("renders Codex search actions once", () => {
   const search = calls().find((tool) => tool.title.startsWith("Web search"))!;
   const presentation = toolPresentation(search);
   expect(presentation.title).toBe("Web search");
   expect(presentation.task).toContain("workers ci github actions");
   expect(presentation.parameters).toEqual({});
-  const review = calls().find((tool) => tool.title === "Guardian Review")!;
-  expect(toolPresentation(review).command).toContain("gh auth status");
-  expect(toolPresentation(review).parameters).toEqual({});
-  expect(toolPresentation(review).output).toHaveLength(1);
-  expect(toolPresentation(review).output[0]).toContain("Rationale:");
 });
 
-it("renders all nine recorded calls with collapsed failures and shared output panels", () => {
+it("hides recorded Guardian Review and renders the other eight Codex calls", () => {
   const transcript = replay();
   const { container } = render(
     <ChatTranscript
       entries={timeline(transcript)}
+      providerId="codex"
       renderTool={(tool: Tool) => (
         <ToolCard detailsOnly tool={tool} terminals={transcript.terminals} />
       )}
@@ -110,7 +106,8 @@ it("renders all nine recorded calls with collapsed failures and shared output pa
   );
   fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
   const steps = screen.getAllByRole("button", { name: "View details" });
-  expect(steps).toHaveLength(9);
+  expect(steps).toHaveLength(8);
+  expect(screen.queryByText("Guardian Review")).toBeNull();
   const failed = container.querySelector(
     '.activity-step[data-status="error"]',
   )!;
@@ -119,6 +116,7 @@ it("renders all nine recorded calls with collapsed failures and shared output pa
   expect(container.querySelector('[data-icon="BookOpen"]')).toBeTruthy();
   expect(container.querySelector('[data-icon="Pencil"]')).toBeTruthy();
   for (const step of steps) fireEvent.click(step);
+  expect(container.textContent).not.toContain("Rationale:");
   expect(
     container.querySelectorAll('[data-slot="file-diff"][data-mode="diff"]'),
   ).toHaveLength(2);

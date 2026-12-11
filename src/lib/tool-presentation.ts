@@ -168,20 +168,13 @@ export function toolPresentation(tool: Tool) {
   const input = record(tool.rawInput);
   const response = record(tool.claudeCode?.toolResponse);
   const name = (tool.name || tool.title).toLowerCase();
-  // Codex Guardian reviews have a documented action envelope, separate from tool input.
-  const reviewAction =
-    tool.title === "Guardian Review" && record(input.action).type === "command"
-      ? record(input.action)
-      : undefined;
   const command =
     str(input.command) ||
     str(input.cmd) ||
     str(input.CommandLine) ||
     tool.command ||
-    str(reviewAction?.command);
-  const cwd = command
-    ? str(input.cwd) || str(reviewAction?.cwd) || undefined
-    : undefined;
+    "";
+  const cwd = command ? str(input.cwd) || undefined : undefined;
   const action = record(input.action);
   const searchAction = tool.kind === "search" && action.type === "search";
   const openAction = tool.kind === "search" && action.type === "openPage";
@@ -276,7 +269,6 @@ export function toolPresentation(tool: Tool) {
     : texts.length
       ? texts
       : rawTexts) {
-    if (reviewAction && text === `Action: exec ${command}`) continue;
     const cleaned = tool.kind === "execute" ? unfence(text) : text;
     if (!output.some((previous) => unfence(previous) === unfence(cleaned)))
       output.push(cleaned);
@@ -316,7 +308,6 @@ export function toolPresentation(tool: Tool) {
       if (command && ["command", "cmd", "CommandLine"].includes(key))
         return false;
       if (cwd && key === "cwd") return false;
-      if (reviewAction && key === "action") return false;
       if ((searchAction || openAction) && ["action", "query"].includes(key))
         return false;
       if (path && ["file_path", "path", "Path", "offset", "limit"].includes(key))
