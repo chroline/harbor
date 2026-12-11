@@ -8,8 +8,22 @@
   z-index: 1;
 }
 
+.prompt-composer-stack .task-composer {
+  transition: background-color 160ms ease-out;
+}
+
+.prompt-queue-region + .task-composer-layout .task-composer {
+  background: var(--surface-2);
+}
+
 .prompt-queue-region {
   overflow: clip;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-composer-stack .task-composer {
+    transition: none;
+  }
 }
 
 .prompt-queue {
