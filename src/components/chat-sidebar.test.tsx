@@ -115,7 +115,7 @@ const session = {
   error: null,
 } as SessionRecord;
 
-it("shows Changes, Agents, and Processes as task tabs in one column", async () => {
+it("shows Changes, Pull request, Agents, and Processes as task tabs in one column", async () => {
   render(<Chat session={session} />);
   expect(screen.queryByRole("complementary", { name: "Chat sidebar" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
@@ -126,12 +126,17 @@ it("shows Changes, Agents, and Processes as task tabs in one column", async () =
   const changes = within(sections).getByRole("tab", { name: "Changes" });
   expect(changes.getAttribute("aria-selected")).toBe("true");
   expect(changes.classList.contains("task-tab")).toBe(true);
+  expect(within(sections).getByRole("tab", { name: "Pull request" }).classList.contains("task-tab")).toBe(true);
   expect(within(sections).getByRole("tab", { name: "Agents" }).classList.contains("task-tab")).toBe(true);
   expect(within(sections).getByRole("tab", { name: "Processes" }).classList.contains("task-tab")).toBe(true);
   expect(call).toHaveBeenCalledWith("get_review", { sessionId: "chat" });
 
   const selectSection = (name: string) =>
     fireEvent.mouseDown(within(sections).getByRole("tab", { name }), { button: 0, ctrlKey: false });
+  selectSection("Pull request");
+  expect(within(sidebar).getByRole("heading", { name: "No pull request" })).toBeTruthy();
+  expect(document.querySelectorAll(".review-pane")).toHaveLength(1);
+
   selectSection("Agents");
   expect(within(sidebar).getByRole("heading", { name: "No agents yet" })).toBeTruthy();
   expect(within(sidebar).queryByRole("textbox")).toBeNull();
@@ -163,12 +168,13 @@ it("renders section tabs in the top-bar strip and keeps the card for content", a
   );
   const sections = within(strip).getByRole("tablist", { name: "Sidebar sections" });
   expect(within(sections).getByRole("tab", { name: "Changes" }).classList.contains("task-tab")).toBe(true);
+  expect(within(sections).getByRole("tab", { name: "Pull request" })).toBeTruthy();
   expect(within(sections).getByRole("tab", { name: "Agents" })).toBeTruthy();
   expect(within(sections).getByRole("tab", { name: "Processes" })).toBeTruthy();
   expect(document.querySelector(".review-card [aria-label='Sidebar sections']")).toBeNull();
   const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
-  fireEvent.mouseDown(within(sections).getByRole("tab", { name: "Agents" }), { button: 0, ctrlKey: false });
-  expect(within(sidebar).getByRole("heading", { name: "No agents yet" })).toBeTruthy();
+  fireEvent.mouseDown(within(sections).getByRole("tab", { name: "Pull request" }), { button: 0, ctrlKey: false });
+  expect(within(sidebar).getByRole("heading", { name: "No pull request" })).toBeTruthy();
   expect(within(sidebar).queryByRole("tablist")).toBeNull();
 });
 

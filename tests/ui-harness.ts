@@ -12,9 +12,14 @@ import { populateShowcase } from "./showcase-fixture";
 const toolProcesses: import("../src/components/BackgroundProcesses").ToolProcess[] = [];
 // Right-sidebar fixtures. Null means the built-in default below.
 type ReviewFixture = { files: string[]; status: string; diff: string };
+type PullRequestFixture = Omit<import("../src/lib/bindings/PullRequestSnapshot").PullRequestSnapshot, "sessionId">;
 let reviewFixture: ReviewFixture | null = null;
 const fileFixtures = new Map<string, string>();
-
+let pullRequestFixture: PullRequestFixture | null = null;
+const pullRequestFor = (sessionId: string) => ({
+  ...structuredClone(pullRequestFixture ?? { repository: null, branch: null, pullRequest: null, linearIssues: [], error: null }),
+  sessionId,
+});
 const attachmentPreviews = new Map<string, string>();
 const showcase = new URLSearchParams(location.search).has("showcase");
 const data: Bootstrap = {
@@ -371,6 +376,14 @@ mockIPC(
       }
       case "start_session":
         return structuredClone(s);
+      case "pull_request_for_session":
+        return pullRequestFor(args.sessionId);
+      case "merge_pull_request": {
+        const details = pullRequestFixture?.pullRequest;
+        if (!details) throw new Error("No pull request to merge");
+        Object.assign(details, { merged: true, mark: "merged", canMerge: false });
+        return pullRequestFor(args.sessionId);
+      }
       case "set_config":
         if (args.configId === "__legacy_mode") s!.modes = grokModes(args.value);
         else if (args.configId === "model") s!.configOptions = config(args.value, s!.providerId);
@@ -604,6 +617,12 @@ Object.assign(window, {
       reviewFixture = review && structuredClone(review);
       fileFixtures.clear();
       for (const [path, text] of Object.entries(files)) fileFixtures.set(path, text);
+    },
+    /** Replaces the pull request for the newest conversation and tells the app, as a poll would. */
+    setPullRequest: async (pullRequest: PullRequestFixture | null) => {
+      pullRequestFixture = pullRequest && structuredClone(pullRequest);
+      const session = data.sessions.at(-1);
+      if (session) await emit("pull-request-changed", pullRequestFor(session.id));
     },
     showQuestion: async (provider: string) => {
       const s = data.sessions.at(-1)!;

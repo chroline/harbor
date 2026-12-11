@@ -194,6 +194,7 @@ const newestFirst = (a: SessionRecord, b: SessionRecord) =>
 export default function App() {
   const {
     data, ready, refresh, error, setError, updateSession, loadedTranscripts,
+    pullRequests = {},
   } = useStore();
   const [history, setHistory] = useState(restoreHistory);
   const [warmChatSwitch, setWarmChatSwitch] = useState(false);
@@ -750,6 +751,7 @@ export default function App() {
     const ids = items.map((item) => item.id);
     return items.map((s) => <SidebarConversationRow key={s.id}
       title={s.title} icon={providerGlyph(s.providerId)} status={s.status} unseen={unseen.has(s.id)}
+      pullRequest={pullRequests[s.id]?.pullRequest ?? null}
       topLevel={pinned} pinned={pinnedChatIds.includes(s.id)} leaving={archiving.has(s.id)}
       active={active?.id === s.id && !(s.isOrchestrator && typeof view === "object" && view.child)}
       reorder={sidebarOrder.row(group,s.id,s.title,ids)}

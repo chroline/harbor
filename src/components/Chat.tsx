@@ -91,11 +91,13 @@ import {
 import { Button } from "./ui/button";
 import { RichText, IconButton, ChatLink } from "./shared";
 import { Review } from "./Review";
+import { PullRequestPanel } from "./PullRequestPanel";
 import { NativeTerminal } from "./NativeTerminal";
 import { useStore } from "../lib/store";
-import { call, json } from "../lib/api";
+import { call, desktop, json } from "../lib/api";
 import {
   chatSidebarEnabled,
+  sidebarPullRequestIconsEnabled,
 } from "../lib/feature-flags";
 import {
   toolImageSource,
@@ -113,10 +115,12 @@ import {
 } from "../lib/protocol";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
-type SidebarSection = "changes" | "agents" | "processes";
+import type { PullRequestSnapshot } from "../lib/bindings/PullRequestSnapshot";
+type SidebarSection = "changes" | "pull_request" | "agents" | "processes";
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 const SIDEBAR_SECTIONS: { id: SidebarSection; label: string }[] = [
   { id: "changes", label: "Changes" },
+  { id: "pull_request", label: "Pull request" },
   { id: "agents", label: "Agents" },
   { id: "processes", label: "Processes" },
 ];
@@ -165,6 +169,8 @@ export function Chat({
     setActiveSession,
     setError,
     updateSession,
+    pullRequests = {},
+    rememberPullRequest = () => {},
   } = useStore();
   const [initialTab] = useState(
     () => standaloneTab ?? (session.isOrchestrator && projectChild !== undefined ? projectChild ? `worker:${projectChild}` : "parent" : readTaskTabSelection(session.id)),
@@ -467,12 +473,31 @@ export function Chat({
     setActiveProcess(null);
     setNativeTerminal(false);
   }, [session.id, projectChild, projectSelectionVersion, standaloneTab]);
+  const loadPullRequest = () =>
+    call<PullRequestSnapshot>("pull_request_for_session", { sessionId: session.id }).then(
+      rememberPullRequest,
+    );
+  useEffect(() => {
+    if (!desktop || !(chatSidebarEnabled || sidebarPullRequestIconsEnabled)) return;
+    void loadPullRequest().catch((error) => setError(String(error)));
+  }, [session.id]);
+  const seenPullRequest = useRef<boolean | null>(null);
   const seenAgents = useRef<string | null>(null);
   const seenSession = useRef(session.id);
   if (seenSession.current !== session.id) {
     seenSession.current = session.id;
+    seenPullRequest.current = null;
     seenAgents.current = null;
   }
+  const pullSnapshot = pullRequests[session.id];
+  useEffect(() => {
+    // The first snapshot is the baseline. Opening a chat that already has a
+    // pull request must not pop the column open; a later appearance does.
+    if (!pullSnapshot) return;
+    const hasPullRequest = !!pullSnapshot.pullRequest;
+    if (seenPullRequest.current === false && hasPullRequest) openSidebar("pull_request");
+    seenPullRequest.current = hasPullRequest;
+  }, [pullSnapshot, session.id]);
   const childSessions = session.isOrchestrator ? data.sessions ?? [] : [];
   const agentKey = [
     ...Object.keys(transcript.children),
@@ -1718,6 +1743,13 @@ export function Chat({
                 tabIndex={-1}
               >
               {section === "changes" && <Review sessionId={session.id} />}
+              {section === "pull_request" && (
+                <PullRequestPanel
+                  sessionId={session.id}
+                  snapshot={pullRequests[session.id]}
+                  onRefresh={desktop ? loadPullRequest : undefined}
+                />
+              )}
               {section === "processes" && (
                 <BackgroundProcesses
                   sessionId={session.id}

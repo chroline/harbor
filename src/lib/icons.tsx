@@ -47,6 +47,8 @@ import {
   Folder01Icon,
   FolderOpenIcon,
   GitBranchIcon,
+  GitMergeIcon,
+  GitPullRequestIcon,
   GlobeIcon,
   HierarchyIcon,
   Home01Icon,
@@ -179,6 +181,8 @@ export const FlaskConical = icon("FlaskConical", TestTube01Icon);
 export const Folder = icon("Folder", Folder01Icon);
 export const FolderOpen = icon("FolderOpen", FolderOpenIcon);
 export const GitBranch = icon("GitBranch", GitBranchIcon);
+export const GitMerge = icon("GitMerge", GitMergeIcon);
+export const GitPullRequest = icon("GitPullRequest", GitPullRequestIcon);
 export const Globe = icon("Globe", GlobeIcon);
 export const Heart = icon("Heart", FavouriteIcon);
 export const Home = icon("Home", Home01Icon);

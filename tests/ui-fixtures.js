@@ -112,6 +112,7 @@
       projects: [], workspaces, providers: supportedProviders.filter((p) => providers.includes(p.id)),
       sessions, worktrees: [], archives: [],
       settings: { theme, notifications: false, defaultProvider: "codex", skylineCity: "sf" },
+      linearConnected: false,
     };
   };
 

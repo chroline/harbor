@@ -912,6 +912,26 @@ SidebarMenuSubItem.displayName = "SidebarMenuSubItem";
 
 // ─── Row label (ghost-span weight animation) ─────────────────────────────────
 
+/** Status mark, with an optional glyph just before it. The pair is one flex
+ *  item so a busy row keeps the glyph against the status instead of leaving
+ *  it beside the title. Without the glyph, the status stays the direct child
+ *  it was. */
+function MenuRowTail({
+  suffix,
+  trailing,
+}: {
+  suffix?: ReactNode;
+  trailing?: ReactNode;
+}) {
+  if (!suffix) return trailing ?? null;
+  return (
+    <span className="pr-mark-slot ml-auto flex shrink-0 items-center gap-2">
+      {suffix}
+      {trailing}
+    </span>
+  );
+}
+
 /** Splits leading string children out as the label so it can get the
  *  ghost-span weight treatment; remaining element children (dots, trailing
  *  icons) render as flex siblings after it — outside the text-box-trimmed
@@ -923,6 +943,8 @@ function MenuRowLabel({
   emphasized,
   textClass,
   trailing,
+  prefix,
+  suffix,
 }: {
   content: ReactNode;
   lit: boolean;
@@ -931,6 +953,10 @@ function MenuRowLabel({
   /** Loading spinner or attention mark. Sits after the label and before any
    *  caller-supplied trailing control (a chevron, a shortcut). */
   trailing?: ReactNode;
+  /** Sits before the title, after the row icon. */
+  prefix?: ReactNode;
+  /** Sits after the title and before the trailing status mark. */
+  suffix?: ReactNode;
 }) {
   const nodes = Children.toArray(content);
   const textParts: string[] = [];
@@ -948,24 +974,28 @@ function MenuRowLabel({
   if (!label) {
     return (
       <span
+        data-sidebar="menu-label"
         className={cn(
           "flex min-w-0 flex-1 items-center gap-2 transition-colors duration-80",
           lit ? "text-foreground" : "text-muted-foreground",
           textClass,
         )}
       >
+        {prefix}
         {content}
-        {trailing}
+        <MenuRowTail suffix={suffix} trailing={trailing} />
       </span>
     );
   }
 
   return (
     <>
+      {prefix}
       <span
+        data-sidebar="menu-label"
         className={cn(
           "inline-grid min-w-0 text-left",
-          trailing && "flex-1",
+          (trailing || suffix) && "flex-1",
           textClass,
         )}
       >
@@ -997,7 +1027,7 @@ function MenuRowLabel({
           {label}
         </span>
       </span>
-      {trailing}
+      <MenuRowTail suffix={suffix} trailing={trailing} />
       {rest}
     </>
   );
@@ -1049,7 +1079,7 @@ function MenuRowMark({
         <span className="sr-only">, {label}</span>
         {isLoading ? (
           <ThinkingIndicatorGlyph
-            size={rem(14)}
+            size={`var(--sidebar-menu-icon-size, ${rem(14)})`}
             className={cn(lit ? "text-foreground" : "text-muted-foreground")}
           />
         ) : (
@@ -1094,7 +1124,7 @@ export const sidebarMenuButtonVariants = cva(
 
 export interface SidebarMenuButtonProps
   extends
-    ButtonHTMLAttributes<HTMLButtonElement>,
+    Omit<ButtonHTMLAttributes<HTMLButtonElement>, "prefix">,
     VariantProps<typeof sidebarMenuButtonVariants> {
   isActive?: boolean;
   size?: "default" | "sm" | "lg";
@@ -1121,6 +1151,10 @@ export interface SidebarMenuButtonProps
    *  "unread"; a string is the specific announcement. Hidden while loading or
    *  attention is set. */
   unseen?: boolean | string;
+  /** Glyph rendered before the title and apart from the trailing status mark. */
+  prefix?: ReactNode;
+  /** Glyph rendered after the title and before the trailing status mark. */
+  suffix?: ReactNode;
   render?: ReactElement;
   asChild?: boolean;
 }
@@ -1138,6 +1172,8 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
       attention,
       attentionTone,
       unseen,
+      prefix,
+      suffix,
       render,
       asChild,
       className,
@@ -1172,6 +1208,7 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
     const lit = effectiveActive || (item?.isHovered ?? false);
     // Sidebar rows are always compact (1.75rem); only "lg" opts out.
     const heightClass = size === "lg" ? "h-12" : "h-7";
+    const iconSize = `var(--sidebar-menu-icon-size, ${rem(sizeClasses.icon)})`;
     // Rows share the group titles' caption type so the sidebar reads as one scale.
     const textClass = typeClass(
       "caption",
@@ -1214,7 +1251,7 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
       <>
         {Icon && (
           <Icon
-            size={rem(sizeClasses.icon)}
+            size={iconSize}
             strokeWidth={lit ? 2 : 1.5}
             className={cn(
               "shrink-0 transition-[color,stroke-width] duration-80",
@@ -1226,8 +1263,8 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
           <span
             className="flex shrink-0 items-center justify-center"
             style={{
-              width: rem(sizeClasses.icon),
-              height: rem(sizeClasses.icon),
+              width: iconSize,
+              height: iconSize,
             }}
           >
             <span
@@ -1249,6 +1286,8 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
           lit={lit}
           emphasized={effectiveActive}
           textClass={textClass}
+          prefix={prefix}
+          suffix={suffix}
           trailing={
             loading || attention || unseen ? (
               <MenuRowMark
@@ -1643,7 +1682,8 @@ SidebarMenuSub.displayName = "SidebarMenuSub";
 
 // ─── SidebarMenuSubButton ────────────────────────────────────────────────────
 
-export interface SidebarMenuSubButtonProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
+export interface SidebarMenuSubButtonProps
+  extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "prefix"> {
   isActive?: boolean;
   size?: "sm" | "md";
   icon?: IconComponent;
@@ -1658,6 +1698,10 @@ export interface SidebarMenuSubButtonProps extends AnchorHTMLAttributes<HTMLAnch
   /** Blue dot after a finished turn the user has not opened. Hidden while
    *  loading or attention is set. */
   unseen?: boolean | string;
+  /** Glyph rendered before the title and apart from the trailing status mark. */
+  prefix?: ReactNode;
+  /** Glyph rendered after the title and before the trailing status mark. */
+  suffix?: ReactNode;
   render?: ReactElement;
   asChild?: boolean;
 }
@@ -1675,6 +1719,8 @@ const SidebarMenuSubButton = forwardRef<
       attention,
       attentionTone,
       unseen,
+      prefix,
+      suffix,
       render,
       asChild,
       className,
@@ -1752,7 +1798,7 @@ const SidebarMenuSubButton = forwardRef<
         <>
           {Icon && (
             <Icon
-              size={rem(sizeClasses.icon)}
+              size={`var(--sidebar-menu-icon-size, ${rem(sizeClasses.icon)})`}
               strokeWidth={lit ? 2 : 1.5}
               className={cn(
                 "shrink-0 transition-[color,stroke-width] duration-80",
@@ -1769,6 +1815,8 @@ const SidebarMenuSubButton = forwardRef<
               "caption",
               size === "sm" ? "compact" : sizeClasses.variant,
             )}
+            prefix={prefix}
+            suffix={suffix}
             trailing={
               loading || attention || unseen ? (
                 <MenuRowMark
