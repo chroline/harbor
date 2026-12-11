@@ -129,7 +129,7 @@ import {
   ChromeSidebarTrack,
 } from "./components/ChromeSidebarTrack";
 import { TopbarHistory } from "./components/TopbarHistory";
-import { SidebarRowMenu } from "./components/SidebarRowMenu";
+import { ReorderableWorkspaceItem, SidebarRowMenu } from "./components/SidebarRowMenu";
 import { ResizeGrip } from "./components/ui/resizable";
 import { MIN_SIDEBAR_WIDTH, sidebarWidthCeiling } from "./lib/shell-layout";
 
@@ -210,7 +210,10 @@ const WINDOW_NO_DRAG = [
   ".harbor-sidebar-handle",
 ].join(", ");
 const sidebarChildrenClassName = "ml-0 border-l-0 pl-0";
-const newestFirst = (a: SessionRecord, b: SessionRecord) => b.updatedAt - a.updatedAt;
+// Messages and input requests move a chat up; opening or scrolling it doesn't.
+const lastActivity = (s: SessionRecord) => s.lastActivityAt;
+const newestFirst = (a: SessionRecord, b: SessionRecord) =>
+  lastActivity(b) - lastActivity(a);
 
 export default function App() {
   const {
@@ -757,21 +760,21 @@ export default function App() {
     ],
     [data.projects, data.sessions, data.workspaces, archiving],
   );
-  // A project was last updated when any of its conversations or agents was.
+  // A project's last activity is its most recent conversation's or agent's.
   const projectUpdatedAt = (projectId: string) =>
-    Math.max(0, ...sessions.filter((s) => s.projectId === projectId).map((s) => s.updatedAt));
+    Math.max(0, ...sessions.filter((s) => s.projectId === projectId).map(lastActivity));
   const workspaceIds = new Set(data.workspaces.map((w) => w.id));
   const noWorkspaceSessions = workspaceChats.filter(
     (s) => !s.workspaceId || !workspaceIds.has(s.workspaceId),
   );
-  // Recent groups list newest first and can't be rearranged by hand.
-  const chatRows = (items: SessionRecord[], group: string, pinned = false, recent = false) => {
-    items = recent ? [...items].sort(newestFirst) : sidebarOrder.sort(group, items, (s) => s.id);
+  const chatRows = (items: SessionRecord[], group: string, pinned = false) => {
+    items = sidebarOrder.sort(group, pinned ? items : [...items].sort(newestFirst), (s) => s.id);
+    const ids = items.map((item) => item.id);
     return items.map((s) => <SidebarConversationRow key={s.id}
       title={s.title} icon={providerGlyph(s.providerId)} status={s.status} unseen={unseen.has(s.id)}
       topLevel={pinned} pinned={pinnedChatIds.includes(s.id)} leaving={archiving.has(s.id)}
       active={active?.id === s.id && !(s.isOrchestrator && typeof view === "object" && view.child)}
-      reorder={recent ? undefined : sidebarOrder.row(group,s.id,s.title,items.map(item=>item.id))}
+      reorder={sidebarOrder.row(group,s.id,s.title,ids)}
       onOpen={()=>go({session:s.id})} onTogglePin={()=>togglePinnedChat(s.id)} onArchive={()=>void requestArchive(s)}>
       {s.isOrchestrator && (projectWorkers[s.id]?.length ?? 0) > 0 && <SidebarMenuSub className={sidebarChildrenClassName} aria-label={`Agents in ${s.title}`}>{workerRows(s)}</SidebarMenuSub>}
     </SidebarConversationRow>);
@@ -920,7 +923,7 @@ export default function App() {
           rail={false}
         >
           <div className="sidebar-window-bar" aria-hidden="true" />
-          <SidebarContent>
+          <SidebarContent className="harbor-sidebar-items">
             <span id="sidebar-reorder-help" className="sr-only">
               Drag to rearrange, use Option or Alt plus Up or Down, or open the
               context menu for move actions.
@@ -992,7 +995,7 @@ export default function App() {
                 <Plus />
               </SidebarGroupAction>
               <SidebarMenu>
-                {sidebarWorkspaces.map((w) => {
+                {sidebarWorkspaces.map((w, position) => {
                   const workspaceSessions =
                     w.id === null
                       ? noWorkspaceSessions
@@ -1019,7 +1022,7 @@ export default function App() {
                     newTask();
                   };
                   return (
-                    <SidebarMenuItem key={w.id ?? "__no_workspace__"}>
+                    <ReorderableWorkspaceItem key={w.id ?? "__no_workspace__"} position={position}>
                       <SidebarRowMenu
                         label={w.name}
                         reorder={sidebarOrder.row(
@@ -1082,8 +1085,6 @@ export default function App() {
                         {chatRows(
                           workspaceSessions,
                           `chats:${w.id ?? NO_WORKSPACE_ID}`,
-                          false,
-                          true,
                         )}
                         {!workspaceSessions.length && (
                           <SidebarMenuSubItem>
@@ -1095,13 +1096,13 @@ export default function App() {
                           </SidebarMenuSubItem>
                         )}
                       </SidebarMenuSub>
-                    </SidebarMenuItem>
+                    </ReorderableWorkspaceItem>
                   );
                 })}
               </SidebarMenu>
             </SidebarGroup>
           </SidebarContent>
-          <SidebarFooter>
+          <SidebarFooter className="harbor-sidebar-items">
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton

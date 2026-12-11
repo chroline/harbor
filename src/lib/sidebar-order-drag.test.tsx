@@ -11,6 +11,7 @@ import { useSidebarOrder } from "./sidebar-order";
 
 function List({ onSelect = () => {} }: { onSelect?: () => void }) {
   const order = useSidebarOrder();
+  const ids = order.sort("projects", ["a", "b"], (id) => id);
   return (
     <div
       data-slot="scroll-area-viewport"
@@ -21,11 +22,11 @@ function List({ onSelect = () => {} }: { onSelect?: () => void }) {
           event.currentTarget.querySelector("button")!.click();
       }}
     >
-      {["a", "b"].map((id) => (
+      {ids.map((id) => (
         <button
           key={id}
           onClick={onSelect}
-          {...order.row("projects", id, id, ["a", "b"]).props}
+          {...order.row("projects", id, id, ids).props}
         >
           {id}
         </button>
@@ -40,6 +41,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function measureList() {
+  const viewport = screen.getByTestId("viewport");
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 100, 100),
+  );
+  ["a", "b"].forEach((name, index) => {
+    const row = screen.getByRole("button", { name });
+    vi.spyOn(row, "offsetTop", "get").mockReturnValue(index * 20);
+    vi.spyOn(row, "offsetHeight", "get").mockReturnValue(20);
+  });
+  return viewport;
+}
+
 it("scrolls consistently when drag animation frames are throttled and stops on cancellation", () => {
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.spyOn(performance, "now").mockReturnValue(0);
@@ -50,14 +64,7 @@ it("scrolls consistently when drag animation frames are throttled and stops on c
   vi.stubGlobal("requestAnimationFrame", request);
   vi.stubGlobal("cancelAnimationFrame", cancel);
   render(<List />);
-  const viewport = screen.getByTestId("viewport");
-  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 100, 100),
-  );
-  Object.defineProperty(document, "elementFromPoint", {
-    configurable: true,
-    value: () => screen.getByRole("button", { name: "b" }),
-  });
+  const viewport = measureList();
 
   fireEvent.pointerDown(screen.getByRole("button", { name: "a" }), {
     button: 0,
@@ -83,11 +90,7 @@ it("suppresses the drag release before a menu can delegate it to a different row
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   const selected = vi.fn();
   render(<List onSelect={selected} />);
-  const viewport = screen.getByTestId("viewport");
-  Object.defineProperty(document, "elementFromPoint", {
-    configurable: true,
-    value: () => screen.getByRole("button", { name: "b" }),
-  });
+  const viewport = measureList();
   fireEvent.pointerDown(screen.getByRole("button", { name: "a" }), {
     button: 0,
     clientX: 10,

@@ -16,6 +16,7 @@ const session = (status = "idle", current = "agent"): SessionRecord => ({
   worktreeId: null,
   createdAt: 0,
   updatedAt: 0,
+  lastActivityAt: 0,
   modes: null,
   models: null,
   error: null,

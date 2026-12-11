@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "re
 import { Archive, Pin, PinOff } from "@/lib/icons";
 import type { IconComponent } from "../lib/icon-context";
 import { summarizeSessionMarks } from "../lib/protocol";
-import { SidebarRowMenu } from "./SidebarRowMenu";
+import { ReorderableSidebarItem, SidebarRowMenu } from "./SidebarRowMenu";
 import { SidebarMenuItem, SidebarMenuSubItem, SidebarMenuButton, SidebarMenuSubButton } from "./ui/sidebar";
 
 /** How long an archived row takes to collapse. */
@@ -63,5 +63,7 @@ export function SidebarConversationRow({
     {children}
   </>;
   const rowProps = { ref: row, inert: leaving, "aria-hidden": leaving || undefined };
-  return <Row {...rowProps}>{contents}</Row>;
+  return reorder
+    ? <ReorderableSidebarItem {...rowProps} nested={!topLevel} position={reorder.position}>{contents}</ReorderableSidebarItem>
+    : <Row {...rowProps}>{contents}</Row>;
 }

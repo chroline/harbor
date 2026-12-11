@@ -1,9 +1,13 @@
 import {
+  useCallback,
+  useEffect,
   useRef,
   useState,
+  type ComponentProps,
   type ReactElement,
   type HTMLAttributes,
 } from "react";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -11,6 +15,76 @@ import {
   ContextMenuTrigger,
 } from "./ui/context-menu";
 import type { IconComponent } from "../lib/icon-context";
+import { spring } from "../lib/springs";
+import { SidebarMenuItem, SidebarMenuSubItem } from "./ui/sidebar";
+
+const MotionItem = motion.create(SidebarMenuItem);
+const MotionSubItem = motion.create(SidebarMenuSubItem);
+const workspaceMotion = { duration: 0.28, ease: [0.35, 0, 0.25, 1] as const };
+
+export function ReorderableWorkspaceItem({
+  children,
+  position,
+}: {
+  children: ComponentProps<typeof SidebarMenuItem>["children"];
+  position: number;
+}) {
+  const row = useRef<HTMLLIElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const reduceMotion = useReducedMotion();
+  const finishMove = useCallback(() => {
+    window.clearTimeout(timer.current);
+    row.current?.removeAttribute("data-workspace-moving");
+  }, []);
+  useEffect(() => finishMove, [finishMove]);
+
+  return (
+    <MotionItem
+      ref={row}
+      data-workspace-block=""
+      layout="position"
+      layoutDependency={position}
+      transition={reduceMotion ? { duration: 0 } : workspaceMotion}
+      onLayoutAnimationStart={() => {
+        const item = row.current;
+        if (!item || reduceMotion) return;
+        const inFront =
+          item.dataset.workspaceMoving === "front" ||
+          item.querySelector(":scope > [data-reorder-dragging]");
+        item.dataset.workspaceMoving = inFront ? "front" : "true";
+        window.clearTimeout(timer.current);
+        // A resize can interrupt the animation before its completion callback.
+        timer.current = window.setTimeout(
+          finishMove,
+          workspaceMotion.duration * 1000 + 100,
+        );
+      }}
+      onLayoutAnimationComplete={finishMove}
+    >
+      {children}
+    </MotionItem>
+  );
+}
+
+export function ReorderableSidebarItem({
+  nested,
+  position,
+  ...props
+}: Pick<
+  ComponentProps<typeof SidebarMenuItem>,
+  "children" | "ref" | "inert" | "aria-hidden"
+> & { nested?: boolean; position: number }) {
+  const reduceMotion = useReducedMotion();
+  const Item = nested ? MotionSubItem : MotionItem;
+  return (
+    <Item
+      {...props}
+      layout="position"
+      layoutDependency={position}
+      transition={reduceMotion ? { duration: 0 } : spring.moderate}
+    />
+  );
+}
 
 export type SidebarRowAction = {
   label: string;
@@ -29,7 +103,11 @@ export function SidebarRowMenu({
   label: string;
   children: ReactElement;
   actions: SidebarRowAction[];
-  reorder?: { props: HTMLAttributes<HTMLElement>; actions: SidebarRowAction[] };
+  reorder?: {
+    props: HTMLAttributes<HTMLElement>;
+    actions: SidebarRowAction[];
+    position: number;
+  };
 }) {
   const rowRef = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(true);

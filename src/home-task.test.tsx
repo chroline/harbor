@@ -1045,7 +1045,7 @@ it("blocks launching a workspace with an unavailable folder", async () => {
   expect(screen.getByText(/This workspace folder is unavailable/)).toBeTruthy();
 });
 
-it("lists projects and workspace chats newest first without manual reordering", () => {
+it("defaults projects and workspace chats to latest activity and lets chats be reordered", () => {
   mocks.extraProjects = [
     {
       id: "second",
@@ -1057,15 +1057,16 @@ it("lists projects and workspace chats newest first without manual reordering", 
     },
   ];
   mocks.initialSessions = [
-    { ...session, updatedAt: 1000 },
-    { ...session, id: "second-chat", title: "Second chat", updatedAt: 2000 },
+    // Opening a chat updates it without moving it: only activity counts.
+    { ...session, updatedAt: 9000, lastActivityAt: 1000 },
+    { ...session, id: "second-chat", title: "Second chat", updatedAt: 1, lastActivityAt: 2000 },
     {
       ...session,
       id: "second-root",
       title: "Second project conversation",
       isOrchestrator: true,
       projectId: "second",
-      updatedAt: 3000,
+      lastActivityAt: 3000,
     },
   ];
   render(<App />);
@@ -1089,7 +1090,7 @@ it("lists projects and workspace chats newest first without manual reordering", 
   expect(group("Projects").querySelector("[data-reorder-id]")).toBeNull();
   expect(
     document.querySelector('[data-reorder-group^="chats:"]'),
-  ).toBeNull();
+  ).not.toBeNull();
 });
 
 it("drags a pinned chat without navigating, rejects another group and cancels with Escape", () => {
@@ -1105,11 +1106,14 @@ it("drags a pinned chat without navigating, rejects another group and cancels wi
   const pinned = within(screen.getByRole("region", { name: "Pinned" }));
   const row = pinned.getByRole("button", { name: session.title });
   const target = pinned.getByRole("button", { name: "Second chat" });
-  const elementFromPoint = vi.fn().mockReturnValue(target);
   vi.stubGlobal("PointerEvent", MouseEvent);
-  Object.defineProperty(document, "elementFromPoint", {
-    configurable: true,
-    value: elementFromPoint,
+  const list = row.closest("ul")!;
+  vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 40));
+  [row, target].forEach((button, index) => {
+    const item = button.closest("li")!;
+    vi.spyOn(button, "offsetHeight", "get").mockReturnValue(20);
+    vi.spyOn(item, "offsetTop", "get").mockReturnValue(index * 20);
+    vi.spyOn(item, "offsetHeight", "get").mockReturnValue(20);
   });
   const ids = () =>
     [
@@ -1118,8 +1122,12 @@ it("drags a pinned chat without navigating, rejects another group and cancels wi
       ),
     ].map((row) => row.dataset.reorderId);
   fireEvent.pointerDown(row, { button: 0, clientX: 10, clientY: 10 });
+  fireEvent.pointerMove(window, { clientX: 10, clientY: 17 });
+  expect(ids()).toEqual([session.id, "second-chat"]);
   fireEvent.pointerMove(window, { clientX: 10, clientY: 30 });
-  expect(target.getAttribute("data-reorder-drop")).toBe("after");
+  expect(ids()).toEqual(["second-chat", session.id]);
+  expect(row.getAttribute("data-reorder-dragging")).toBe("true");
+  expect(localStorage.getItem(SIDEBAR_ORDER_KEY)).toBe("{}");
   fireEvent.keyDown(window, { key: "Escape" });
   const now = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(now + 1000);
@@ -1128,17 +1136,14 @@ it("drags a pinned chat without navigating, rejects another group and cancels wi
   expect(screen.queryByLabelText("Active chat")).toBeNull();
   clock.mockRestore();
   expect(ids()).toEqual([session.id, "second-chat"]);
-  expect(target.hasAttribute("data-reorder-drop")).toBe(false);
+  expect(row.hasAttribute("data-reorder-dragging")).toBe(false);
 
-  elementFromPoint.mockReturnValue(
-    screen.getByRole("button", { name: "repo" }),
-  );
   fireEvent.pointerDown(row, { button: 0, clientX: 10, clientY: 10 });
   fireEvent.pointerMove(window, { clientX: 10, clientY: 30 });
+  fireEvent.pointerMove(window, { clientX: 10, clientY: 75 });
   fireEvent.pointerUp(window);
   expect(ids()).toEqual([session.id, "second-chat"]);
 
-  elementFromPoint.mockReturnValue(target);
   fireEvent.pointerDown(row, { button: 0, clientX: 10, clientY: 10 });
   fireEvent.pointerMove(window, { clientX: 10, clientY: 30 });
   fireEvent.pointerUp(window);
@@ -1528,8 +1533,8 @@ it("selects a sidebar workspace without a modal and starts its worktree with the
 
 it("reorders workspaces, workspace chats, and pins independently and restores them", async () => {
   mocks.initialSessions = [
-    session,
-    { ...session, id: "second-chat", title: "Second chat" },
+    { ...session, workspaceId: "workspace" },
+    { ...session, id: "second-chat", title: "Second chat", workspaceId: "workspace" },
   ];
   localStorage.setItem(
     PINNED_CHATS_KEY,
@@ -1537,8 +1542,10 @@ it("reorders workspaces, workspace chats, and pins independently and restores th
   );
   const { unmount } = render(<App />);
   const group = (name: string) => screen.getByRole("region", { name });
-  const ids = (name: string) =>
-    [...group(name).querySelectorAll<HTMLElement>("[data-reorder-id]")].map(
+  const ids = (name: string, orderGroup = name.toLowerCase()) =>
+    [...group(name).querySelectorAll<HTMLElement>(
+      `[data-reorder-group="${orderGroup}"]`,
+    )].map(
       (row) => row.dataset.reorderId,
     );
 
@@ -1551,6 +1558,13 @@ it("reorders workspaces, workspace chats, and pins independently and restores th
   expect(
     screen.getByRole("button", { name: "repo" }).getAttribute("aria-expanded"),
   ).toBe("true");
+
+  expect(ids("Workspaces", "chats:workspace")).toEqual([session.id, "second-chat"]);
+  await selectSidebarAction(
+    within(group("Workspaces")).getByRole("button", { name: "Second chat" }),
+    "Move up",
+  );
+  expect(ids("Workspaces", "chats:workspace")).toEqual(["second-chat", session.id]);
 
   expect(ids("Pinned")).toEqual([session.id, "second-chat"]);
   await selectSidebarAction(
@@ -1567,5 +1581,6 @@ it("reorders workspaces, workspace chats, and pins independently and restores th
   unmount();
   render(<App />);
   expect(ids("Workspaces")).toEqual(["workspace", NO_WORKSPACE_ID]);
+  expect(ids("Workspaces", "chats:workspace")).toEqual(["second-chat", session.id]);
   expect(ids("Pinned")).toEqual(["second-chat", session.id]);
 });

@@ -332,6 +332,20 @@ function useMenuScope(
     recomputeActive();
   }, [registerItem, recomputeActive, rowButton]);
 
+  // Keyed rows can move without remounting (a list sorted by recency), which
+  // registration never sees. Re-sync when the menu's children are reordered so
+  // indexes and highlights follow the rows.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const observer = new MutationObserver(() => {
+      const sorted = [...rowsRef.current].sort(byDomOrder);
+      if (!sameElements(orderedRowsRef.current, sorted)) syncRows();
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [containerRef, syncRows]);
+
   const registerRow = useCallback(
     (el: HTMLElement) => {
       rowsRef.current.add(el);
@@ -573,6 +587,7 @@ function useMenuScope(
         {activeRects.map(({ key, rect }) => (
           <motion.div
             key={key}
+            data-slot="sidebar-menu-active-highlight"
             className={`absolute ${shape.bg} bg-active pointer-events-none`}
             initial={false}
             animate={{

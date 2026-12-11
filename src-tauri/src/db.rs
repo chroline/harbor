@@ -374,8 +374,12 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
         let mut s: SessionRecord = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+        let before = s.status.clone();
         f(&mut s);
         s.updated_at = now();
+        if is_activity(&before, &s.status) {
+            s.last_activity_at = s.updated_at;
+        }
         tx.execute(
             "UPDATE records SET data=?1 WHERE kind='session' AND id=?2",
             params![serde_json::to_string(&s).map_err(|e| e.to_string())?, id],
@@ -384,6 +388,15 @@ impl Database {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(s)
     }
+}
+
+/// A status change that means a message was sent or received, or that the
+/// agent needs the user: a turn starting, finishing, or asking for input.
+fn is_activity(before: &str, after: &str) -> bool {
+    before != after
+        && (matches!(after, "working" | "needs_input")
+            || (matches!(before, "working" | "needs_input")
+                && matches!(after, "idle" | "completed")))
 }
 
 fn read_values(c: &Connection, kind: &str) -> Result<Vec<Value>, String> {
@@ -496,6 +509,23 @@ fn migrate_workspaces(c: &mut Connection) -> Result<(), String> {
 mod workspace_tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn only_messages_and_input_requests_count_as_activity() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(&tmp.path().join("test.sqlite")).unwrap();
+        db.put("session", "s", &json!({"id":"s","title":"Chat","providerId":"codex","cwd":"/tmp","status":"idle","mode":"gui","createdAt":0,"updatedAt":0,"lastActivityAt":1,"configOptions":[],"modes":null,"models":null,"capabilities":crate::types::AgentCapabilities::default(),"error":null,"draft":"","scrollTop":0,"reviewOpen":false,"archived":false})).unwrap();
+        let s = db.update_session("s", |s| { s.draft = "typing".into(); s.scroll_top = 40.; }).unwrap();
+        assert_eq!(s.last_activity_at, 1.);
+        let s = db.update_session("s", |s| s.status = "connecting".into()).unwrap();
+        assert_eq!(s.last_activity_at, 1.);
+        let s = db.update_session("s", |s| s.status = "idle".into()).unwrap();
+        assert_eq!(s.last_activity_at, 1.);
+        for status in ["working", "needs_input", "working", "idle"] {
+            db.update_session("s", |s| s.last_activity_at = 1.).unwrap();
+            let s = db.update_session("s", |s| s.status = status.into()).unwrap();
+            assert!(s.last_activity_at > 1., "{status} should count as activity");
+        }
+    }
     #[test]
     fn recent_events_returns_complete_newest_turns_with_worker_context() {
         let tmp = tempfile::tempdir().unwrap();

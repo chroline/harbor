@@ -2964,6 +2964,23 @@ html.transitioning *::after {
 .harbor-sidebar [data-sidebar="separator"] {
   margin-inline: 0.875rem;
 }
+.harbor-sidebar-items {
+  --sidebar-menu-icon-size: 1rem;
+  --sidebar-drag-fill: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.harbor-sidebar-items :is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"]) {
+  height: 1.875rem;
+}
+.harbor-sidebar-items [data-sidebar="menu-label"],
+.harbor-sidebar-items [data-sidebar="group-label"],
+.harbor-sidebar-items [data-sidebar="menu-button"] > kbd {
+  font-size: var(--fs-body);
+  line-height: var(--lh-caption);
+}
+.harbor-sidebar-items :is([data-sidebar="group-action"], [data-sidebar="menu-action"]) svg {
+  width: var(--sidebar-menu-icon-size);
+  height: var(--sidebar-menu-icon-size);
+}
 .harbor-sidebar [data-sidebar="menu-sub-button"] {
   /* Indent the contents, leaving the row's hit area and highlight full width. */
   padding-inline-start: 2rem;
@@ -4101,30 +4118,48 @@ html:not(.desktop) body {
   margin: 0.75rem 0 0;
 }
 
-/* Sidebar sort feedback stays on the row, including expanded workspace headers. */
-[data-reorder-id] {
-  position: relative;
+/* During a reorder the fills travel with their rows. */
+.harbor-sidebar-items [data-sidebar="menu"]:has(:is([data-reorder-dragging], [data-workspace-moving]))
+  > li[role="presentation"]
+  :is([data-slot="fluid-hover-highlight"], [data-slot="sidebar-menu-active-highlight"]) {
+  visibility: hidden;
 }
-[data-reorder-dragging="true"] {
-  opacity: 0.45;
+.harbor-sidebar-items [data-sidebar="menu"]:has(:is([data-reorder-dragging], [data-workspace-moving]))
+  [data-reorder-id][data-active="true"]:not([data-reorder-dragging]) {
+  background-color: var(--active);
+}
+.harbor-sidebar-items [data-reorder-dragging="true"] {
   cursor: grabbing;
 }
-[data-reorder-drop]::after {
+.harbor-sidebar-items
+  [data-reorder-dragging="true"]:not([data-reorder-group="workspaces"][aria-expanded="true"]) {
+  background-color: var(--sidebar-drag-fill);
+}
+.harbor-sidebar-items [data-workspace-block] {
+  isolation: isolate;
+}
+.harbor-sidebar-items [data-workspace-moving] {
+  z-index: 1;
+}
+.harbor-sidebar-items [data-workspace-moving="front"] {
+  z-index: 2;
+}
+.harbor-sidebar-items [data-workspace-block]:has(> [data-reorder-dragging]) {
+  z-index: 3;
+}
+.harbor-sidebar-items :where(
+  [data-workspace-moving],
+  [data-sidebar="menu"]:has([data-reorder-group="workspaces"][data-reorder-dragging]) > [data-workspace-block]
+)::before {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--primary);
+  inset: 0;
+  border-radius: var(--shape-input-radius, 0.5rem);
+  background-color: var(--frame-solid);
   pointer-events: none;
-  z-index: 20;
 }
-[data-reorder-drop="before"]::after {
-  top: -1px;
-}
-[data-reorder-drop="after"]::after {
-  bottom: -1px;
+.harbor-sidebar-items [data-workspace-block]:has(> [aria-expanded="true"][data-reorder-dragging])::before {
+  background-color: color-mix(in srgb, var(--frame-solid), var(--foreground) 6%);
 }
 
 .command-editor-wrapper {

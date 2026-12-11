@@ -434,6 +434,10 @@ pub struct SessionRecord {
     pub mode: String,
     pub created_at: f64,
     pub updated_at: f64,
+    /// When a message was last sent or received, or the agent asked for input.
+    /// Unlike `updated_at`, drafts and scroll positions don't change it.
+    #[serde(default)]
+    pub last_activity_at: f64,
     pub config_options: Value,
     pub modes: Value,
     pub models: Value,

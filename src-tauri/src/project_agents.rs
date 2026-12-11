@@ -170,7 +170,7 @@ async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> 
             let attachments = crate::project_attachments::resolve(&state.db, &state.data, &caller.id, args)?;
             let mut child=caller.clone();child.id=id();child.title=title;child.parent_session_id=Some(caller.id.clone());child.is_orchestrator=false;
             child.acp_session_id=None;child.native_session_id=None;child.worktree_id=None;
-            child.status="connecting".into();child.error=None;child.draft=String::new();child.scroll_top=0.;child.review_open=false;child.created_at=now();child.updated_at=now();
+            child.status="connecting".into();child.error=None;child.draft=String::new();child.scroll_top=0.;child.review_open=false;child.created_at=now();child.updated_at=now();child.last_activity_at=now();
             if let Some(workspace)=child.workspace_id.as_deref().and_then(|i|state.db.get::<Workspace>("workspace",i).ok()) {child.cwd=workspace.path;}
             let selected=args.get("model").cloned().unwrap_or_else(||crate::model_config::selections(&ProviderConfiguration{agent_info:None,config_options:caller.config_options.clone(),models:caller.models.clone(),modes:Some(caller.modes.clone())}));
             child.config_options=json!([]);child.models=Value::Null;child.modes=Value::Null;child.capabilities=AgentCapabilities::default();

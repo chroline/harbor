@@ -859,6 +859,7 @@ async fn begin_session(
         mode: "gui".into(),
         created_at: now(),
         updated_at: now(),
+        last_activity_at: now(),
         config_options: json!([]),
         modes: Value::Null,
         models: Value::Null,
@@ -2160,10 +2161,16 @@ pub fn run() {
                         .map_err(std::io::Error::other)?;
                 }
             }
-            for s in db
+            for mut s in db
                 .list::<SessionRecord>("session")
                 .map_err(std::io::Error::other)?
             {
+                // Chats from before activity tracking start from their last
+                // update, once, so opening them later doesn't reorder the sidebar.
+                if s.last_activity_at == 0. {
+                    s.last_activity_at = s.updated_at;
+                    db.put("session", &s.id, &s).map_err(std::io::Error::other)?;
+                }
                 if !s.archived && s.status != "cleanup_pending" {
                     // Requests belong to the previous process and cannot be answered
                     // after restart, even when the saved conversation can be loaded.
