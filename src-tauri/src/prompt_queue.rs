@@ -97,6 +97,23 @@ impl Queue {
         }
         Some(self.pending.remove(0))
     }
+    fn move_item(&mut self, id: &str, anchor_id: &str, after: bool) -> Result<(), String> {
+        if self.pending.iter().any(|item| {
+            item.edit_owner.is_some() || item.view.intent == SubmissionIntent::Steer
+        }) {
+            return Err("Finish editing or steering before reordering the queue".into());
+        }
+        let position = |id: &str| self.pending.iter().position(|item| item.view.id == id);
+        let (Some(from), Some(anchor)) = (position(id), position(anchor_id)) else {
+            return Err("This queue changed before the message could be moved".into());
+        };
+        if from != anchor {
+            let item = self.pending.remove(from);
+            let insert_at = anchor + usize::from(after) - usize::from(from < anchor);
+            self.pending.insert(insert_at, item);
+        }
+        Ok(())
+    }
     fn clear(&mut self) {
         self.pending.clear();
         self.cancelling = false;
@@ -296,6 +313,23 @@ impl Coordinator {
         });
         self.publish(state, snapshot.clone());
         snapshot
+    }
+    pub fn reorder(
+        &self,
+        state: &AppState,
+        session: &str,
+        child: &Option<String>,
+        id: &str,
+        anchor_id: &str,
+        after: bool,
+    ) -> Result<QueueSnapshot, String> {
+        let mut result = Ok(());
+        let snapshot = self.change(session, child, |q| {
+            result = q.move_item(id, anchor_id, after);
+        });
+        result?;
+        self.publish(state, snapshot.clone());
+        Ok(snapshot)
     }
     pub fn begin_edit(&self, state: &AppState, session: &str, child: &Option<String>, id: &str, owner: &str) -> Result<QueuedEdit, String> {
         let mut result = Err("This queued message is no longer available".to_owned());
@@ -773,6 +807,38 @@ mod tests {
         assert_eq!(q.take("a").unwrap().view.id, "a");
         assert!(q.take("a").is_none());
         assert_eq!(q.take("b").unwrap().view.id, "b");
+    }
+    #[test]
+    fn reordering_changes_dispatch_order_without_losing_new_messages() {
+        let mut q = Queue::default();
+        for id in ["a", "b", "c", "new"] {
+            q.enqueue(item(id, SubmissionIntent::Send));
+        }
+        q.move_item("a", "c", true).unwrap();
+        q.move_item("c", "b", false).unwrap();
+
+        assert!(q.take("a").is_none());
+        assert_eq!(q.take("c").unwrap().files[0].name, "notes.md");
+        assert!(q.move_item("a", "c", true).is_err());
+        for id in ["b", "a", "new"] {
+            assert_eq!(q.take(id).unwrap().view.id, id);
+        }
+    }
+    #[test]
+    fn reorder_cannot_bypass_an_active_edit_or_steer() {
+        let mut q = Queue::default();
+        q.enqueue(item("a", SubmissionIntent::Send));
+        q.enqueue(item("b", SubmissionIntent::Send));
+        q.pending[0].edit_owner = Some("main".into());
+        assert!(q.move_item("b", "a", false).is_err());
+        q.pending[0].edit_owner = None;
+
+        q.enqueue(item("steer", SubmissionIntent::Steer));
+        assert!(q.move_item("b", "steer", false).is_err());
+        q.cancelling = false;
+        for id in ["steer", "a", "b"] {
+            assert_eq!(q.take(id).unwrap().view.id, id);
+        }
     }
     #[test]
     fn editing_reserves_the_head_without_losing_attachments_or_fifo_position() {

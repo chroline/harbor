@@ -1238,6 +1238,17 @@ fn get_prompt_queue(state: tauri::State<'_, Arc<AppState>>, session_id: String, 
 #[tauri::command]
 fn remove_queued_prompt(state: tauri::State<'_, Arc<AppState>>, session_id: String, child_id: Option<String>, id: String) -> prompt_queue::QueueSnapshot {state.prompt_queues.remove(state.inner(),&session_id,&child_id,&id)}
 #[tauri::command]
+fn reorder_queued_prompt(
+    state: tauri::State<'_, Arc<AppState>>,
+    session_id: String,
+    child_id: Option<String>,
+    id: String,
+    anchor_id: String,
+    after: bool,
+) -> Result<prompt_queue::QueueSnapshot, String> {
+    state.prompt_queues.reorder(state.inner(), &session_id, &child_id, &id, &anchor_id, after)
+}
+#[tauri::command]
 async fn begin_queued_edit(state: tauri::State<'_, Arc<AppState>>, window: tauri::WebviewWindow, session_id: String, child_id: Option<String>, id: String) -> Result<prompt_queue::QueuedEdit,String> {
     let _guard = state.operations.session(&session_id).await;
     state.prompt_queues.begin_edit(state.inner(), &session_id, &child_id, &id, window.label())
@@ -2334,6 +2345,7 @@ pub fn run() {
             submit_prompt,
             get_prompt_queue,
             remove_queued_prompt,
+            reorder_queued_prompt,
             begin_queued_edit,
             end_queued_edit,
             steer_queued_prompt,

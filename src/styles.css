@@ -4236,15 +4236,6 @@ html:not(.desktop) body {
 .plan-review-menu .truncate { white-space: normal; overflow: visible; text-overflow: clip; }
 
 /* Pending prompts remain separate from messages already delivered to the agent. */
-.prompt-queue { margin: 0 0 .5rem; font-size: .75rem; color: var(--muted-foreground); }
-.prompt-queue-heading { display: flex; align-items: center; justify-content: space-between; min-height: 1.8rem; padding-inline: .6rem; }
-.prompt-queue ol { list-style: none; padding: 0; margin: 0; display: grid; gap: .25rem; }
-.prompt-queue-row { display: flex; align-items: center; gap: .6rem; padding: .45rem .6rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--muted); }
-.prompt-queue-index { flex: none; opacity: .6; font-variant-numeric: tabular-nums; }
-.prompt-queue-copy { display: grid; flex: 1; min-width: 0; gap: .2rem; }
-.prompt-queue-copy > span { color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prompt-queue-copy small { display: flex; align-items: center; gap: .25rem; overflow-wrap: anywhere; }
-.prompt-queue-error { padding: .4rem .6rem; color: var(--destructive); }
 .task-composer-actions { display: flex; align-items: center; gap: .4rem; }
 .task-composer-steer-hint { font-size: .6875rem; color: var(--muted-foreground); white-space: nowrap; }
 @media (max-width: 480px) { .task-composer-steer-hint { display: none; } }

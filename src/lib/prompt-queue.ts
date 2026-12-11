@@ -78,6 +78,25 @@ export function usePromptQueue(
         ? snapshot
         : { ...snapshot, items: [], paused: false, error: null },
     accept,
+    move: async (id: string, anchorId: string, after: boolean) => {
+      try {
+        accept(
+          await call<QueueSnapshot>("reorder_queued_prompt", {
+            sessionId,
+            childId,
+            id,
+            anchorId,
+            after,
+          }),
+        );
+      } catch (error) {
+        if (
+          sessionId === activeTarget.current.sessionId &&
+          childId === activeTarget.current.childId
+        )
+          onError(String(error));
+      }
+    },
     remove: (id: string) =>
       void call<QueueSnapshot>("remove_queued_prompt", {
         sessionId,

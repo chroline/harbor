@@ -152,6 +152,16 @@ pub enum CommandRequest {
         #[ts(rename = "childId")] child_id: Option<String>,
         id: String,
     },
+    ReorderQueuedPrompt {
+        #[ts(rename = "sessionId")]
+        session_id: String,
+        #[ts(rename = "childId")]
+        child_id: Option<String>,
+        id: String,
+        #[ts(rename = "anchorId")]
+        anchor_id: String,
+        after: bool,
+    },
     BeginQueuedEdit {
         #[ts(rename = "sessionId")] session_id: String,
         #[ts(rename = "childId")] child_id: Option<String>,
