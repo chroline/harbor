@@ -31,6 +31,32 @@ function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>) {
   return a.size === b.size && [...a].every((id) => b.has(id));
 }
 
+function sessionStatuses(sessions: SessionStatus[]) {
+  const statuses = new Map<string, string>();
+  for (const session of sessions) {
+    if (!session.archived) statuses.set(session.id, session.status);
+  }
+  return statuses;
+}
+
+function updateUnseen(
+  unseen: ReadonlySet<string>,
+  previous: ReadonlyMap<string, string>,
+  statuses: ReadonlyMap<string, string>,
+  activeId: string | undefined,
+) {
+  const next = new Set(unseen);
+  for (const [id, status] of statuses) {
+    const before = previous.get(id);
+    if (before !== undefined && before !== "completed" && status === "completed" && id !== activeId) {
+      next.add(id);
+    }
+  }
+  if (activeId) next.delete(activeId);
+  for (const id of next) if (!statuses.has(id)) next.delete(id);
+  return next;
+}
+
 /** A parent turn finishing while this chat is not open. The first observation
  *  is a baseline, so chats that were already finished at startup stay quiet. */
 export function applySessionStatuses(
@@ -39,27 +65,9 @@ export function applySessionStatuses(
   sessions: SessionStatus[],
   activeId: string | undefined,
 ): { unseen: Set<string>; previous: Map<string, string> } {
-  const next = new Set(unseen);
-  const statuses = new Map<string, string>();
-  const live = new Set<string>();
-  for (const session of sessions) {
-    if (session.archived) continue;
-    live.add(session.id);
-    statuses.set(session.id, session.status);
-    const before = previous.get(session.id);
-    if (
-      before !== undefined &&
-      before !== "completed" &&
-      session.status === "completed" &&
-      session.id !== activeId
-    ) {
-      next.add(session.id);
-    }
-    if (session.id === activeId) next.delete(session.id);
-  }
-  for (const id of next) if (!live.has(id)) next.delete(id);
+  const statuses = sessionStatuses(sessions);
   return {
-    unseen: sameIds(unseen, next) ? new Set(unseen) : next,
+    unseen: updateUnseen(unseen, previous, statuses, activeId),
     previous: statuses,
   };
 }
@@ -95,15 +103,14 @@ export function useUnseenTurns(
   activeRef.current = activeId;
 
   useEffect(() => {
+    // Capture the transition before enqueueing the update. React can replay the
+    // updater, so each invocation needs the same previous and current statuses.
+    const before = previous.current;
+    const statuses = sessionStatuses(sessions);
+    previous.current = statuses;
     setUnseen((current) => {
-      const applied = applySessionStatuses(
-        current,
-        previous.current,
-        sessions,
-        activeId,
-      );
-      previous.current = applied.previous;
-      return sameIds(current, applied.unseen) ? current : applied.unseen;
+      const next = updateUnseen(current, before, statuses, activeId);
+      return sameIds(current, next) ? current : next;
     });
   }, [sessions, activeId]);
 

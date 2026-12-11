@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderHook } from "@testing-library/react";
@@ -111,7 +111,7 @@ it("remembers an unseen finish across a remount and shows a blue dot until opene
       </>
     );
   }
-  render(<Harness />);
+  render(<StrictMode><Harness /></StrictMode>);
   expect(
     screen.getByRole("button", { name: "Finished chat" }).querySelector(
       '[data-sidebar="menu-status"]',
