@@ -28,17 +28,17 @@ beforeAll(() => {
       disconnect() {}
     },
   );
-  window.matchMedia = vi.fn().mockImplementation(() => ({
-    matches: true,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
   });
 });
 beforeEach(() => {
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches: true,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   vi.mocked(renderMermaid).mockResolvedValue(image);
 });
 afterEach(() => {

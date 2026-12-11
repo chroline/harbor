@@ -1183,7 +1183,9 @@ it("marks working chats with the thinking indicator and chats that need you with
   expect(
     running.querySelector('[data-sidebar="menu-status"][data-state="loading"]'),
   ).toBeTruthy();
-  expect(running.querySelector('[data-slot="thinking-indicator-glyph"]')).toBeTruthy();
+  expect(
+    running.querySelector('[data-slot="thinking-indicator-glyph"]')?.getAttribute("data-state"),
+  ).toBe("working");
 
   const waiting = screen.getByRole("button", {
     name: /Waiting on you,\s*Needs you/,

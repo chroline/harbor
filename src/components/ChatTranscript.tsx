@@ -109,7 +109,7 @@ function Activity({
         <TraceLine status={running ? "running" : undefined}>
           {running && (
             <TraceIcon>
-              <ThinkingIndicatorGlyph />
+              <ThinkingIndicatorGlyph size={16} />
             </TraceIcon>
           )}
           <TraceTitle>{heading}</TraceTitle>
@@ -156,7 +156,13 @@ function Activity({
                     ? "Thinking…"
                     : thoughtLabel(entry.message, entries[index + 1], endedBefore)
                 }
-                icon={<Brain />}
+                icon={
+                  active && entry === entries.at(-1) ? (
+                    <ThinkingIndicatorGlyph size={16} state="reasoning" />
+                  ) : (
+                    <Brain />
+                  )
+                }
                 status={
                   active && entry === entries.at(-1) ? "running" : undefined
                 }
@@ -174,7 +180,7 @@ function Activity({
             <TraceStep
               label="Thinking…"
               status="running"
-              icon={<ThinkingIndicatorGlyph />}
+              icon={<ThinkingIndicatorGlyph size={16} state="reasoning" />}
             />
           )}
         </Trace>

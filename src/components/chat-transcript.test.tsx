@@ -308,6 +308,13 @@ it("keeps thinking between tool calls until the response finishes", () => {
       '.transcript-activity .activity-step[data-status="running"] [data-slot="trace-title"]',
     )?.textContent,
   ).toBe("Thinking…");
+  expect(
+    document
+      .querySelector(
+        '.transcript-activity .activity-step[data-status="running"] [data-slot="thinking-indicator-glyph"]',
+      )
+      ?.getAttribute("data-state"),
+  ).toBe("reasoning");
   expect(screen.queryByText("Done")).toBeNull();
   view.rerender(<ChatTranscript entries={[tool(1)]} renderTool={renderTool} />);
   expect(
@@ -399,8 +406,8 @@ it("replaces the live header and thinking glyph with the recorded duration", () 
   );
   const header = screen.getByRole("button", { name: "Working..." });
   expect(
-    header.querySelector('[data-slot="thinking-indicator-glyph"]'),
-  ).toBeTruthy();
+    header.querySelector('[data-slot="thinking-indicator-glyph"]')?.getAttribute("data-state"),
+  ).toBe("working");
   view.rerender(
     <ChatTranscript
       entries={[

@@ -32,6 +32,15 @@
   overflow: clip;
   scroll-padding: 0;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-layout[data-warm-switch] .chat-main {
+    animation: chat-switch-in 140ms ease-out;
+  }
+  @keyframes chat-switch-in {
+    from { opacity: 0.82; }
+    to { opacity: 1; }
+  }
+}
 .conversation-scroll [data-slot="message-scroller-viewport"] {
   --scroll-fade-size: 1.5rem;
   scrollbar-width: thin;
@@ -104,7 +113,7 @@
   gap: var(--user-stack-gap);
 }
 /* The scroll-to-latest button floats over the transcript, so it uses the
-   elevated card surface (fill, blur, outline and shadow) instead of a flat tint. */
+   card surface (fill, blur and outline) instead of a flat tint. */
 .conversation-scroll [data-slot="message-scroller-button"] {
   background: transparent;
 }
@@ -146,13 +155,12 @@
 }
 .chat-transcript .transcript-user [data-slot="bubble-content"] {
   width: auto;
-  /* Same fill as the sidebar, composer, and active tabs. */
-  background: var(--shell-card);
+  background: var(--border);
   -webkit-backdrop-filter: var(--shell-card-backdrop-filter);
   backdrop-filter: var(--shell-card-backdrop-filter);
   border: 0;
-  border-radius: 1.125rem;
-  padding: 0.625rem 0.875rem;
+  border-radius: var(--shell-card-radius);
+  padding: 0.375rem 0.875rem;
   box-shadow: var(--shell-card-shadow);
 }
 .transcript-message-label {
@@ -162,7 +170,7 @@
   font-size: 0.75rem;
 }
 .chat-transcript .transcript-message .typeset {
-  --fs-body: 0.875rem;
+  --fs-body: var(--chat-text-size);
   --lh-body: 1.5rem;
   --fs-caption: 0.75rem;
   --lh-caption: 1rem;
@@ -200,16 +208,27 @@
   width: 100%;
   margin: 0.25rem 0 0.5rem;
 }
-:is(.chat-transcript, .agent-plan, .subagent-trace) [data-slot="trace-line"] {
+:is(.chat-transcript, .agent-plan) [data-slot="trace-line"] {
   font-size: 0.8125rem;
   line-height: 1.25rem;
 }
-:is(.chat-transcript, .agent-plan, .subagent-trace)
+/* Match chat text on a 24px line for activity labels and prose. */
+.chat-transcript .transcript-activity [data-slot="trace-line"],
+.chat-transcript .transcript-activity [data-slot="trace-line"] .text-xs,
+.chat-transcript .transcript-activity .tool-detail,
+.chat-transcript .transcript-activity .tool-references code,
+.chat-transcript .transcript-activity .tool-summary-status,
+.chat-transcript .transcript-activity .file-change-note,
+.chat-transcript .transcript-activity .typeset :not(pre) > code {
+  font-size: var(--chat-text-size);
+  line-height: 1.5rem;
+}
+:is(.chat-transcript, .agent-plan)
   [data-slot="trace-collapsible-trigger"] {
   border-radius: var(--radius-md);
   padding: 0.25rem 0;
 }
-:is(.chat-transcript, .agent-plan, .subagent-trace)
+:is(.chat-transcript, .agent-plan)
   [data-slot="trace-collapsible-content-inner"] {
   border: 0;
   margin-top: 0.375rem;
@@ -219,7 +238,9 @@
 }
 .transcript-activity > [data-slot="trace-collapsible-content"]
   > div > [data-slot="trace-collapsible-content-inner"] {
-  margin-top: 0.5rem;
+  /* Match the 6px message margin and 1px bubble border above the header.
+     The first step already contributes 4px of padding. */
+  margin-top: calc(0.125rem + 1px);
 }
 /* Steps sit close; each row's own padding already gives it room. */
 .transcript-activity [data-slot="trace"] {
@@ -228,7 +249,7 @@
 .transcript-activity [data-slot="trace"] > [data-slot="trace-line"] {
   padding-block: 0.25rem;
 }
-:is(.chat-transcript, .agent-plan, .subagent-trace)
+:is(.chat-transcript, .agent-plan)
   [data-slot="trace-description"] {
   font-size: inherit;
   line-height: inherit;
@@ -328,7 +349,8 @@
   background-clip: text;
   animation: shimmer 1.5s ease-in-out infinite;
 }
-[data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
+/* Keep the truncating span's text color so its ellipsis stays visible. */
+[data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] > span {
   color: transparent;
   background: linear-gradient(
     90deg,
@@ -357,7 +379,7 @@
   gap: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"],
+  [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] > span,
   .subagent-card[data-status="running"] .subagent-card-title {
     animation: none;
     background: none;
@@ -369,12 +391,12 @@
   }
 }
 .tool-detail {
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
 }
 .tool-detail .typeset {
-  --fs-body: 0.8125rem;
-  --lh-body: 1.25rem;
+  --fs-body: 0.9375rem;
+  --lh-body: 1.5rem;
 }
 .tool-detail .typeset :is(h1, h2, h3, h4, h5, h6) {
   font-size: inherit;

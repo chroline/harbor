@@ -4743,7 +4743,7 @@ html:not(.desktop) body {
 .command-editor,
 .command-editor-placeholder {
   padding: 0.5rem;
-  font-size: var(--fs-subtitle, 0.875rem);
+  font-size: var(--chat-text-size);
   line-height: var(--lh-subtitle, 1.25rem);
   font-variation-settings:
     "wght" 400,
@@ -4782,13 +4782,6 @@ html:not(.desktop) body {
   max-height: min(16rem, var(--radix-popover-content-available-height));
   z-index: 1000;
 }
-@media (pointer: coarse) {
-  .command-editor,
-  .command-editor-placeholder {
-    font-size: 1rem;
-  }
-}
-
 /* A single review surface for Claude, Codex, and Grok plan approvals. */
 .request-card.request-card-plan { padding: 0; overflow: visible; max-width:none; border:0; background:transparent; box-shadow:none; }
 .chat-transcript .request-card-plan { margin-inline:calc(-1 * var(--transcript-message-inset)); width:calc(100% + 2 * var(--transcript-message-inset)); }
