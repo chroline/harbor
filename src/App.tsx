@@ -296,6 +296,10 @@ export default function App() {
   };
   const [contextOpen, setContextOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Prompts of tasks whose worktree or agent is still starting, by session.
+  const [startingTasks, setStartingTasks] = useState<
+    Record<string, { text: string; worktree: boolean }>
+  >({});
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const creatingRef = useRef(false);
   const [tree, setTree] = useState(true);
@@ -439,54 +443,95 @@ export default function App() {
     setError(null);
     const text = prompt;
     const pendingFiles = files;
+    const newWorktree = canWorktree && tree;
+    const initialConfig = json(modelState.selections);
+    let attachments: Awaited<ReturnType<typeof prepareAttachments>>;
+    let pending: SessionRecord;
     try {
-      const attachments = pendingFiles.length
+      attachments = pendingFiles.length
         ? await prepareAttachments(pendingFiles)
         : [];
-      const session = await call<SessionRecord>("create_session", {
+      // Record the conversation first so the chat opens while its worktree and
+      // agent start.
+      pending = await call<SessionRecord>("prepare_session", {
         workspaceId: workspace || null,
         providerId: supportedProviderId(provider),
         title:
           text.trim() || pendingFiles[0]?.name || "New conversation",
-        newWorktree: canWorktree && tree,
+        newWorktree,
         branch:
           branch.trim() || `harbor/task-${crypto.randomUUID().slice(0, 8)}`,
         base: base.trim() || "HEAD",
-        initialConfig: json(modelState.selections),
       });
-      await refresh().catch((e) => setError(String(e)));
-      // Failed connections already own a session: keep the prompt there for retry.
-      const failed = !!session.error || session.status === "error";
-      updateSession({ ...session, draft: failed ? text : session.draft });
-      setPrompt("");
-      setFiles([]);
-      if (failed) setDraftFiles(`${session.id}:root`, pendingFiles);
-      setBranch("");
-      // Keep the chat the user opened while this worktree/agent was starting.
-      transitionPage(() =>
-        setHistory((current) =>
-          current.entries[current.index] === "home"
-            ? visit(current, { session: session.id })
-            : current,
-        ),
-      );
-      if (!failed) {
-        void call("send_prompt", {
-          sessionId: session.id,
-          text: normalizeCommandAliases(text, catalog.commands),
-          ...(attachments.length ? { attachments } : {}),
-        }).catch((e) => {
-          restoreDraftFiles(`${session.id}:root`, pendingFiles);
-          updateSession({ ...session, draft: text });
-          setError(String(e));
-        });
-      }
     } catch (e) {
       setError(String(e));
+      return;
     } finally {
       creatingRef.current = false;
       setCreating(false);
     }
+    updateSession(pending);
+    setStartingTasks((current) => ({
+      ...current,
+      [pending.id]: { text, worktree: newWorktree },
+    }));
+    setPrompt("");
+    setFiles([]);
+    setBranch("");
+    // Keep the chat the user opened in the meantime.
+    transitionPage(() =>
+      setHistory((current) =>
+        current.entries[current.index] === "home"
+          ? visit(current, { session: pending.id })
+          : current,
+      ),
+    );
+    const settle = () =>
+      setStartingTasks(({ [pending.id]: _, ...rest }) => rest);
+    let session: SessionRecord;
+    try {
+      session = await call<SessionRecord>("start_session", {
+        sessionId: pending.id,
+        initialConfig,
+      });
+    } catch (e) {
+      // The worktree failed and the conversation is gone: give the prompt back
+      // on the new-task page.
+      settle();
+      setError(String(e));
+      await refresh().catch(() => {});
+      setPrompt((current) => current || text);
+      restoreDraftFiles("home", pendingFiles);
+      transitionPage(() =>
+        setHistory((current) => {
+          const entry = current.entries[current.index];
+          return typeof entry === "object" && entry.session === pending.id
+            ? visit(current, "home")
+            : current;
+        }),
+      );
+      return;
+    }
+    await refresh().catch((e) => setError(String(e)));
+    // Failed connections already own a session: keep the prompt there for retry.
+    const failed = !!session.error || session.status === "error";
+    updateSession({ ...session, draft: failed ? text : session.draft });
+    if (failed) {
+      setDraftFiles(`${session.id}:root`, pendingFiles);
+      settle();
+      return;
+    }
+    void call("send_prompt", {
+      sessionId: session.id,
+      text: normalizeCommandAliases(text, catalog.commands),
+      ...(attachments.length ? { attachments } : {}),
+    })
+      .catch((e) => {
+        restoreDraftFiles(`${session.id}:root`, pendingFiles);
+        updateSession({ ...session, draft: text });
+        setError(String(e));
+      })
+      .finally(settle);
   };
   const goBack = () => {
     transitionPage(() => setHistory((current) => travel(current, -1)));
@@ -1137,6 +1182,7 @@ export default function App() {
                 processRequest={processRequest?.sessionId === active.id ? processRequest : undefined}
                 onProcessOpened={() => setProcessRequest(null)}
                 tabsTarget={chatTabsTarget}
+                starting={startingTasks[active.id]}
                 onTabDividerChange={setTabDividerVisible}
               />
             ) : (

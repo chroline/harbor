@@ -102,6 +102,23 @@ pub enum CommandRequest {
         #[ts(rename = "initialConfig")]
         initial_config: Option<Value>,
     },
+    PrepareSession {
+        #[ts(rename = "workspaceId")]
+        workspace_id: Option<String>,
+        #[ts(rename = "providerId")]
+        provider_id: SupportedProviderId,
+        title: String,
+        #[ts(rename = "newWorktree")]
+        new_worktree: bool,
+        branch: String,
+        base: String,
+    },
+    StartSession {
+        #[ts(rename = "sessionId")]
+        session_id: String,
+        #[ts(rename = "initialConfig")]
+        initial_config: Option<Value>,
+    },
     Reconnect {
         #[ts(rename = "sessionId")]
         session_id: String,

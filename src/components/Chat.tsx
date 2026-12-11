@@ -91,6 +91,7 @@ import {
   array,
   sameWorker,
   type Interaction,
+  type TimelineEntry,
   type Tool,
   type ToolTerminalOutput,
 } from "../lib/protocol";
@@ -106,8 +107,11 @@ export function Chat({
   projectChild,
   projectSelectionVersion = 0,
   onProjectConversationChange,
+  starting,
 }: {
   session: SessionRecord;
+  /** The first prompt of a task whose worktree or agent is still starting. */
+  starting?: { text: string; worktree: boolean };
   projectChild?: string | null;
   projectSelectionVersion?: number;
   onProjectConversationChange?: (child: string | null) => void;
@@ -589,6 +593,38 @@ export function Chat({
         : [],
     [transcript, child, conversationReady],
   );
+  // Show a starting task's prompt until the agent records it.
+  const startingPrompt =
+    starting && !child &&
+    !entries.some((entry) => entry.type === "message" && entry.message.role === "user")
+      ? starting
+      : undefined;
+  const shownEntries = useMemo(
+    (): TimelineEntry[] =>
+      startingPrompt
+        ? [
+            ...entries,
+            {
+              type: "message",
+              sequence: Number.MAX_SAFE_INTEGER,
+              message: {
+                id: "starting-prompt",
+                streamId: "starting-prompt",
+                sequence: Number.MAX_SAFE_INTEGER,
+                role: "user",
+                text: startingPrompt.text,
+                timestamp: session.createdAt,
+              },
+            },
+          ]
+        : entries,
+    [entries, startingPrompt?.text, session.createdAt],
+  );
+  const startingLabel = startingPrompt
+    ? startingPrompt.worktree && !session.worktreeId
+      ? "Creating worktree…"
+      : "Starting your agent…"
+    : undefined;
   const minimapItems = useMemo(() => chatMinimapItems(entries), [entries]);
   const configurationError =
     connected &&
@@ -704,7 +740,7 @@ export function Chat({
   const renderedTranscript = useMemo(
     () => (
       <ChatTranscript
-        entries={entries}
+        entries={shownEntries}
         providerId={session.providerId}
         renderPlan={(interaction) =>
           interaction.status === "pending" &&
@@ -764,6 +800,15 @@ export function Chat({
                 />
               </TranscriptRow>
             ))}
+        {startingLabel && (
+          <TranscriptRow id="starting-task">
+            <Marker>
+              <MarkerContent>
+                <ThinkingIndicator label={startingLabel} />
+              </MarkerContent>
+            </Marker>
+          </TranscriptRow>
+        )}
         {session.status === "needs_input" && !transcript.requests.length && (
           <TranscriptRow id="waiting-for-response">
             <Marker>
@@ -776,13 +821,15 @@ export function Chat({
       </ChatTranscript>
     ),
     [
-      entries,
+      shownEntries,
+      startingLabel,
       visibleRequests,
       transcript,
       child,
       workerWorking,
       session.status,
       session.id,
+      session.providerId,
       connected,
     ],
   );

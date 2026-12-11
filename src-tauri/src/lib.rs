@@ -73,8 +73,17 @@ pub struct AppState {
     generations: StdMutex<HashMap<String, String>>,
     operations: operations::Operations,
     pull_requests: pull_requests::Cache,
+    // Tasks whose conversation exists but whose worktree and agent are still starting.
+    pending_sessions: StdMutex<HashMap<String, PendingSession>>,
     quitting: AtomicBool,
 }
+struct PendingSession {
+    workspace: Option<Workspace>,
+    new_worktree: bool,
+    branch: String,
+    base: String,
+}
+
 fn session_accepts_turn(session: &SessionRecord, wire_id: &str) -> bool {
     !session.archived && session.mode == "gui" && session.acp_session_id.as_deref() == Some(wire_id)
 }
@@ -763,36 +772,76 @@ async fn create_session(
 ) -> Result<SessionRecord, String> {
     create_session_impl(state.inner(), workspace_id, provider_id, title, new_worktree, branch, base, initial_config, None, false).await
 }
+/// Records a new task's conversation right away so the UI can open it while
+/// `start_session` creates the worktree and connects the agent.
+#[tauri::command]
+async fn prepare_session(
+    state: tauri::State<'_, Arc<AppState>>,
+    workspace_id: Option<String>,
+    provider_id: String,
+    title: String,
+    new_worktree: bool,
+    branch: String,
+    base: String,
+) -> Result<SessionRecord, String> {
+    let (session, pending) = begin_session(state.inner(), workspace_id, provider_id, title, new_worktree, branch, base, None, false).await?;
+    state.pending_sessions.lock().unwrap().insert(session.id.clone(), pending);
+    Ok(session)
+}
+#[tauri::command]
+async fn start_session(
+    state: tauri::State<'_, Arc<AppState>>,
+    session_id: String,
+    initial_config: Option<Value>,
+) -> Result<SessionRecord, String> {
+    let _guard = state.operations.session(&session_id).await;
+    let pending = state
+        .pending_sessions
+        .lock()
+        .unwrap()
+        .remove(&session_id)
+        .ok_or("This task has already started")?;
+    let session: SessionRecord = state.db.get("session", &session_id)?;
+    if session.archived {
+        return Err("This task was archived before it started".into());
+    }
+    finish_session(state.inner(), session, pending, initial_config).await
+}
 async fn create_session_impl(
     state: &Arc<AppState>, workspace_id: Option<String>, provider_id: String,
     title: String, new_worktree: bool, branch: String, base: String,
     initial_config: Option<Value>, project_id: Option<String>, is_orchestrator: bool,
 ) -> Result<SessionRecord, String> {
+    let (session, pending) = begin_session(state, workspace_id, provider_id, title, new_worktree, branch, base, project_id, is_orchestrator).await?;
+    let _guard = state.operations.session(&session.id).await;
+    finish_session(state, session, pending, initial_config).await
+}
+/// Validates the request and saves the conversation in its connecting state.
+/// Fast: the worktree and agent are left to `finish_session`.
+async fn begin_session(
+    state: &Arc<AppState>, workspace_id: Option<String>, provider_id: String,
+    title: String, new_worktree: bool, branch: String, base: String,
+    project_id: Option<String>, is_orchestrator: bool,
+) -> Result<(SessionRecord, PendingSession), String> {
     if state.quitting.load(Ordering::SeqCst) { return Err("Harbor is quitting".into()); }
     state.provider(&provider_id)?;
     let session_id = id();
-    let _guard = state.operations.session(&session_id).await;
     let workspace_id = workspace_id.filter(|id| !id.trim().is_empty());
     let workspace = workspace_id
         .as_ref()
         .map(|id| state.db.get::<Workspace>("workspace", id))
         .transpose()?;
-    // Protect this checkout from archival while creating/registering its chat.
-    let workspace_guard = if let Some(workspace) = &workspace {
-        Some(state.operations.workspace(&workspace.path).await)
-    } else {
-        None
+    if let Some(workspace) = &workspace {
+        workspaces::canonical_folder(&workspace.path)?;
+        if new_worktree && !workspaces::git_root(&workspace.path) {
+            return Err("New worktrees require a Git checkout root. Use the workspace folder instead.".into());
+        }
+    }
+    // The workspace folder stands in until the worktree exists.
+    let cwd = match &workspace {
+        Some(workspace) => workspace.path.clone(),
+        None => freeform_directory(&state.data, &session_id)?,
     };
-    let (cwd, tree) = task_workspace(
-        &state.db,
-        &state.data,
-        &session_id,
-        workspace.as_ref(),
-        new_worktree,
-        branch,
-        base,
-    )
-    .await?;
     let session = SessionRecord {
         parent_session_id: None,
         is_orchestrator,
@@ -805,7 +854,7 @@ async fn create_session_impl(
         cwd,
         acp_session_id: None,
         native_session_id: None,
-        worktree_id: tree.map(|t| t.id),
+        worktree_id: None,
         status: "connecting".into(),
         mode: "gui".into(),
         created_at: now(),
@@ -824,9 +873,34 @@ async fn create_session_impl(
     if let Some(workspace_id) = &session.workspace_id {
         state.db.touch_workspace(workspace_id)?;
     }
-    drop(workspace_guard);
     let _ = state.app.emit("session-changed", &session);
-    initialize_session(state,&session,initial_config).await
+    Ok((session, PendingSession { workspace, new_worktree, branch, base }))
+}
+/// Creates or finds the task's worktree, then connects the agent. Callers hold
+/// the session's operation lock. A worktree failure removes the conversation:
+/// it never had an agent, and its folder would point at the main checkout.
+async fn finish_session(
+    state: &Arc<AppState>, session: SessionRecord, pending: PendingSession,
+    initial_config: Option<Value>,
+) -> Result<SessionRecord, String> {
+    let session = if let Some(workspace) = &pending.workspace {
+        // Protect this checkout from archival while creating/registering its chat.
+        let _workspace_guard = state.operations.workspace(&workspace.path).await;
+        match task_workspace(&state.db, &state.data, &session.id, Some(workspace), pending.new_worktree, pending.branch, pending.base).await {
+            Ok((cwd, tree)) => state.update(&session.id, |s| {
+                s.is_git = workspaces::git_directory(&cwd);
+                s.cwd = cwd;
+                s.worktree_id = tree.map(|t| t.id);
+            })?,
+            Err(e) => {
+                let _ = state.db.delete("session", &session.id);
+                return Err(e);
+            }
+        }
+    } else {
+        session
+    };
+    initialize_session(state, &session, initial_config).await
 }
 async fn initialize_session(state:&Arc<AppState>,session:&SessionRecord,initial_config:Option<Value>)->Result<SessionRecord,String> {
     match connect(state, &session, false).await {
@@ -2128,6 +2202,7 @@ pub fn run() {
                 generations: StdMutex::new(HashMap::new()),
                 operations: operations::Operations::default(),
                 pull_requests: pull_requests::Cache::default(),
+                pending_sessions: StdMutex::new(HashMap::new()),
                 quitting: AtomicBool::new(false),
             });
             app.manage(state.clone());
@@ -2244,6 +2319,8 @@ pub fn run() {
             list_editors,
             probe_provider,
             create_session,
+            prepare_session,
+            start_session,
             reconnect,
             authenticate,
             set_config,

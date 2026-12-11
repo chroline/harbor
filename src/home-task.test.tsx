@@ -55,8 +55,8 @@ vi.mock("./components/ModelMenu", () => ({
 }));
 vi.mock("./components/BackgroundProcesses", () => ({ BackgroundProcesses: () => null }));
 vi.mock("./components/Chat", () => ({
-  Chat: ({ session, projectChild }: { session: SessionRecord; projectChild?: string | null }) => (
-    <div aria-label="Active chat">
+  Chat: ({ session, projectChild, starting }: { session: SessionRecord; projectChild?: string | null; starting?: { text: string } }) => (
+    <div aria-label="Active chat" data-starting={starting?.text}>
       {session.title}
       {projectChild && <span data-testid="selected-project-worker">{projectChild}</span>}
       <textarea aria-label="Chat draft" value={session.draft} readOnly />
@@ -301,7 +301,7 @@ it("keeps projects in their own sidebar group with their workspace association",
   fireEvent.click(projects.getByRole("button", { name: "Release" }));
   await waitFor(() => expect(screen.getByLabelText("Active chat")).toBeTruthy());
   expect(mocks.call).toHaveBeenCalledWith("open_project_orchestrator", { projectId: "release" });
-  expect(mocks.call.mock.calls.some(([command]) => command === "create_session")).toBe(false);
+  expect(mocks.call.mock.calls.some(([command]) => command === "prepare_session")).toBe(false);
 });
 
 it("opens the project editor from its sidebar group using the project's workspace", async () => {
@@ -456,7 +456,7 @@ it("shows No workspace alongside the other workspaces and starts freeform tasks 
   fireEvent.click(screen.getByRole("button", { name: "Start task" }));
   await waitFor(() =>
     expect(mocks.call).toHaveBeenCalledWith(
-      "create_session",
+      "prepare_session",
       expect.objectContaining({ workspaceId: null, newWorktree: false }),
     ),
   );
@@ -477,7 +477,7 @@ it("starts a chat in the workspace selected from the sidebar", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Start task" }));
   await waitFor(() =>
     expect(mocks.call).toHaveBeenCalledWith(
-      "create_session",
+      "prepare_session",
       expect.objectContaining({ workspaceId: "workspace", newWorktree: true }),
     ),
   );
@@ -694,14 +694,16 @@ it("preserves navigation made while the worktree status check is pending", async
   expect(screen.getByLabelText("Active chat").textContent).toBe("Another task");
 });
 
-it("creates and sends directly from Home once, using the selected model configuration", async () => {
+it("opens the new chat at once and sends after it starts, using the selected model configuration", async () => {
   let finish!: (value: SessionRecord) => void;
   mocks.call.mockImplementation((command) =>
-    command === "create_session"
-      ? new Promise((resolve) => {
-          finish = resolve;
-        })
-      : Promise.resolve(),
+    command === "prepare_session"
+      ? Promise.resolve(session)
+      : command === "start_session"
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : Promise.resolve(),
   );
   render(<App />);
   typePrompt();
@@ -714,21 +716,30 @@ it("creates and sends directly from Home once, using the selected model configur
   );
   expect(mocks.call).toHaveBeenCalledTimes(1);
   expect(mocks.call).toHaveBeenCalledWith(
-    "create_session",
+    "prepare_session",
     expect.objectContaining({
       workspaceId: null,
       newWorktree: false,
       providerId: "codex",
-      initialConfig: {
-        model: "chosen-model",
-        effort: "high",
-        mode: "read-only",
-        collaboration_mode: "plan",
-        "fast-mode": false,
-      },
     }),
   );
   expect(screen.queryByRole("dialog")).toBeNull();
+  // The chat opens with the prompt while the agent starts.
+  const chat = await screen.findByLabelText("Active chat");
+  expect(chat.getAttribute("data-starting")).toBe("Inspect the handler");
+  expect(mocks.call).toHaveBeenCalledWith("start_session", {
+    sessionId: "new-chat",
+    initialConfig: {
+      model: "chosen-model",
+      effort: "high",
+      mode: "read-only",
+      collaboration_mode: "plan",
+      "fast-mode": false,
+    },
+  });
+  expect(
+    mocks.call.mock.calls.some(([command]) => command === "send_prompt"),
+  ).toBe(false);
   finish(session);
   await waitFor(() =>
     expect(mocks.call).toHaveBeenCalledWith("send_prompt", {
@@ -736,7 +747,36 @@ it("creates and sends directly from Home once, using the selected model configur
       text: "Inspect the handler",
     }),
   );
-  expect(screen.getByLabelText("Active chat")).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      screen.getByLabelText("Active chat").hasAttribute("data-starting"),
+    ).toBe(false),
+  );
+});
+
+it("returns to the new-task page with the prompt when the worktree cannot be created", async () => {
+  mocks.call.mockImplementation(async (command) => {
+    if (command === "prepare_session") return { ...session, workspaceId: "workspace" };
+    if (command === "start_session") throw new Error("Worktree failed");
+  });
+  render(<App />);
+  await selectSidebarAction(
+    within(screen.getByRole("region", { name: "Workspaces" })).getByRole("button", { name: "repo" }),
+    "New task",
+  );
+  typePrompt();
+  fireEvent.click(screen.getByRole("button", { name: "Start task" }));
+  await waitFor(() =>
+    expect(mocks.setError).toHaveBeenCalledWith("Error: Worktree failed"),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("textbox", { name: "Describe a new task" }).textContent,
+    ).toBe("Inspect the handler"),
+  );
+  expect(
+    mocks.call.mock.calls.some(([command]) => command === "send_prompt"),
+  ).toBe(false);
 });
 
 it("starts a project's agent immediately and reopens its existing conversation", async () => {
@@ -751,7 +791,7 @@ it("starts a project's agent immediately and reopens its existing conversation",
   fireEvent.click(row);
   await screen.findByLabelText("Active chat");
   expect(mocks.call).toHaveBeenCalledWith("start_project", expect.objectContaining({ projectId: "repo", providerId: "codex", fresh: false }));
-  expect(mocks.call.mock.calls.some(([command]) => command === "send_prompt" || command === "create_session")).toBe(false);
+  expect(mocks.call.mock.calls.some(([command]) => command === "send_prompt" || command === "prepare_session" || command === "start_session")).toBe(false);
   expect(screen.queryByRole("textbox", { name: "Describe a new task" })).toBeNull();
   fireEvent.click(row);
   await waitFor(() => expect(mocks.call.mock.calls.filter(([command]) => command === "open_project_orchestrator")).toHaveLength(2));
@@ -810,11 +850,13 @@ it("lets another chat stay open while a new worktree starts in the background", 
   ];
   let finish!: (value: SessionRecord) => void;
   mocks.call.mockImplementation((command) =>
-    command === "create_session"
-      ? new Promise((resolve) => {
-          finish = resolve;
-        })
-      : Promise.resolve(),
+    command === "prepare_session"
+      ? Promise.resolve(session)
+      : command === "start_session"
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : Promise.resolve(),
   );
   render(<App />);
   fireEvent.click(
@@ -826,6 +868,10 @@ it("lets another chat stay open while a new worktree starts in the background", 
   typePrompt();
   fireEvent.click(screen.getByRole("button", { name: "Start task" }));
   fireEvent.click(screen.getByRole("button", { name: "Another task" }));
+  expect(screen.getByLabelText("Active chat").textContent).toBe("Another task");
+  await waitFor(() =>
+    expect(mocks.call).toHaveBeenCalledWith("start_session", expect.anything()),
+  );
   expect(screen.getByLabelText("Active chat").textContent).toBe("Another task");
   finish(session);
   await waitFor(() =>
@@ -878,7 +924,10 @@ it("opens an existing failed connection with its prompt preserved instead of sen
     (screen.getByRole("textbox", { name: "Chat draft" }) as HTMLTextAreaElement)
       .value,
   ).toBe("Inspect the handler");
-  expect(mocks.call).toHaveBeenCalledTimes(1);
+  expect(mocks.call.mock.calls.map(([command]) => command)).toEqual([
+    "prepare_session",
+    "start_session",
+  ]);
 });
 
 it("New task and its shortcut return to and focus the home composer", () => {
@@ -952,7 +1001,7 @@ it("uses an ordinary workspace without worktree controls", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Start task" }));
   await waitFor(() =>
     expect(mocks.call).toHaveBeenCalledWith(
-      "create_session",
+      "prepare_session",
       expect.objectContaining({ workspaceId: "workspace", newWorktree: false }),
     ),
   );
@@ -1170,12 +1219,12 @@ it("starts tasks directly in a workspace with no project", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Start task" }));
   await waitFor(() =>
     expect(mocks.call).toHaveBeenCalledWith(
-      "create_session",
+      "prepare_session",
       expect.objectContaining({ workspaceId: "standalone", newWorktree: true }),
     ),
   );
   const args = mocks.call.mock.calls.find(
-    ([command]) => command === "create_session",
+    ([command]) => command === "prepare_session",
   )![1];
   expect(args).not.toHaveProperty("projectId");
   expect(
@@ -1201,7 +1250,7 @@ it("adds a workspace folder directly and selects it for a new task", async () =>
       mocks.addedWorkspace = workspace;
       return workspace;
     }
-    if (command === "create_session")
+    if (command === "prepare_session" || command === "start_session")
       return { ...session, workspaceId: "added" };
   });
   render(<App />);
@@ -1224,7 +1273,7 @@ it("adds a workspace folder directly and selects it for a new task", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Start task" }));
   await waitFor(() =>
     expect(mocks.call).toHaveBeenCalledWith(
-      "create_session",
+      "prepare_session",
       expect.objectContaining({ workspaceId: "added", newWorktree: false }),
     ),
   );
@@ -1438,7 +1487,7 @@ it("selects a sidebar workspace without a modal and starts its worktree with the
   );
   await waitFor(() =>
     expect(mocks.call).toHaveBeenCalledWith(
-      "create_session",
+      "prepare_session",
       expect.objectContaining({
         workspaceId: "workspace",
         newWorktree: true,
@@ -1449,7 +1498,7 @@ it("selects a sidebar workspace without a modal and starts its worktree with the
   );
 });
 
-it("reorders workspaces and pins independently and restores them", async () => {
+it("reorders workspaces, workspace chats, and pins independently and restores them", async () => {
   mocks.initialSessions = [
     session,
     { ...session, id: "second-chat", title: "Second chat" },

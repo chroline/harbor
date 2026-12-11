@@ -286,6 +286,8 @@ mockIPC(
       }
       case "start_project":
       case "create_project_orchestrator":
+      // The app records a conversation with prepare_session, then starts it.
+      case "prepare_session":
       case "create_session": {
         const project = ["start_project", "create_project_orchestrator"].includes(command) ? data.projects.find((p) => p.id === args.projectId) : undefined;
         if (project) {
@@ -360,6 +362,8 @@ mockIPC(
         }
         return structuredClone(session);
       }
+      case "start_session":
+        return structuredClone(s);
       case "set_config":
         if (args.configId === "__legacy_mode") s!.modes = grokModes(args.value);
         else if (args.configId === "model") s!.configOptions = config(args.value, s!.providerId);
@@ -480,6 +484,7 @@ mockIPC(
           draft: args.draft,
           scrollTop: args.scrollTop,
           reviewOpen: args.reviewOpen,
+          ...(args.sidebarSection ? { sidebarSection: args.sidebarSection } : {}),
         });
         return;
       case "create_shell_terminal": {
