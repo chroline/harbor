@@ -11,7 +11,6 @@ import {
 import { TaskComposer } from "./TaskComposer";
 import { EffortChooser } from "./kokonutui/effort-chooser";
 import { useState } from "react";
-import { createPortal } from "react-dom";
 import userEvent from "@testing-library/user-event";
 import type { ModePickerProps } from "./ModePicker";
 import { chatMode } from "../lib/chat-mode";
@@ -73,37 +72,10 @@ it("lets pointer and keyboard interactions select effort in a portalled composer
   expect(change).toHaveBeenCalledExactlyOnceWith("high");
 });
 
-it("keeps executable configuration open when saving clears the connection error", async () => {
-  function ConfigurationAction() {
-    const [open, setOpen] = useState(false);
-    return (
-      <>
-        <button onClick={() => setOpen(true)}>Configure executable</button>
-        {open &&
-          createPortal(
-            <div role="dialog">Connection check result</div>,
-            document.body,
-          )}
-      </>
-    );
-  }
-  const props = (error?: string) => ({
-    ...defaults,
-    onSubmit: () => {},
-    configurationAction: <ConfigurationAction />,
-    modePicker: { error, onChange: () => {} },
-  });
-  const { rerender } = render(
-    <TaskComposer {...props("Executable missing")} />,
-  );
-  await userEvent.click(
-    screen.getByRole("button", { name: "Configure executable" }),
-  );
-  rerender(<TaskComposer {...props()} />);
+it("does not render a persistent configuration error above the composer", () => {
+  render(<TaskComposer {...defaults} onSubmit={() => {}} modePicker={{ error: "Agent connection closed", onChange: () => {} }} />);
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByRole("dialog").textContent).toBe(
-    "Connection check result",
-  );
+  expect(screen.queryByText("Agent connection closed")).toBeNull();
 });
 
 it("sends on Enter and the button, but not on Shift+Enter or during composition", () => {

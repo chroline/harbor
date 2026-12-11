@@ -96,7 +96,6 @@ import {
   providerGlyph,
 } from "./components/shared";
 import { DiscoveryModelMenu } from "./components/ModelMenu";
-import { ProviderConnectionButton } from "./components/ProviderConnectionButton";
 import { useCommandCatalog } from "./lib/command-catalog";
 import { useProviderConfig } from "./lib/provider-config";
 import { Chat } from "./components/Chat";
@@ -1077,12 +1076,6 @@ export default function App() {
                       actionLabel={creating ? "Starting task…" : "Start task"}
                       actionDisabled={!canCreate}
                       modePicker={discoveryMode(modelState, creating)}
-                      configurationAction={
-                        <ProviderConnectionButton
-                          providerId={provider}
-                          disabled={creating}
-                        />
-                      }
                       disabled={creating}
                       busy={creating}
                       textareaProps={{

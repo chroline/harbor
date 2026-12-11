@@ -11,7 +11,8 @@ import {
 } from "./provider-config";
 import type { ProviderDefinition } from "./bindings/ProviderDefinition";
 
-const { call } = vi.hoisted(() => ({ call: vi.fn() }));
+const { call, toastError } = vi.hoisted(() => ({ call: vi.fn(), toastError: vi.fn() }));
+vi.mock("../components/ui/toaster", () => ({ toast: { error: toastError } }));
 vi.mock("./api", () => ({ desktop: true, call, json: (v: unknown) => v }));
 afterEach(() => {
   cleanup();
@@ -30,9 +31,7 @@ it("rediscovers models after replacing a missing executable for the same provide
   const hook = renderHook(({ p }) => useProviderConfig(p), {
     initialProps: { p },
   });
-  await waitFor(() =>
-    expect(hook.result.current.error).toContain("not installed"),
-  );
+  await waitFor(() => expect(toastError).toHaveBeenCalled());
   call.mockResolvedValueOnce(config("renamed-model"));
   hook.rerender({
     p: { ...p, command: "local-codex-acp", nativeCommand: "local-codex-acp" },
@@ -82,19 +81,18 @@ it("serializes rapid mode changes and shares the final selection before launch",
   expect(launch.result.current.selections.collaboration_mode).toBe("default");
 });
 
-it("keeps a failed prelaunch mode change blocked until retried or canceled", async () => {
+it("rolls back a failed prelaunch change and reports it once", async () => {
   call.mockResolvedValueOnce(config("fast"));
   const hook = renderHook(() => useProviderConfig(provider("mode-error")));
   await waitFor(() => expect(hook.result.current.config).toBeDefined());
+  toastError.mockClear();
   call.mockRejectedValueOnce(new Error("Mode unavailable"));
   act(() => hook.result.current.set("mode", "plan"));
-  await waitFor(() =>
-    expect(hook.result.current.error).toContain("Mode unavailable"),
-  );
-  expect(hook.result.current.pending?.mode).toBe("plan");
-  expect(hook.result.current.blocked?.()).toBe(true);
-  act(() => hook.result.current.cancel?.());
+  await waitFor(() => expect(toastError).toHaveBeenCalledOnce());
+  expect(toastError).toHaveBeenCalledWith("Agent configuration failed", { description: "Error: Mode unavailable" });
+  expect(hook.result.current.pending).toBeUndefined();
   expect(hook.result.current.blocked?.()).toBe(false);
+  expect(hook.result.current.selections.model).toBe("fast");
 });
 
 it("carries legacy modes into launch only when no modern mode control exists", () => {

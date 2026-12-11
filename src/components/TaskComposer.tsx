@@ -25,7 +25,6 @@ type TaskComposerProps = Pick<
   context?: ReactNode;
   modelMenu: ReactNode;
   modePicker?: ModePickerProps;
-  configurationAction?: ReactNode;
   onSubmit: (intent?: "send" | "steer") => void;
   actionLabel: string;
   actionDisabled?: boolean;
@@ -39,7 +38,6 @@ export function TaskComposer({
   context,
   modelMenu,
   modePicker,
-  configurationAction,
   onSubmit,
   actionLabel,
   actionDisabled,
@@ -84,37 +82,6 @@ export function TaskComposer({
       {fileError && (
         <div className="composer-configuration-error" role="alert">
           {fileError}
-        </div>
-      )}
-      {/* Keep a configuration dialog mounted when saving clears the error. */}
-      {(modePicker?.error || configurationAction) && (
-        <div
-          className="composer-configuration-error"
-          role={modePicker?.error ? "alert" : undefined}
-          style={modePicker?.error ? undefined : { display: "none" }}
-        >
-          <span>{modePicker?.error}</span>
-          {configurationAction}
-          {modePicker?.onRetry && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={modePicker.busy || modePicker.disabled}
-              onClick={modePicker.onRetry}
-            >
-              Retry change
-            </Button>
-          )}
-          {modePicker?.onCancel && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={modePicker.busy}
-              onClick={modePicker.onCancel}
-            >
-              Cancel change
-            </Button>
-          )}
         </div>
       )}
       <InputMessage

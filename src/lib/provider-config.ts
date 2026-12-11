@@ -1,3 +1,4 @@
+import { toast } from "../components/ui/toaster";
 import { supportedProviderId } from "./providers";
 import { useEffect, useSyncExternalStore } from "react";
 import { call, desktop, json } from "./api";
@@ -119,12 +120,8 @@ async function load(
       });
   } catch (error) {
     if ((generations.get(key) ?? 0) !== generation) return;
-    publish(key, {
-      ...previous,
-      pending: entries.get(key)?.pending,
-      busy: false,
-      error: String(error),
-    });
+    publish(key, { config: previous?.config, busy: false });
+    toast.error("Agent configuration failed", { description: String(error) });
   }
 }
 type ProviderConfigState = Entry & {

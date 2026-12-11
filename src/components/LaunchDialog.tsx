@@ -5,7 +5,6 @@ import {
   type AvailableCommand,
 } from "../lib/commands";
 import { DiscoveryModelMenu, SessionModelMenu } from "./ModelMenu";
-import { ProviderConnectionButton } from "./ProviderConnectionButton";
 import { useCommandCatalog } from "../lib/command-catalog";
 import { useProviderConfig } from "../lib/provider-config";
 import { json } from "../lib/api";
@@ -300,9 +299,6 @@ export function LaunchDialog({
                   workspaceId={workspaceId || null}
                 />
               )
-            }
-            configurationAction={
-              <ProviderConnectionButton providerId={provider} disabled={busy} />
             }
           />
 
