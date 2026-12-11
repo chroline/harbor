@@ -72,8 +72,8 @@
      matches the solid --accent grey it replaced; on a panel or a tinted
      banner it takes on the color underneath. Hover is lighter, like the
      solid hover before it. */
-  --tint: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.25));
-  --tint-hover: light-dark(rgb(0 0 0 / 0.065), rgb(255 255 255 / 0.2));
+  --tint: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.05));
+  --tint-hover: light-dark(rgb(0 0 0 / 0.065), rgb(255 255 255 / 0.04));
 
   /* A hairline separates overlapping surfaces without adding depth or changing layout. */
   --surface-edge: 0 0 0 0.0625rem var(--border);
