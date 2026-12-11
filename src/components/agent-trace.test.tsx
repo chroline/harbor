@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { PlanTrace, SubagentTrace, TraceStep } from "./AgentTrace";
+import { PlanTrace, SubagentCard, TraceStep } from "./AgentTrace";
 
 beforeAll(() => {
   window.matchMedia = vi
@@ -34,27 +34,45 @@ it("keeps pending plan entries visible with accurate states and counts", () => {
 });
 
 it("shows real worker status and opens the selected worker ID", () => {
-  const onSelect = vi.fn();
-  render(
-    <SubagentTrace
-      onSelect={onSelect}
-      workers={[
-        {
-          sessionId: "worker-73",
-          parentId: "root",
-          title: "Lighthouse",
-          description: null,
-          state: { type: "needs_input" },
-          capabilities: {},
-        },
-      ]}
+  const onOpen = vi.fn();
+  const worker = {
+    sessionId: "worker-73",
+    parentId: "root",
+    title: "Lighthouse",
+    description: "Audit page speed",
+    state: { type: "needs_input" },
+    capabilities: {},
+  };
+  const view = render(<SubagentCard onOpen={onOpen} worker={worker} />);
+  const card = screen.getByRole("button", { name: "Open Lighthouse conversation" });
+  expect(card.classList.contains("subagent-card")).toBe(true);
+  expect(card.getAttribute("aria-description")).toBe("needs input");
+  expect(screen.queryByText("needs input")).toBeNull();
+  expect(screen.getByText("Audit page speed")).toBeTruthy();
+  expect(card.querySelector(".subagent-card-indicator")).toBeNull();
+  view.rerender(
+    <SubagentCard onOpen={onOpen} worker={{ ...worker, state: { type: "working" } }} />,
+  );
+  expect(screen.queryByText("working")).toBeNull();
+  expect(card.querySelector("[data-slot='thinking-indicator-glyph']")).toBeTruthy();
+  view.rerender(
+    <SubagentCard
+      onOpen={onOpen}
+      worker={{ ...worker, state: { type: "completed" } }}
     />,
   );
-  expect(screen.getByText("needs input")).toBeTruthy();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Open Lighthouse conversation" }),
+  expect(screen.queryByText("completed")).toBeNull();
+  expect(card.querySelector("[data-icon='Check']")).toBeTruthy();
+  view.rerender(
+    <SubagentCard onOpen={onOpen} worker={{ ...worker, state: { type: "idle" } }} />,
   );
-  expect(onSelect).toHaveBeenCalledWith("worker-73");
+  expect(card.querySelector("[data-icon='Check']")).toBeTruthy();
+  view.rerender(
+    <SubagentCard onOpen={onOpen} worker={{ ...worker, state: { type: "failed" } }} />,
+  );
+  expect(card.querySelector("[data-icon='CircleAlert']")).toBeTruthy();
+  fireEvent.click(card);
+  expect(onOpen).toHaveBeenCalledWith("worker-73");
 });
 
 it("opens newly failed details unless the reader has explicitly collapsed them", () => {

@@ -5,6 +5,7 @@ import {
   options,
   values,
   timeline,
+  withSubagents,
   sessionIsLoading,
   sessionNeedsAttention,
   summarizeSessionMarks,
@@ -847,7 +848,7 @@ it("keeps tools between streamed messages and updates them in place", () => {
   t = reduceEvent(t, message(" Fixed it."));
   expect(
     timeline(t).map((entry) =>
-      entry.type === "message" ? entry.message.text : entry.tool.title,
+      entry.type === "message" ? entry.message.text : entry.type === "tool" ? entry.tool.title : entry.worker.title,
     ),
   ).toEqual([
     "Inspecting the file.",
@@ -1074,7 +1075,7 @@ it("classifies sidebar loading and attention, with attention winning a mixed sum
   expect(summarizeSessionMarks(["working"], 1)).toEqual({ loading: "Working" });
 });
 
-it("renders Claude typed worker-message receipts in their own conversations and deduplicates replay", () => {
+it("shows worker assignments in the worker conversation and keeps replies in the parent chat", () => {
   let t = reduceEvent(
     emptyTranscript(),
     update({ sessionUpdate: "subagent_update", sessionId: "child" }),
@@ -1086,15 +1087,29 @@ it("renders Claude typed worker-message receipts in their own conversations and 
     recipientSessionId: "child",
     content: [{ type: "text", text: "Continue the existing task" }],
   };
+  t = reduceEvent(t, update(receipt));
   t = reduceEvent(t, update(receipt, "child"));
   t = reduceEvent(t, update(receipt, "child"));
-  expect(t.messages).toHaveLength(1);
-  expect(t.messages[0]).toMatchObject({
-    childId: "child",
-    role: "user",
-    label: "Message from parent",
-    text: "Continue the existing task",
-  });
+  t = reduceEvent(t, update({
+    ...receipt,
+    messageId: "message-2",
+    senderSessionId: "child",
+    recipientSessionId: "root",
+    content: [{ type: "text", text: "Review complete" }],
+  }));
+  expect(timeline(t, "child")).toMatchObject([
+    {
+      message: {
+        childId: "child",
+        role: "user",
+        label: "Message from parent",
+        text: "Continue the existing task",
+      },
+    },
+  ]);
+  expect(timeline(t)).toMatchObject([
+    { message: { label: "Message from worker", text: "Review complete" } },
+  ]);
 });
 
 it("keeps native async questions answerable after final output and history replay", () => {
@@ -1284,6 +1299,84 @@ it("does not invent a tool title when only the provider tool name is available",
   );
   expect(t.tools["root:provider-name"].title).toBe("");
   expect(t.tools["root:provider-name"].name).toBe("SubagentHandback");
+});
+
+it("places worker cards where each worker was first announced in its parent conversation", () => {
+  const chunk = (text: string, id = "root") =>
+    update({ sessionUpdate: "agent_message_chunk", messageId: text, content: { type: "text", text } }, id);
+  let t = reduceEvent(emptyTranscript(), chunk("Before"));
+  t = reduceEvent(t, update({ sessionUpdate: "subagent_update", sessionId: "child", title: "Worker" }));
+  t = reduceEvent(t, chunk("After"));
+  t = reduceEvent(t, update({ sessionUpdate: "subagent_update", sessionId: "child", state: { type: "completed" } }));
+  t = reduceEvent(t, update({ sessionUpdate: "subagent_update", sessionId: "nested", title: "Nested" }, "child"));
+  const label = (entry: ReturnType<typeof timeline>[number]) =>
+    entry.type === "message" ? entry.message.text : entry.type === "subagent" ? entry.worker.title : entry.tool.title;
+  expect(withSubagents(timeline(t), t).map(label)).toEqual(["Before", "Worker", "After"]);
+  expect(withSubagents(timeline(t, "child"), t, "child").map(label)).toEqual(["Nested"]);
+  const announced = t.childSequences?.nested;
+  t = reduceEvent(t, event("history_reset", {}));
+  expect(t.childSequences?.child).toBeUndefined();
+  expect(t.childSequences?.nested).toBe(announced);
+  expect(withSubagents(timeline(t), t)).toEqual([]);
+  expect(withSubagents(timeline(t, "child"), t, "child").map(label)).toEqual(["Nested"]);
+});
+
+it("places a worker card on the tool that spawned it and hides a worker with no place", () => {
+  const chunk = (text: string) =>
+    update({ sessionUpdate: "agent_message_chunk", messageId: text, content: { type: "text", text } });
+  const spawn = (status: string) =>
+    update({
+      sessionUpdate: status === "pending" ? "tool_call" : "tool_call_update",
+      toolCallId: "spawn",
+      title: "subagent",
+      status,
+      ...(status === "pending"
+        ? {}
+        : { rawOutput: { metadata: { sessionID: "child", status: "completed" } } }),
+    });
+  const label = (entry: ReturnType<typeof timeline>[number]) =>
+    entry.type === "message" ? entry.message.text : entry.type === "subagent" ? entry.worker.title : entry.tool.title;
+  let t = reduceEvent(emptyTranscript(), chunk("Before"));
+  t = reduceEvent(t, spawn("pending"));
+  t = reduceEvent(t, update({ sessionUpdate: "subagent_update", sessionId: "child", title: "Worker" }));
+  t = reduceEvent(t, spawn("completed"));
+  t = reduceEvent(t, chunk("After"));
+  t = reduceEvent(t, update({ sessionUpdate: "subagent_update", sessionId: "orphan", title: "Orphan" }));
+  expect(withSubagents(timeline(t), t).map(label)).toEqual(["Before", "subagent", "Worker", "After", "Orphan"]);
+  t = reduceEvent(t, event("history_reset", {}));
+  expect(withSubagents(timeline(t), t)).toEqual([]);
+  t = reduceEvent(t, chunk("Before"));
+  t = reduceEvent(t, spawn("pending"));
+  t = reduceEvent(t, update({ sessionUpdate: "subagent_update", sessionId: "child", state: { type: "idle" } }));
+  t = reduceEvent(t, spawn("completed"));
+  t = reduceEvent(t, chunk("After"));
+  expect(withSubagents(timeline(t), t).map(label)).toEqual(["Before", "subagent", "Worker", "After"]);
+  expect(t.childSequences?.child).toBeUndefined();
+  expect(t.childSequences?.orphan).toBeUndefined();
+});
+
+it("keeps an announced position when reconnect preserves the transcript order", () => {
+  const chunk = (text: string, sequence?: number) =>
+    update({
+      sessionUpdate: "agent_message_chunk",
+      messageId: text,
+      content: { type: "text", text },
+      ...(sequence === undefined ? {} : { _meta: { harbor: { originalSequence: sequence } } }),
+    });
+  let t = reduceEvent(emptyTranscript(), chunk("Before"));
+  t = reduceEvent(t, update({ sessionUpdate: "subagent_update", sessionId: "child", title: "Worker" }));
+  const announced = t.childSequences?.child;
+  t = reduceEvent(t, chunk("After"));
+  const before = t.messages.find((message) => message.text === "Before")!.sequence;
+  const after = t.messages.find((message) => message.text === "After")!.sequence;
+  t = reduceEvent(t, event("history_reset", { preserveAuthored: true }));
+  t = reduceEvent(t, update({ sessionUpdate: "subagent_update", sessionId: "child", title: "Worker", state: { type: "idle" } }));
+  t = reduceEvent(t, chunk("Before", before));
+  t = reduceEvent(t, chunk("After", after));
+  expect(t.childSequences?.child).toBe(announced);
+  const label = (entry: ReturnType<typeof timeline>[number]) =>
+    entry.type === "message" ? entry.message.text : entry.type === "subagent" ? entry.worker.title : entry.tool.title;
+  expect(withSubagents(timeline(t), t).map(label)).toEqual(["Before", "Worker", "After"]);
 });
 
 it("replaces replayed worker message streams instead of appending them to saved history", () => {

@@ -23,3 +23,17 @@ export function saveNativeTerminalDismissed(session: string, dismissed: boolean)
   try { localStorage.setItem(nativeDismissedKey(session), String(dismissed)); }
   catch { /* The current tab still closes when storage is unavailable. */ }
 }
+
+const workerTabsKey = (session: string) => `harbor.worker-tabs.${session}`;
+export function readWorkerTabs(session: string): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(workerTabsKey(session)) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+export function saveWorkerTabs(session: string, ids: string[]) {
+  try { localStorage.setItem(workerTabsKey(session), JSON.stringify(ids)); }
+  catch { /* Open tabs still work for this window when storage is unavailable. */ }
+}

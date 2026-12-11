@@ -57,6 +57,10 @@
   margin: 0.375rem 0;
   gap: 0;
 }
+.chat-transcript :has(> .subagent-card) + * > .transcript-assistant {
+  /* Match the gap from the update text to the activity heading below it. */
+  margin-top: calc(0.625rem + 1px);
+}
 .chat-transcript .transcript-message [data-slot="message-content"] {
   width: 100%;
   min-width: 0;
@@ -235,25 +239,94 @@
 }
 .transcript-activity .typeset {
   overflow-wrap: anywhere;
-  --fs-body: 0.875rem;
+  --fs-body: var(--chat-text-size);
   --lh-body: 1.5rem;
+  --fs-caption: var(--chat-text-size);
+  --lh-caption: 1.5rem;
+  --fs-display: var(--chat-text-size);
+  --lh-display: 1.5rem;
+  --typeset-display: var(--chat-text-size);
+  --typeset-display-leading: 1.5rem;
+  --typeset-body: var(--chat-text-size);
+  --typeset-body-leading: 1.5rem;
+  --typeset-caption: var(--chat-text-size);
+  --typeset-caption-leading: 1.5rem;
+  --typeset-title: var(--chat-text-size);
+  --typeset-title-leading: 1.5rem;
+  --typeset-subtitle: var(--chat-text-size);
+  --typeset-subtitle-leading: 1.5rem;
 }
-.subagent-trace {
-  margin: 0.5rem 0;
-}
-.subagent-trace-link {
+.subagent-card {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  margin: 0.375rem 0;
+  padding: 0.625rem 0.75rem;
   border: 0;
-  background: transparent;
-  padding: 0.25rem;
-  border-radius: var(--radius-md);
+  border-radius: var(--shell-card-radius);
+  background: var(--shell-card);
+  -webkit-backdrop-filter: var(--shell-card-backdrop-filter);
+  backdrop-filter: var(--shell-card-backdrop-filter);
+  box-shadow: var(--shell-card-shadow);
+  color: var(--card-foreground, var(--foreground));
+  font: inherit;
   text-align: start;
   cursor: pointer;
 }
-.subagent-trace-link:hover {
-  background: var(--hover);
+.subagent-card:hover {
+  background: linear-gradient(var(--hover), var(--hover)), var(--shell-card);
 }
-.subagent-trace-link:focus-visible {
+.subagent-card:focus-visible {
   outline: 1px solid var(--primary);
+  outline-offset: 1px;
+}
+.subagent-card-indicator {
+  display: flex;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.subagent-card-indicator svg {
+  width: 1rem;
+  height: 1rem;
+}
+.subagent-card[data-status="error"] .subagent-card-indicator {
+  color: var(--destructive);
+}
+.subagent-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.subagent-card-title {
+  font-size: var(--chat-text-size);
+  line-height: 1.5rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subagent-card-description {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subagent-card[data-status="running"] .subagent-card-title {
+  color: transparent;
+  background: linear-gradient(
+    90deg,
+    var(--muted-foreground) 0%,
+    var(--muted-foreground) 35%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 65%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  animation: shimmer 1.5s ease-in-out infinite;
 }
 [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
   color: transparent;
@@ -284,7 +357,8 @@
   gap: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
+  [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"],
+  .subagent-card[data-status="running"] .subagent-card-title {
     animation: none;
     background: none;
     color: var(--muted-foreground);

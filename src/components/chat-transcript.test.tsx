@@ -195,7 +195,7 @@ it("groups adjacent work without moving tools across prose or user messages", ()
     "message",
   ]);
   expect(
-    groups.flatMap((group) =>
+    groups.flatMap((group): TimelineEntry[] =>
       group.type === "activity" ? group.entries : [group.entry],
     ),
   ).toEqual(entries);

@@ -17,6 +17,7 @@ import {
   Search,
   Trash2,
   MessageSquare,
+  X,
 } from "@/lib/icons";
 import {
   Trace,
@@ -30,6 +31,7 @@ import {
 } from "./ui/trace";
 import { record, str } from "../lib/protocol";
 import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
+import { ThinkingIndicatorGlyph } from "./ui/thinking-indicator";
 
 export type TraceStatus = "running" | "error" | "pending" | undefined;
 export function traceStatus(status: string, ended = false): TraceStatus {
@@ -112,7 +114,7 @@ export function TraceStep({
   const line = (
     <TraceLine status={status} className="activity-step">
       {icon && <TraceIcon>{icon}</TraceIcon>}
-      <TraceTitle>{label}</TraceTitle>
+      <TraceTitle title={label}>{label}</TraceTitle>
       {stats}
       {description && <TraceDescription>{description}</TraceDescription>}
       {status && !description && <span className="sr-only">{status}</span>}
@@ -121,7 +123,10 @@ export function TraceStep({
   if (children === undefined) return line;
   return (
     <TraceCollapsible open={open} onOpenChange={setExpanded}>
-      <TraceCollapsibleTrigger aria-label={detailLabel ?? label}>
+      <TraceCollapsibleTrigger
+        aria-label={detailLabel ?? label}
+        aria-description={detailLabel ? label : undefined}
+      >
         {line}
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>{children}</TraceCollapsibleContent>
@@ -164,55 +169,55 @@ export function PlanTrace({ entries }: { entries: unknown[] }) {
   );
 }
 
-export function SubagentTrace({
-  workers,
-  onSelect,
+export function SubagentCard({
+  worker,
+  onOpen,
 }: {
-  workers: SubagentRecord[];
-  onSelect: (id: string) => void;
+  worker: SubagentRecord;
+  onOpen: (id: string) => void;
 }) {
+  const state = record(worker.state);
+  const status = str(state.type, str(state.state, "unknown"));
+  const tone = traceStatus(status);
+  const indicator =
+    tone === "error" ? (
+      <CircleAlert />
+    ) : tone === "running" ? (
+      <ThinkingIndicatorGlyph size={16} state="background" />
+    ) : ["idle", "completed"].includes(status) ? (
+      <Check />
+    ) : tone === "pending" ? (
+      <Clock />
+    ) : ["cancelled", "canceled", "stopped"].includes(status) ? (
+      <X />
+    ) : null;
+  // Both lines truncate in a narrow column; the title carries the full text.
+  const full = worker.description
+    ? `${worker.title}\n${worker.description}`
+    : worker.title;
   return (
-    <TraceCollapsible className="subagent-trace" defaultOpen>
-      <TraceCollapsibleTrigger>
-        <TraceLine>
-          <TraceIcon>
-            <Network />
-          </TraceIcon>
-          <TraceTitle>Subagents · {workers.length}</TraceTitle>
-        </TraceLine>
-      </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent>
-        <Trace>
-          {workers.map((worker) => {
-            const state = record(worker.state);
-            const status = str(state.type, str(state.state, "unknown"));
-            return (
-              <button
-                className="subagent-trace-link"
-                key={worker.sessionId}
-                onClick={() => onSelect(worker.sessionId)}
-                aria-label={`Open ${worker.title} conversation`}
-              >
-                <TraceLine status={traceStatus(status)}>
-                  <TraceIcon>
-                    {traceStatus(status) === "error" ? (
-                      <CircleAlert />
-                    ) : status === "completed" ? (
-                      <Check />
-                    ) : (
-                      <Network />
-                    )}
-                  </TraceIcon>
-                  <TraceTitle>{worker.title}</TraceTitle>
-                  <TraceDescription>
-                    {status.replaceAll("_", " ")}
-                  </TraceDescription>
-                </TraceLine>
-              </button>
-            );
-          })}
-        </Trace>
-      </TraceCollapsibleContent>
-    </TraceCollapsible>
+    <button
+      type="button"
+      className="subagent-card"
+      data-status={tone}
+      title={full}
+      onClick={() => onOpen(worker.sessionId)}
+      aria-label={`Open ${worker.title} conversation`}
+      aria-description={status.replaceAll("_", " ")}
+    >
+      <span className="subagent-card-body">
+        <span className="subagent-card-title">{worker.title}</span>
+        {worker.description && (
+          <span className="subagent-card-description">
+            {worker.description}
+          </span>
+        )}
+      </span>
+      {indicator && (
+        <span className="subagent-card-indicator" aria-hidden="true">
+          {indicator}
+        </span>
+      )}
+    </button>
   );
 }

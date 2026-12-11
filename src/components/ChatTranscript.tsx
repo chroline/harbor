@@ -22,6 +22,7 @@ import {
   useTranscriptScroller,
 } from "./ChatScroller";
 import type { TimelineEntry, Tool, RecordedInteraction } from "../lib/protocol";
+import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
 import "./chat-transcript.css";
 import { diffStats } from "../lib/file-diff";
 import {
@@ -36,6 +37,7 @@ type ActivityEntry =
   | Extract<TimelineEntry, { type: "message" }>;
 type TranscriptGroup =
   | { type: "message"; entry: Extract<TimelineEntry, { type: "message" }> }
+  | { type: "subagent"; entry: Extract<TimelineEntry, { type: "subagent" }> }
   | { type: "activity"; id: string; entries: ActivityEntry[] };
 
 // Keep prose in its original position; only adjacent tools and reasoning fold
@@ -43,6 +45,10 @@ type TranscriptGroup =
 export function groupActivity(entries: TimelineEntry[]): TranscriptGroup[] {
   const groups: TranscriptGroup[] = [];
   for (const entry of entries) {
+    if (entry.type === "subagent") {
+      groups.push({ type: "subagent", entry });
+      continue;
+    }
     if (entry.type === "message" && entry.message.role !== "thought") {
       groups.push({ type: "message", entry });
       continue;
@@ -311,6 +317,7 @@ export function ChatTranscript({
   providerId,
   renderTool,
   renderPlan,
+  renderSubagent,
   working = false,
   children,
 }: {
@@ -318,6 +325,7 @@ export function ChatTranscript({
   providerId?: string;
   renderTool: (tool: Tool) => ReactNode;
   renderPlan?: (interaction: RecordedInteraction) => ReactNode;
+  renderSubagent?: (worker: SubagentRecord) => ReactNode;
   working?: boolean;
   children?: ReactNode;
 }) {
@@ -387,6 +395,17 @@ export function ChatTranscript({
           />
         </TranscriptRow>
       );
+    if (group.type === "subagent") {
+      const worker = group.entry.worker;
+      return (
+        <TranscriptRow
+          key={`subagent:${worker.sessionId}`}
+          id={`subagent:${worker.sessionId}`}
+        >
+          {renderSubagent?.(worker)}
+        </TranscriptRow>
+      );
+    }
     const message = group.entry.message;
     if (message.planReview && renderPlan)
       return (

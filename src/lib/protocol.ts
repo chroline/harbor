@@ -61,6 +61,8 @@ export type RecordedInteraction = Interaction & {
   status: "pending" | "answered" | "interrupted";
   result?: unknown;
 };
+const messageToWorkerLabel = "Message to worker";
+
 export type Message = {
   planReview?: RecordedInteraction;
   attachments?: {
@@ -125,6 +127,8 @@ export type Transcript = {
     attachments: NonNullable<Message["attachments"]>;
   }[];
   children: Record<string, SubagentRecord>;
+  /** Where each worker was first announced, so its card keeps its place. */
+  childSequences?: Record<string, number>;
   requests: Interaction[];
   interactions: RecordedInteraction[];
   plan: unknown[];
@@ -337,6 +341,10 @@ export function reduceEvent(
       // Parent replay cannot replace a child's independently imported history.
       // Only an explicit child replay resets that conversation.
       replayOrdering: p.preserveAuthored ? Object.fromEntries([...t.messages.map(m=>[JSON.stringify([m.childId,m.role,m.streamId]),{sequence:m.sequence,timestamp:m.timestamp}] as const),...Object.values(t.tools).map(tool=>[tool.id,{sequence:tool.sequence,timestamp:tool.timestamp}] as const)]) : undefined,
+      // A wiped parent transcript is replayed with new sequences, so a root
+      // worker's old event number is no longer a place in the chat. Nested
+      // workers stay anchored in the child transcript this reset keeps.
+      childSequences: p.preserveAuthored ? t.childSequences : nestedChildSequences(t),
       children: p.preserveAuthored ? {} : t.children,
       childTurns: p.preserveAuthored ? {} : t.childTurns,
       replayMessageIds: t.messages.filter((m) => !!m.childId).map((m) => JSON.stringify([m.childId, m.role, m.streamId])),
@@ -958,6 +966,10 @@ export function reduceEvent(
         seen.add(ancestor);
         ancestor = t.children[ancestor]?.parentId ?? "";
       }
+      // Record the first announcement only. A later update, including one
+      // replayed after the worker already exists, must not move the card.
+      if (id && !cycle && !old && t.childSequences?.[id] === undefined)
+        t.childSequences = { ...t.childSequences, [id]: event.sequence };
       if (id && !cycle && (!old || old.parentId === wireId))
         t.children = {
           ...t.children,
@@ -999,7 +1011,7 @@ export function reduceEvent(
           : "Message from worker"
         : childId
           ? "Message to parent"
-          : "Message to worker";
+          : messageToWorkerLabel;
       if (
         text &&
         !(
@@ -1103,7 +1115,88 @@ export function elapsed(since: number) {
 
 export type TimelineEntry =
   | { type: "message"; sequence: number; message: Message }
-  | { type: "tool"; sequence: number; tool: Tool };
+  | { type: "tool"; sequence: number; tool: Tool }
+  | { type: "subagent"; sequence: number; worker: SubagentRecord };
+
+/** Positions that still belong to a child transcript after the parent is wiped. */
+function nestedChildSequences(transcript: Transcript) {
+  const kept = Object.fromEntries(
+    Object.entries(transcript.childSequences ?? {}).filter(([id]) => {
+      const parent = transcript.children[id]?.parentId;
+      return (
+        !!parent &&
+        Object.keys(transcript.children).some(
+          (other) => other !== id && sameWorker(parent, other),
+        )
+      );
+    }),
+  );
+  return Object.keys(kept).length ? kept : undefined;
+}
+
+/** Child session named by a spawn tool receipt. */
+function spawnedWorkerIds(tool: Tool): string[] {
+  const raw = record(tool.rawOutput);
+  const meta = record(raw.metadata);
+  const fromMeta = str(meta.sessionID) || str(meta.sessionId);
+  if (fromMeta) return [fromMeta];
+  const direct = str(raw.subagent_id);
+  if (direct) return [direct];
+  const ids: string[] = [];
+  const collect = (value: unknown) => {
+    const result = record(value);
+    const task = str(result.task_id);
+    if (task && str(result.command).startsWith("[subagent:")) ids.push(task);
+  };
+  collect(raw.Result);
+  for (const result of array(record(raw.MultiResult).results)) collect(result);
+  return ids;
+}
+
+/** The spawn tool's place in this transcript, else the first announcement. */
+function workerSequence(
+  transcript: Transcript,
+  worker: SubagentRecord,
+  childId?: string | null,
+): number | undefined {
+  let sequence: number | undefined;
+  for (const tool of Object.values(transcript.tools)) {
+    const owned = childId
+      ? sameWorker(tool.sessionId, childId)
+      : !transcript.children[tool.sessionId];
+    if (!owned) continue;
+    if (!spawnedWorkerIds(tool).some((id) => sameWorker(id, worker.sessionId)))
+      continue;
+    if (sequence === undefined || tool.sequence < sequence)
+      sequence = tool.sequence;
+  }
+  return sequence ?? transcript.childSequences?.[worker.sessionId];
+}
+
+/** Workers spawned by this conversation, placed on the tool that spawned them. */
+export function withSubagents(
+  entries: TimelineEntry[],
+  transcript: Transcript,
+  childId?: string | null,
+): TimelineEntry[] {
+  const children = Object.values(transcript.children);
+  const workers = children.flatMap((worker): TimelineEntry[] => {
+    const owned = childId
+      ? sameWorker(worker.parentId, childId)
+      : !children.some((other) => sameWorker(worker.parentId, other.sessionId));
+    if (!owned) return [];
+    const sequence = workerSequence(transcript, worker, childId);
+    // A worker with no spawn tool and no announcement has nowhere to sit.
+    if (sequence === undefined) return [];
+    return [{ type: "subagent", sequence, worker }];
+  });
+  if (!workers.length) return entries;
+  return [...entries, ...workers].sort(
+    (a, b) =>
+      a.sequence - b.sequence ||
+      (a.type === "subagent" ? 1 : 0) - (b.type === "subagent" ? 1 : 0),
+  );
+}
 
 export function timeline(
   transcript: Transcript,
@@ -1112,7 +1205,10 @@ export function timeline(
   return [
     ...transcript.messages
       .filter((message) =>
-        childId ? sameWorker(message.childId, childId) : !message.childId,
+        childId
+          ? sameWorker(message.childId, childId)
+          : !message.childId &&
+            !(message.role === "assistant" && message.label === messageToWorkerLabel),
       )
       .map((message): TimelineEntry => ({
         type: "message",

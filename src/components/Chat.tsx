@@ -36,7 +36,7 @@ import { rem } from "@/lib/units";
 import { SessionModelMenu, WorkerModelMenu } from "./ModelMenu";
 import { ChatScroller, TranscriptRow } from "./ChatScroller";
 import { ChatLoadingSkeleton } from "./ChatLoadingSkeleton";
-import { PlanTrace, ToolGlyph } from "./AgentTrace";
+import { PlanTrace, SubagentCard, ToolGlyph } from "./AgentTrace";
 import { Marker, MarkerContent } from "./ui/marker";
 import { FileChange, FileRead } from "./FileDiff";
 import { chatMinimapItems } from "./chat-minimap";
@@ -45,11 +45,14 @@ import { MessageImage, MessageImageContext } from "./MessageImage";
 import { useSessionMode } from "./ModePicker";
 import { useTerminalTabs } from "../hooks/use-terminal-tabs";
 import { useTaskTabs, orderTaskTabs } from "../hooks/use-task-tabs";
+import { TaskTab } from "./TaskTab";
 import {
   readTaskTabSelection,
   saveTaskTabSelection,
   readNativeTerminalDismissed,
   saveNativeTerminalDismissed,
+  readWorkerTabs,
+  saveWorkerTabs,
 } from "../lib/task-tab-selection";
 import { TaskComposer } from "./TaskComposer";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -86,6 +89,7 @@ import {
   toolImageSource,
   emptyTranscript,
   timeline,
+  withSubagents,
   record,
   str,
   array,
@@ -157,23 +161,43 @@ export function Chat({
     setProcessTabs((tabs) => tabs.filter((p) => p.id !== id));
     setActiveProcess((active) => active === id ? null : active);
   };
-  const transcript = transcripts[session.id] ?? emptyTranscript();
+  const savedTranscript = transcripts[session.id];
+  const savedWorkers = savedTranscript?.children;
+  const displayWorkers = useMemo(() => {
+    if (session.providerId !== "claude" || !savedWorkers) return savedWorkers;
+    let workers = savedWorkers;
+    for (const [id, worker] of Object.entries(savedWorkers)) {
+      // Claude puts the task name in the description for unnamed general-purpose workers.
+      if (worker.title !== "general-purpose" || !worker.description?.trim()) continue;
+      if (workers === savedWorkers) workers = { ...savedWorkers };
+      workers[id] = { ...worker, title: worker.description, description: worker.title };
+    }
+    return workers;
+  }, [savedWorkers, session.providerId]);
+  const transcript = useMemo(() => {
+    if (!savedTranscript) return emptyTranscript();
+    return displayWorkers && displayWorkers !== savedWorkers
+      ? { ...savedTranscript, children: displayWorkers }
+      : savedTranscript;
+  }, [savedTranscript, savedWorkers, displayWorkers]);
   const [draft, setDraft] = useRootDraft(
     session.id,
     initialDraft ?? session.draft,
   );
   const [review, setReview] = useState(session.reviewOpen);
-  const initialChild = initialTab.startsWith("worker:")
-    ? initialTab.slice(7)
-    : null;
+  const initialChild = standaloneTab?.startsWith("worker:")
+    ? standaloneTab.slice(7)
+    : initialTab.startsWith("worker:")
+      ? initialTab.slice(7)
+      : null;
+  const [workerTabs, setWorkerTabs] = useState<string[]>(() => {
+    if (standaloneTab) return initialChild ? [initialChild] : [];
+    const saved = readWorkerTabs(session.id);
+    return initialChild && !saved.includes(initialChild) ? [...saved, initialChild] : saved;
+  });
   const [child, setChild] = useState<string | null>(initialChild);
-  useEffect(() => {
-    if (!session.isOrchestrator || standaloneTab || projectChild === undefined) return;
-    setChild(projectChild);
-    terminals.setActive(null);
-    setActiveProcess(null);
-    setNativeTerminal(false);
-  }, [session.id, projectChild, projectSelectionVersion, standaloneTab]);
+  // Transcript rows are memoized; cards call the latest opener through this.
+  const openWorkerTabRef = useRef<(id: string) => void>(() => {});
   const [nativeTerminal, setNativeTerminal] = useState(
     session.mode === "terminal",
   );
@@ -208,7 +232,7 @@ export function Chat({
     !!conversation && deferredConversation === conversation;
   const [childDrafts, setChildDraft] = useWorkerDrafts(
     session.id,
-    initialChild && initialDraft !== undefined
+    standaloneTab?.startsWith("worker:") && initialChild && initialDraft !== undefined
       ? { [initialChild]: initialDraft }
       : undefined,
   );
@@ -324,6 +348,26 @@ export function Chat({
     setChildSendingState({});
   }, [session.id]);
   useEffect(() => {
+    // After the session reset above, so a project worker survives that reset.
+    if (!session.isOrchestrator || standaloneTab || projectChild === undefined) return;
+    if (projectChild) {
+      setWorkerTabs((tabs) => (tabs.includes(projectChild) ? tabs : [...tabs, projectChild]));
+      setChild(projectChild);
+    } else setChild(null);
+    terminals.setActive(null);
+    setActiveProcess(null);
+    setNativeTerminal(false);
+  }, [session.id, projectChild, projectSelectionVersion, standaloneTab]);
+  const childSessions = session.isOrchestrator ? data.sessions ?? [] : [];
+  const agentKey = [
+    ...Object.keys(transcript.children),
+    ...childSessions
+      .filter((item) => item.parentSessionId === session.id && !item.archived)
+      .map((item) => item.id),
+  ]
+    .sort()
+    .join("\0");
+  useEffect(() => {
     draftRef.current = draft;
     reviewRef.current = review;
     if (!ownsParent) return;
@@ -355,6 +399,10 @@ export function Chat({
     },
     [session.id],
   );
+  useEffect(() => {
+    if (standaloneTab) return;
+    saveWorkerTabs(session.id, workerTabs);
+  }, [session.id, workerTabs, standaloneTab]);
   const openWorker = async (id: string) => {
     const root = session.id;
     setChildOpeningState((previous) => ({ ...previous, [id]: true }));
@@ -591,7 +639,9 @@ export function Chat({
     () =>
       conversationReady
         ? planReviewEntries(
-            timeline(transcript, child),
+            child
+              ? timeline(transcript, child)
+              : withSubagents(timeline(transcript, child), transcript, child),
             transcript.interactions,
             child,
           )
@@ -652,11 +702,19 @@ export function Chat({
     // Wait for both sources before validating a saved selection. Otherwise
     // the initial empty tab list would overwrite it during startup.
     if (standaloneTab || activeProcess || !terminals.loaded || !historyLoaded) return;
-    if (child && !transcript.children[child]) {
+    const known = (id: string) =>
+      !!transcript.children[id] ||
+      childSessions.some((item) => item.id === id && !item.archived);
+    if (child && !known(child)) {
       setChild(null);
+      setWorkerTabs((tabs) => tabs.filter((id) => id !== child));
       if (session.isOrchestrator) onProjectConversationChange?.(null);
       return;
     }
+    setWorkerTabs((tabs) => {
+      const next = tabs.filter(known);
+      return next.length === tabs.length ? tabs : next;
+    });
     saveTaskTabSelection(session.id, activeTab);
   }, [
     session.id,
@@ -667,21 +725,27 @@ export function Chat({
     historyLoaded,
     transcript,
     standaloneTab,
+    agentKey,
   ]);
   const detachedActive =
     !standaloneTab && taskTabs.detached.includes(activeTab);
+  const openedWorkerTabs = workerTabs.flatMap((id) => {
+    const workerRecord = transcript.children[id];
+    const sessionChild = childSessions.find((item) => item.id === id && !item.archived);
+    if (historyLoaded && !workerRecord && !sessionChild) return [];
+    return [{
+      id: `worker:${id}`,
+      title: workerRecord?.title ?? sessionChild?.title ?? "Worker",
+      status: workerRecord
+        ? str(record(workerRecord.state).type, str(record(workerRecord.state).state, "unknown"))
+        : sessionChild?.status ?? "",
+      shellId: "",
+    }];
+  });
   const tabItems = orderTaskTabs(
     [
-      { id: session.isOrchestrator && child ? `worker:${child}` : "parent", title: session.isOrchestrator && child ? worker?.title ?? session.title : session.title, status: session.isOrchestrator && child ? workerState : "", shellId: "" },
-      ...(session.isOrchestrator || session.parentSessionId ? [] : Object.values(transcript.children)).map((c) => ({
-        id: `worker:${c.sessionId}`,
-        title: c.title,
-        status: str(
-          record(c.state).type,
-          str(record(c.state).state, "unknown"),
-        ),
-        shellId: "",
-      })),
+      { id: "parent", title: session.title, status: "", shellId: "" },
+      ...openedWorkerTabs,
       ...((session.capabilities.nativeHandoff && !nativeTerminalDismissed) ||
       nativeTerminal ||
       session.mode === "terminal"
@@ -773,6 +837,12 @@ export function Chat({
         renderTool={(tool) => (
           <ToolCard tool={tool} terminals={transcript.terminals} detailsOnly />
         )}
+        renderSubagent={(worker) => (
+          <SubagentCard
+            worker={worker}
+            onOpen={(id) => openWorkerTabRef.current(id)}
+          />
+        )}
         working={
           (child ? workerWorking : session.status === "working") &&
           !visibleRequests.length
@@ -839,36 +909,53 @@ export function Chat({
     ],
   );
   const imageContext = useMemo(() => ({ sessionId: session.id, childId: child }), [session.id, child]);
+  const closeWorkerTab = (id: string) => {
+    setWorkerTabs((tabs) => tabs.filter((tab) => tab !== id));
+    if (child !== id) return;
+    const showingWorker = !activeProcess && !terminals.active && !nativeTerminal;
+    setChild(null);
+    if (showingWorker && session.isOrchestrator) onProjectConversationChange?.(null);
+  };
+  const selectTab = (value: string) => {
+    if (taskTabs.detached.includes(value)) {
+      taskTabs.focus(value);
+      return;
+    }
+    if (value.startsWith("process:")) {
+      terminals.setActive(null);
+      setActiveProcess(value.slice(8));
+      return;
+    }
+    setActiveProcess(null);
+    if (value.startsWith("shell:")) {
+      terminals.setActive(value.slice("shell:".length));
+      return;
+    }
+    if (value === "terminal") {
+      void enterNativeTerminal();
+    } else {
+      terminals.setActive(null);
+      setNativeTerminal(false);
+      setChild(value === "parent" ? null : value.slice("worker:".length));
+      if (session.isOrchestrator && value === "parent") onProjectConversationChange?.(null);
+      if (session.mode === "terminal" || nativeTerminal) void reconnect();
+    }
+  };
+  openWorkerTabRef.current = (id: string) => {
+    setWorkerTabs((tabs) => (tabs.includes(id) ? tabs : [...tabs, id]));
+    const leavingTerminal = nativeTerminal || session.mode === "terminal";
+    terminals.setActive(null);
+    setActiveProcess(null);
+    setNativeTerminal(false);
+    setChild(id);
+    if (leavingTerminal) void reconnect();
+  };
   return (
     <Tabs.Root
       asChild
       activationMode="manual"
       value={activeTab}
-      onValueChange={(value) => {
-        if (taskTabs.detached.includes(value)) {
-          taskTabs.focus(value);
-          return;
-        }
-        if (value.startsWith("process:")) {
-          terminals.setActive(null);
-          setActiveProcess(value.slice(8));
-          return;
-        }
-        setActiveProcess(null);
-        if (value.startsWith("shell:")) {
-          terminals.setActive(value.slice("shell:".length));
-          return;
-        }
-        if (value === "terminal") {
-          void enterNativeTerminal();
-        } else {
-          terminals.setActive(null);
-          setNativeTerminal(false);
-          setChild(value === "parent" ? null : value.slice("worker:".length));
-          if (session.isOrchestrator && value === "parent") onProjectConversationChange?.(null);
-          if (session.mode === "terminal" || nativeTerminal) void reconnect();
-        }
-      }}
+      onValueChange={selectTab}
     >
       <div className="chat-layout" data-warm-switch={warmChatSwitch || undefined}>
         {tabsTarget &&
@@ -887,7 +974,7 @@ export function Chat({
                       className={`task-tab-surface${floating ? " topbar task-tab-floating" : ""}`}
                       {...(tab.id.startsWith("process:") ? {} : taskTabs.surfaceProps(tab.id))}
                     >
-                      <Tabs.Trigger
+                      <TaskTab
                         value={tab.id}
                         title={
                           detached
@@ -896,43 +983,32 @@ export function Chat({
                               ? session.isOrchestrator && child ? worker?.title ?? tab.title : "Parent conversation"
                               : tab.title
                         }
-                        asChild
-                      >
-                        <Button
-                          variant={activeTab === tab.id ? "primary" : "ghost"}
-                          size="compact"
-                          className="task-tab"
-                          onClick={() => {
-                            if (detached) taskTabs.focus(tab.id);
-
-                          }}
-                        >
-                          {detached ? (
+                        label={detached ? "Open in standalone window" : tab.title}
+                        active={activeTab === tab.id}
+                        icon={
+                          detached ? (
                             <ExternalLink size={rem(14)} aria-hidden="true" />
                           ) : tab.shellId || tab.id.startsWith("process:") ? (
                             <TerminalSquare size={rem(14)} aria-hidden="true" />
-                          ) : null}
-                          <span className="task-tab-label">
-                            {detached ? "Open in standalone window" : tab.title}
-                          </span>
-                          {!detached && tab.status && (
-                            <span
-                              className="task-tab-status"
-                              data-status={tab.status}
-                              aria-hidden="true"
-                            />
-                          )}
-                        </Button>
-                      </Tabs.Trigger>
-                      {(!!tab.shellId || tab.id === "terminal" || tab.id.startsWith("process:")) && !detached && (
+                          ) : null
+                        }
+                        status={!detached && tab.status ? tab.status : undefined}
+                        onClick={() => {
+                          if (detached) taskTabs.focus(tab.id);
+                        }}
+                      />
+                      {(tab.id.startsWith("worker:") || !!tab.shellId || tab.id === "terminal" || tab.id.startsWith("process:")) && !detached && (
                         <IconButton
                           label={`Close ${tab.title}`}
                           size="icon-compact"
                           className="terminal-tab-close"
                           disabled={tab.id === "terminal" && busy}
-                          onClick={() => void (tab.id.startsWith("process:") ? closeProcessTab(tab.id.slice(8)) : tab.id === "terminal"
-                            ? closeNativeTerminal()
-                            : terminals.close(tab.shellId))}
+                          onClick={() => {
+                            if (tab.id.startsWith("worker:")) closeWorkerTab(tab.id.slice("worker:".length));
+                            else if (tab.id.startsWith("process:")) closeProcessTab(tab.id.slice(8));
+                            else if (tab.id === "terminal") void closeNativeTerminal();
+                            else void terminals.close(tab.shellId);
+                          }}
                         >
                           <X size={rem(12)} />
                         </IconButton>

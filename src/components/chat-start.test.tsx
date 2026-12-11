@@ -9,6 +9,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Chat } from "./Chat";
 import { emptyTranscript } from "../lib/protocol";
@@ -68,6 +69,9 @@ vi.mock("../lib/store", () => ({
         ...emptyTranscript(),
         trimmed: true,
         children: mock.children,
+        get childSequences() {
+          return Object.fromEntries(Object.keys(mock.children).map((id) => [id, 1]));
+        },
         messages: mock.messages,
         requests: mock.requests,
         authMethods: [
@@ -120,6 +124,7 @@ afterEach(() => {
   localStorage.removeItem("harbor.task-tab-selection.chat");
   localStorage.removeItem("harbor.root-draft.chat");
   localStorage.removeItem("harbor.worker-drafts.chat");
+  localStorage.removeItem("harbor.worker-tabs.chat");
   localStorage.removeItem("harbor.native-terminal-dismissed.chat");
   document.querySelectorAll(".test-chat-actions").forEach((el) => el.remove());
   vi.clearAllMocks();
@@ -174,7 +179,7 @@ it("limits automatic recovery to the mounted chat", () => {
   expect(mock.setActiveSession).toHaveBeenLastCalledWith(null);
 });
 
-it("selects a worker immediately, shows a loading indicator during rendering, and allows switching away", async () => {
+it("opens a worker tab, keeps the parent mounted while it renders, and allows switching away", async () => {
   const tabsTarget = document.createElement("div");
   tabsTarget.className = "test-chat-actions";
   document.body.appendChild(tabsTarget);
@@ -208,32 +213,60 @@ it("selects a worker immediately, shows a loading indicator during rendering, an
       <Chat session={session} tabsTarget={tabsTarget} />
     </Suspense>,
   );
+  const taskTabs = () => screen.getByRole("tablist", { name: "Task conversations" });
   const select = (name: string) =>
-    fireEvent.mouseDown(screen.getByRole("tab", { name }), {
+    fireEvent.mouseDown(within(taskTabs()).getByRole("tab", { name }), {
       button: 0,
       ctrlKey: false,
     });
-  select("Worker");
-  expect(
-    screen.getByRole("tab", { name: "Worker" }).getAttribute("aria-selected"),
-  ).toBe("true");
+  expect(within(taskTabs()).queryByRole("tab", { name: "Worker" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open Worker conversation" }));
+  expect(within(taskTabs()).getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
+  expect(within(taskTabs()).getByRole("tab", { name: session.title })).toBeTruthy();
   expect(document.querySelector(".chat-main .conversation-scroll")).toBeNull();
   expect(screen.queryByText("Waiting for rendering")).toBeNull();
+  expect(document.querySelector(".review-pane [role='textbox']")).toBeNull();
 
   select(session.title);
-  expect(screen.getByRole("textbox").textContent).toBe(session.draft);
+  expect(screen.getByRole("textbox", { name: "Message your agent" }).textContent).toBe(session.draft);
   await act(async () => {
     mock.pendingRender = null;
     finishRender();
   });
-  expect(
-    screen
-      .getByRole("tab", { name: session.title })
-      .getAttribute("aria-selected"),
-  ).toBe("true");
   expect(screen.queryByText("Worker reply")).toBeNull();
   select("Worker");
   expect(screen.getByText("Worker reply")).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Message Worker" })).toBeTruthy();
+  expect(document.querySelector(".review-pane [role='textbox']")).toBeNull();
+});
+
+it("closes a worker tab and selects the parent conversation", async () => {
+  const tabsTarget = document.createElement("div");
+  tabsTarget.className = "test-chat-actions";
+  document.body.appendChild(tabsTarget);
+  mock.children = {
+    worker: {
+      sessionId: "worker",
+      parentId: "root",
+      title: "Worker",
+      description: null,
+      state: { type: "idle" },
+      capabilities: { harborConnected: true },
+    },
+  };
+  render(<Chat session={session} tabsTarget={tabsTarget} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open Worker conversation" }));
+  const taskTabs = () => within(screen.getByRole("tablist", { name: "Task conversations" }));
+  expect(taskTabs().getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
+  await waitFor(() => expect(localStorage.getItem("harbor.worker-tabs.chat")).toBe(JSON.stringify(["worker"])));
+  fireEvent.click(screen.getByRole("button", { name: "Close Worker" }));
+  expect(taskTabs().queryByRole("tab", { name: "Worker" })).toBeNull();
+  expect(taskTabs().getByRole("tab", { name: session.title }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Message your agent" })).toBeTruthy();
+  expect(mock.call.mock.calls.some(([command]) => command === "delete_session")).toBe(false);
+  await waitFor(() => expect(localStorage.getItem("harbor.worker-tabs.chat")).toBe("[]"));
+  fireEvent.click(screen.getByRole("button", { name: "Open Worker conversation" }));
+  expect(taskTabs().getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
 });
 it("omits the history notice when the rendering window is trimmed", () => {
   render(<Chat session={session} />);
@@ -353,11 +386,10 @@ it.each(["codex", "claude", "grok", "opencode"])(
         .getByRole("tab", { name: session.title })
         .getAttribute("aria-selected"),
     ).toBe("true");
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Worker" }), {
-      button: 0,
-      ctrlKey: false,
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Open Worker conversation" }));
     expect(mock.call).not.toHaveBeenCalledWith("open_subagent", expect.anything());
+    expect(screen.getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector(".review-pane [role='textbox']")).toBeNull();
     const input = screen.getByRole("textbox", { name: "Message Worker" });
     fillEditor(input, "worker follow-up");
     await waitFor(() =>
@@ -392,7 +424,7 @@ it.each(["codex", "claude", "grok", "opencode"])(
     ).toBe("parent draft");
   },
 );
-it("adds tabs for arriving workers without changing the active conversation or drafts", async () => {
+it("lists arriving workers and opens a tab when one is clicked", async () => {
   const tabsTarget = document.createElement("div");
   tabsTarget.className = "test-chat-actions";
   document.body.appendChild(tabsTarget);
@@ -400,8 +432,9 @@ it("adds tabs for arriving workers without changing the active conversation or d
     session: { ...session, error: null },
     tabsTarget,
   };
+  const taskTabs = () => within(screen.getByRole("tablist", { name: "Task conversations" })).getAllByRole("tab");
   const { rerender } = render(<Chat {...props} />);
-  expect(screen.getAllByRole("tab")).toHaveLength(1);
+  expect(taskTabs()).toHaveLength(1);
   fillEditor(screen.getByRole("textbox"), "Keep parent draft");
   mock.children = {
     first: {
@@ -414,64 +447,48 @@ it("adds tabs for arriving workers without changing the active conversation or d
     },
   };
   rerender(<Chat {...props} />);
-  expect(screen.getAllByRole("tab")).toHaveLength(2);
-  expect(screen.getByRole("textbox").textContent).toBe("Keep parent draft");
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Research" }), {
-    button: 0,
-    ctrlKey: false,
-  });
-  expect(
-    screen.getByRole("tab", { name: "Research" }).getAttribute("aria-selected"),
-  ).toBe("true");
+  expect(taskTabs()).toHaveLength(1);
+  expect(screen.getByRole("textbox", { name: "Message your agent" }).textContent).toBe("Keep parent draft");
+  fireEvent.click(await screen.findByRole("button", { name: "Open Research conversation" }));
+  expect(within(screen.getByRole("tablist", { name: "Task conversations" })).getByRole("tab", { name: "Research" }).getAttribute("aria-selected")).toBe("true");
+  expect(within(screen.getByRole("tablist", { name: "Task conversations" })).getByRole("tab", { name: session.title })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Message Research" })).toBeTruthy();
+  await waitFor(() => expect(localStorage.getItem("harbor.worker-tabs.chat")).toBe(JSON.stringify(["first"])));
   mock.children = {
     ...mock.children,
     second: { ...mock.children.first, sessionId: "second", title: "Review" },
   };
   rerender(<Chat {...props} />);
-  expect(screen.getAllByRole("tab")).toHaveLength(3);
-  expect(
-    screen.getByRole("tab", { name: "Research" }).getAttribute("aria-selected"),
-  ).toBe("true");
-  expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(
-    screen.getByRole("tab", { name: "Research" }).id,
-  );
-  fireEvent.mouseDown(screen.getByRole("tab", { name: session.title }), {
-    button: 0,
-    ctrlKey: false,
-  });
-  expect(screen.getByRole("textbox").textContent).toBe("Keep parent draft");
+  expect(taskTabs()).toHaveLength(2);
+  expect(screen.getByRole("tab", { name: "Research" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Message Research" })).toBeTruthy();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: session.title }), { button: 0, ctrlKey: false });
+  expect(screen.getByRole("textbox", { name: "Message your agent" }).textContent).toBe("Keep parent draft");
+  const researchTab = screen.getByRole("tab", { name: "Research" });
+  expect(researchTab.getAttribute("aria-selected")).toBe("false");
+  expect(researchTab.querySelector('.task-tab-status[data-status="running"]')).toBeTruthy();
 });
 
-it("shows the divider for another selected tab or tabs scrolled behind its left edge", () => {
+it("shows the divider for another selected tab or tabs scrolled behind its left edge", async () => {
   const tabsTarget = document.createElement("div");
   tabsTarget.className = "test-chat-actions";
   document.body.appendChild(tabsTarget);
   const onTabDividerChange = vi.fn();
-  mock.children = {
-    first: {
-      sessionId: "first",
-      parentId: "root",
-      title: "Research",
-      description: null,
-      state: { type: "idle" },
-      capabilities: { harborConnected: true },
-    },
-  };
   localStorage.removeItem("harbor.task-tabs.chat");
   render(
     <Chat
-      session={session}
+      session={{ ...session, capabilities: { nativeHandoff: true } as SessionRecord["capabilities"] }}
       tabsTarget={tabsTarget}
       onTabDividerChange={onTabDividerChange}
     />,
   );
   const list = screen.getByRole("tablist", { name: "Task conversations" });
   expect(onTabDividerChange).toHaveBeenLastCalledWith(false);
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Research" }), {
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Native terminal" }), {
     button: 0,
     ctrlKey: false,
   });
-  expect(onTabDividerChange).toHaveBeenLastCalledWith(true);
+  await waitFor(() => expect(onTabDividerChange).toHaveBeenLastCalledWith(true));
   fireEvent.mouseDown(screen.getByRole("tab", { name: session.title }), {
     button: 0,
     ctrlKey: false,
@@ -485,38 +502,28 @@ it("shows the divider for another selected tab or tabs scrolled behind its left 
   expect(onTabDividerChange).toHaveBeenLastCalledWith(false);
 });
 
-it("uses the first tab in the reordered strip for divider visibility", () => {
+it("uses the first tab in the reordered strip for divider visibility", async () => {
   const tabsTarget = document.createElement("div");
   tabsTarget.className = "test-chat-actions";
   document.body.appendChild(tabsTarget);
   const onTabDividerChange = vi.fn();
-  mock.children = {
-    first: {
-      sessionId: "first",
-      parentId: "root",
-      title: "Research",
-      description: null,
-      state: { type: "idle" },
-      capabilities: { harborConnected: true },
-    },
-  };
   localStorage.setItem(
     "harbor.task-tabs.chat",
-    JSON.stringify(["worker:first", "parent"]),
+    JSON.stringify(["terminal", "parent"]),
   );
   render(
     <Chat
-      session={session}
+      session={{ ...session, capabilities: { nativeHandoff: true } as SessionRecord["capabilities"] }}
       tabsTarget={tabsTarget}
       onTabDividerChange={onTabDividerChange}
     />,
   );
   expect(onTabDividerChange).toHaveBeenLastCalledWith(true);
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Research" }), {
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Native terminal" }), {
     button: 0,
     ctrlKey: false,
   });
-  expect(onTabDividerChange).toHaveBeenLastCalledWith(false);
+  await waitFor(() => expect(onTabDividerChange).toHaveBeenLastCalledWith(false));
   localStorage.removeItem("harbor.task-tabs.chat");
 });
 
@@ -530,15 +537,15 @@ it("does not start native handoff when its tab only receives focus", () => {
   expect(screen.getByRole("textbox", { name: "Message your agent" })).toBeTruthy();
 });
 
-it.each(["tab", "shortcut"])("keeps the worker conversation visible when native handoff from %s fails", async (trigger) => {
+it.each(["tab", "shortcut"])("keeps the open worker tab when native handoff from %s fails", async (trigger) => {
   const tabsTarget = document.createElement("div");
   tabsTarget.className = "test-chat-actions";
   document.body.appendChild(tabsTarget);
   mock.children = { worker: { sessionId: "worker", parentId: "root", title: "Worker", description: null, state: { type: "idle" }, capabilities: { harborConnected: true } } };
-  localStorage.setItem("harbor.task-tab-selection.chat", "worker:worker");
   const previousCall = mock.call.getMockImplementation()!;
   mock.call.mockImplementation((command, args) => command === "enter_terminal" ? Promise.reject(new Error("Finish or stop the current turn and answer pending requests first")) : previousCall(command, args));
   render(<Chat session={{ ...session, status: "working", capabilities: { nativeHandoff: true } as SessionRecord["capabilities"] }} tabsTarget={tabsTarget} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open Worker conversation" }));
   const input = screen.getByRole("textbox", { name: "Message Worker" });
   fillEditor(input, "Keep my worker draft");
   if (trigger === "tab") fireEvent.mouseDown(screen.getByRole("tab", { name: "Native terminal" }), { button: 0, ctrlKey: false });
@@ -547,6 +554,7 @@ it.each(["tab", "shortcut"])("keeps the worker conversation visible when native 
   await act(async () => {});
   expect(screen.getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("textbox", { name: "Message Worker" }).textContent).toBe("Keep my worker draft");
+  expect(document.querySelector(".review-pane [role='textbox']")).toBeNull();
   expect(localStorage.getItem("harbor.task-tab-selection.chat")).toBe("worker:worker");
 });
 
@@ -782,7 +790,7 @@ it("opens a process in a reusable terminal tab and closes the view without stopp
   tabsTarget.remove();
 });
 
-it("uses sidebar selection for project workers without adding worker tabs", async () => {
+it("opens a project worker in a task tab when the sidebar selects it", async () => {
   const target = document.createElement("div"); document.body.appendChild(target);
   mock.children = { worker: { sessionId: "worker", parentId: "root", title: "Project worker", description: null, state: { type: "idle" }, capabilities: { harborConnected: true } } };
   mock.messages = [{ id: "project-worker-reply", streamId: "reply", sequence: 1, role: "assistant", text: "Project worker reply", childId: "worker", timestamp: 1 }];
@@ -790,13 +798,14 @@ it("uses sidebar selection for project workers without adding worker tabs", asyn
   const props = { session: { ...session, isOrchestrator: true, projectId: "project" }, tabsTarget: target, onProjectConversationChange: change };
   const view = render(<Chat {...props} projectChild="worker" />);
   expect(await screen.findByText("Project worker reply")).toBeTruthy();
-  expect(screen.getAllByRole("tab")).toHaveLength(1);
-  expect(screen.getByRole("tab", { name: "Project worker" }).getAttribute("data-state")).toBe("active");
+  const taskTabs = within(screen.getByRole("tablist", { name: "Task conversations" }));
+  expect(taskTabs.getByRole("tab", { name: "Project worker" }).getAttribute("aria-selected")).toBe("true");
+  expect(taskTabs.getByRole("tab", { name: session.title })).toBeTruthy();
+  expect(screen.queryByRole("complementary", { name: "Chat sidebar" })).toBeNull();
   view.rerender(<Chat {...props} projectChild={null} projectSelectionVersion={1} />);
   await waitFor(() => expect(screen.queryByText("Project worker reply")).toBeNull());
   view.rerender(<Chat {...props} projectChild="worker" projectSelectionVersion={2} />);
   await screen.findByText("Project worker reply");
-  fireEvent.click(screen.getByRole("tab", { name: "Project worker" }));
   expect(change).not.toHaveBeenCalled();
   view.unmount(); target.remove();
 });

@@ -182,6 +182,7 @@
   );
   --shell-card: var(--frame-background);
   --shell-card-backdrop-filter: blur(16px) saturate(1.2);
+  --chat-text-size: 0.875rem;
   --shell-card-shadow: var(--shadow-3);
   --chrome-solid: light-dark(var(--color-neutral-100), var(--color-neutral-900));
   --glass-chat-backdrop:
