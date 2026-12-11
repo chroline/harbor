@@ -151,7 +151,8 @@ it("requires name and folder, searches paths, and saves chosen appearance", asyn
     screen.getByRole("textbox", { name: "Project name" }),
     "Launch",
   );
-  await user.click(screen.getByRole("button", { name: "Choose workspace" }));
+  const workspace = screen.getByRole("button", { name: "Choose workspace" });
+  await user.click(workspace);
   expect(
     screen.getAllByRole("menuitemradio").map((e) => e.textContent),
   ).toEqual([
@@ -164,20 +165,47 @@ it("requires name and folder, searches paths, and saves chosen appearance", asyn
   );
   expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
   await user.click(screen.getByRole("menuitemradio"));
-  await user.click(
-    screen.getByRole("button", { name: "Choose project icon and color" }),
+  await waitFor(() => expect(document.activeElement).toBe(workspace));
+
+  // Use keyboard navigation so the submenu does not depend on pointer
+  // movement between popup surfaces that have no layout in JSDOM.
+  const appearance = screen.getByRole("button", {
+    name: "Choose project icon and color",
+  });
+  await user.click(appearance);
+  const iconMenu = screen.getByRole("menuitem", { name: /^Icon/ });
+  await waitFor(() => expect(document.activeElement).toBe(iconMenu));
+  await user.keyboard("{ArrowRight}");
+  const rocket = await screen.findByRole("menuitemradio", { name: "Rocket" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitemradio", { name: "Folder" }),
+    ),
   );
-  await user.click(screen.getByRole("menuitem", { name: /^Icon/ }));
-  await user.click(
-    await screen.findByRole("menuitemradio", { name: "Rocket" }),
-  );
+  await user.keyboard("r");
+  await waitFor(() => expect(document.activeElement).toBe(rocket));
+  await user.keyboard("{Enter}");
+  expect(rocket.getAttribute("aria-checked")).toBe("true");
+
   await user.keyboard("{ArrowLeft}");
-  await user.click(await screen.findByRole("menuitem", { name: /^Color/ }));
-  await user.click(
-    await screen.findByRole("menuitemradio", { name: "Purple" }),
+  await user.keyboard("{ArrowDown}");
+  const colorMenu = screen.getByRole("menuitem", { name: /^Color/ });
+  await waitFor(() => expect(document.activeElement).toBe(colorMenu));
+  await user.keyboard("{ArrowRight}");
+  const purple = await screen.findByRole("menuitemradio", { name: "Purple" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitemradio", { name: "Gray" }),
+    ),
   );
+  await user.keyboard("p");
+  await waitFor(() => expect(document.activeElement).toBe(purple));
+  await user.keyboard("{Enter}");
+  expect(purple.getAttribute("aria-checked")).toBe("true");
+
   await user.keyboard("{ArrowLeft}");
   await user.click(await screen.findByRole("menuitem", { name: "Done" }));
+  await waitFor(() => expect(document.activeElement).toBe(appearance));
   await user.click(
     await screen.findByRole("button", { name: "Create project" }),
   );

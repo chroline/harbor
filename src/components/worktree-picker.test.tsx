@@ -58,11 +58,17 @@ it("edits branch and base inside the working-directory popup and retains values"
     screen.getByRole("textbox", { name: "Branch name" }),
     "harbor/fix",
   );
-  await user.click(screen.getByRole("button", { name: "Base branch or commit" }));
+  const baseTrigger = screen.getByRole("button", { name: "Base branch or commit" });
+  await user.click(baseTrigger);
   await user.type(screen.getByRole("searchbox", { name: "Search base branches" }), "main");
-  await screen.findByRole("menuitemradio", { name: "main" });
+  const main = await screen.findByRole("menuitemradio", { name: "main" });
   expect(screen.getByRole("menuitemradio", { name: "origin/main" })).toBeTruthy();
-  await user.keyboard("{ArrowDown}{Enter}");
+  await user.keyboard("{ArrowDown}");
+  await waitFor(() => expect(document.activeElement).toBe(main));
+  await user.keyboard("{Enter}");
+  // The base menu returns focus to its trigger after its exit animation.
+  await waitFor(() => expect(document.activeElement).toBe(baseTrigger));
+  expect(baseTrigger.getAttribute("title")).toBe("main");
   expect(screen.getByRole("dialog", { name: "Working directory settings" })).toBeTruthy();
   expect(api.call).toHaveBeenCalledWith("list_branches", { workspaceId: "repo" });
   await user.click(screen.getByRole("textbox", { name: "Branch name" }));
