@@ -78,8 +78,13 @@ describe("Sidebar preferences and bounds", () => {
     });
     expect(parseShellPreferences('{"width":-1}').width).toBe(230);
   });
-  it("starts at Fluid's default width and clamps legacy widths to its bounds", () => {
+  it("restores the original default and preserves explicitly saved widths", () => {
     expect(parseShellPreferences(null)).toEqual({ open: true, width: 256 });
+    expect(parseShellPreferences('{"open":false,"version":2,"width":320}')).toEqual({
+      open: false,
+      width: 256,
+    });
+    expect(parseShellPreferences('{"width":320}').width).toBe(320);
     expect(parseShellPreferences('{"open":false,"width":420}')).toEqual({
       open: false,
       width: 420,

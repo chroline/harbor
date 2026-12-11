@@ -51,17 +51,75 @@ export const defaultShellPreferences: ShellPreferences = {
 export function parseShellPreferences(raw: string | null): ShellPreferences {
   try {
     const value = JSON.parse(raw ?? "null");
+    const width = value?.width;
+    // Restore the original default for profiles that saved the wider default.
+    const usesWiderDefault = value?.version === 2 && width === 320;
     return {
       open: typeof value?.open === "boolean" ? value.open : true,
       width:
-        typeof value?.width === "number" && Number.isFinite(value.width)
-          ? Math.max(MIN_SIDEBAR_WIDTH, Math.round(value.width))
+        typeof width === "number" && Number.isFinite(width) && !usesWiderDefault
+          ? Math.max(MIN_SIDEBAR_WIDTH, Math.round(width))
           : DEFAULT_SIDEBAR_WIDTH,
     };
   } catch {
     return defaultShellPreferences;
   }
 }
+export const CHAT_SIDEBAR_PREFERENCE_KEY = "harbor.chat-sidebar.v1";
+/** Matches the right column's previous 20.625rem floor. */
+export const MIN_CHAT_SIDEBAR_WIDTH = 330;
+export const MAX_CHAT_SIDEBAR_WIDTH = 720;
+export const DEFAULT_CHAT_SIDEBAR_WIDTH = 384;
+/** Conversation width kept beside the right column while it is dragged. */
+export const CHAT_SIDEBAR_CONVERSATION_FLOOR = 320;
+
+export function parseChatSidebarWidth(raw: string | null): number {
+  try {
+    const value = JSON.parse(raw ?? "null");
+    const width = typeof value?.width === "number" ? value.width : Number.NaN;
+    if (!Number.isFinite(width)) return DEFAULT_CHAT_SIDEBAR_WIDTH;
+    return Math.max(
+      MIN_CHAT_SIDEBAR_WIDTH,
+      Math.min(MAX_CHAT_SIDEBAR_WIDTH, Math.round(width)),
+    );
+  } catch {
+    return DEFAULT_CHAT_SIDEBAR_WIDTH;
+  }
+}
+
+/** Widest right column that still leaves the conversation a readable floor. */
+export function chatSidebarWidthLimit(available: number): number {
+  return Math.max(
+    MIN_CHAT_SIDEBAR_WIDTH,
+    Math.min(MAX_CHAT_SIDEBAR_WIDTH, Math.round(available - CHAT_SIDEBAR_CONVERSATION_FLOOR)),
+  );
+}
+
+export function useChatSidebarWidth() {
+  const [width, setWidthState] = useState(() => {
+    try {
+      return parseChatSidebarWidth(localStorage.getItem(CHAT_SIDEBAR_PREFERENCE_KEY));
+    } catch {
+      return DEFAULT_CHAT_SIDEBAR_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAT_SIDEBAR_PREFERENCE_KEY, JSON.stringify({ width }));
+    } catch {
+      /* A restricted web preview may not allow local storage. */
+    }
+  }, [width]);
+  const setWidth = useCallback((next: string) => {
+    const parsed = cssLengthToPixels(next);
+    if (!Number.isFinite(parsed)) return;
+    setWidthState(
+      Math.max(MIN_CHAT_SIDEBAR_WIDTH, Math.min(MAX_CHAT_SIDEBAR_WIDTH, Math.round(parsed))),
+    );
+  }, []);
+  return { width, setWidth };
+}
+
 export function useShellLayout() {
   const [preferences, setPreferences] = useState(() => {
     try {

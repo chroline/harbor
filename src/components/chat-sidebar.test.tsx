@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { Chat } from "./Chat";
+import { emptyTranscript } from "../lib/protocol";
+import type { SessionRecord } from "../lib/bindings/SessionRecord";
+import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
+
+const call = vi.fn(async (command: string, ..._args: unknown[]) => {
+  if (command === "get_review") return { diff: "", files: [], status: "" };
+  if (command === "list_shell_terminals" || command === "list_detached_tabs") return [];
+  if (command === "list_tool_processes") {
+    return [
+      {
+        id: "watch",
+        command: "watch CI",
+        cwd: "/workspace",
+        startedAt: 1,
+        wireSessionId: "root",
+        output: "pending",
+        truncated: false,
+        exitCode: null,
+        stopped: false,
+      },
+      {
+        id: "done",
+        command: "git status",
+        cwd: "/workspace",
+        startedAt: 1,
+        wireSessionId: "root",
+        output: "",
+        truncated: false,
+        exitCode: 0,
+        stopped: false,
+      },
+    ];
+  }
+  return undefined;
+});
+const mock = vi.hoisted(() => ({
+  children: {} as Record<string, SubagentRecord>,
+}));
+
+vi.mock("./ProcessTerminal", () => ({
+  ProcessTerminal: ({ initial }: { initial: { command: string } }) => (
+    <div data-testid="process-terminal">{initial.command}</div>
+  ),
+}));
+vi.mock("../lib/api", () => ({
+  desktop: false,
+  call: (...args: Parameters<typeof call>) => call(...args),
+  json: (value: unknown) => value,
+}));
+vi.mock("../lib/store", () => ({
+  useStore: () => ({
+    data: { providers: [{ id: "codex", name: "Codex" }], projects: [], sessions: [] },
+    transcripts: {
+      chat: {
+        ...emptyTranscript(),
+        get children() {
+          return mock.children;
+        },
+      },
+    },
+    loadTranscript: vi.fn().mockResolvedValue(undefined),
+    setActiveSession: vi.fn(),
+    loadedTranscripts: new Set(["chat"]),
+    visibleTranscripts: new Set(["chat"]),
+    updateSession: vi.fn(),
+    setError: vi.fn(),
+    pullRequests: {},
+    rememberPullRequest: vi.fn(),
+    configuration: {
+      get: () => ({ busy: false, pending: [] }),
+      blocked: () => false,
+    },
+  }),
+}));
+
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  }));
+});
+afterEach(() => {
+  cleanup();
+  call.mockClear();
+  mock.children = {};
+  document.querySelectorAll(".test-chat-actions, .topbar-sidebar-tabs").forEach((el) => el.remove());
+});
+
+const session = {
+  id: "chat",
+  providerId: "codex",
+  title: "hey!",
+  status: "idle",
+  mode: "gui",
+  draft: "",
+  scrollTop: 0,
+  reviewOpen: false,
+  sidebarSection: "changes",
+  capabilities: {},
+  error: null,
+} as SessionRecord;
+
+it("shows Changes, Agents, and Processes as task tabs in one column", async () => {
+  render(<Chat session={session} />);
+  expect(screen.queryByRole("complementary", { name: "Chat sidebar" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+  const panes = document.querySelectorAll(".review-pane");
+  expect(panes).toHaveLength(1);
+  const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  const sections = within(sidebar).getByRole("tablist", { name: "Sidebar sections" });
+  const changes = within(sections).getByRole("tab", { name: "Changes" });
+  expect(changes.getAttribute("aria-selected")).toBe("true");
+  expect(changes.classList.contains("task-tab")).toBe(true);
+  expect(within(sections).getByRole("tab", { name: "Agents" }).classList.contains("task-tab")).toBe(true);
+  expect(within(sections).getByRole("tab", { name: "Processes" }).classList.contains("task-tab")).toBe(true);
+  expect(call).toHaveBeenCalledWith("get_review", { sessionId: "chat" });
+
+  const selectSection = (name: string) =>
+    fireEvent.mouseDown(within(sections).getByRole("tab", { name }), { button: 0, ctrlKey: false });
+  selectSection("Agents");
+  expect(within(sidebar).getByRole("heading", { name: "No agents yet" })).toBeTruthy();
+  expect(within(sidebar).queryByRole("textbox")).toBeNull();
+  expect(document.querySelectorAll(".review-pane")).toHaveLength(1);
+
+  selectSection("Processes");
+  const row = await within(sidebar).findByRole("button", { name: "watch CI" });
+  expect(within(sidebar).queryByRole("button", { name: "git status" })).toBeNull();
+  fireEvent.click(row);
+  expect(screen.getByTestId("process-terminal").textContent).toBe("watch CI");
+  expect(screen.queryByRole("tab", { name: "watch CI" })).toBeNull();
+  expect(document.querySelectorAll(".review-pane")).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
+  expect(screen.queryByRole("complementary", { name: "Chat sidebar" })).toBeNull();
+  // Closing hands focus back to the control that opens it again.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Toggle sidebar" }));
+});
+
+it("renders section tabs in the top-bar strip and keeps the card for content", async () => {
+  const strip = document.createElement("div");
+  strip.className = "topbar-sidebar-tabs";
+  document.body.appendChild(strip);
+  render(
+    <Chat
+      session={{ ...session, reviewOpen: true }}
+      sidebarTabsTarget={strip}
+    />,
+  );
+  const sections = within(strip).getByRole("tablist", { name: "Sidebar sections" });
+  expect(within(sections).getByRole("tab", { name: "Changes" }).classList.contains("task-tab")).toBe(true);
+  expect(within(sections).getByRole("tab", { name: "Agents" })).toBeTruthy();
+  expect(within(sections).getByRole("tab", { name: "Processes" })).toBeTruthy();
+  expect(document.querySelector(".review-card [aria-label='Sidebar sections']")).toBeNull();
+  const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  fireEvent.mouseDown(within(sections).getByRole("tab", { name: "Agents" }), { button: 0, ctrlKey: false });
+  expect(within(sidebar).getByRole("heading", { name: "No agents yet" })).toBeTruthy();
+  expect(within(sidebar).queryByRole("tablist")).toBeNull();
+});
+
+it("names the section panel after its tab and walks Tab from the strip into the column", async () => {
+  const strip = document.createElement("div");
+  strip.className = "topbar-sidebar-tabs";
+  document.body.appendChild(strip);
+  render(<Chat session={{ ...session, reviewOpen: true }} sidebarTabsTarget={strip} />);
+  const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  const changes = within(strip).getByRole("tab", { name: "Changes" });
+  const close = within(strip.parentElement as HTMLElement).getByRole("button", { name: "Toggle sidebar" });
+  expect(within(strip).queryByRole("button", { name: "Close sidebar" })).toBeNull();
+  const panel = within(sidebar).getByRole("tabpanel", { name: "Changes" });
+  expect(changes.getAttribute("aria-controls")).toBe(panel.id);
+  // Only the selected tab has a panel to point at.
+  expect(within(strip).getByRole("tab", { name: "Agents" }).hasAttribute("aria-controls")).toBe(false);
+
+  // The strip sits far from the column in document order, so its controls
+  // are reached through the column's entry point instead.
+  expect([changes, close].map((node) => node.tabIndex)).toEqual([-1, -1]);
+  const guard = sidebar.querySelector<HTMLElement>("[data-focus-guard]")!;
+  guard.focus();
+  expect(document.activeElement).toBe(changes);
+  fireEvent.keyDown(changes, { key: "Tab" });
+  expect(document.activeElement).toBe(close);
+  fireEvent.keyDown(close, { key: "Tab" });
+  expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Refresh changes" }));
+  // Back out of the content: Close, then the selected tab.
+  guard.focus();
+  expect(document.activeElement).toBe(close);
+  fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(changes);
+
+  // A section with nothing to focus still receives focus on its panel.
+  fireEvent.mouseDown(within(strip).getByRole("tab", { name: "Agents" }), { button: 0, ctrlKey: false });
+  const agents = within(sidebar).getByRole("tabpanel", { name: "Agents" });
+  fireEvent.keyDown(close, { key: "Tab" });
+  expect(document.activeElement).toBe(agents);
+});
+
+it.each([
+  { providerId: "codex", title: "Worker", description: null, cardTitle: "Worker" },
+  {
+    providerId: "claude",
+    title: "general-purpose",
+    description: "Landing review A",
+    cardTitle: "Landing review A",
+  },
+  {
+    providerId: "claude",
+    title: "Scout (general-purpose)",
+    description: "Landing review B",
+    cardTitle: "Scout (general-purpose)",
+  },
+] as const)("uses $cardTitle for the Agents card and worker tab ($providerId)", ({ providerId, title, description, cardTitle }) => {
+  mock.children = {
+    worker: {
+      sessionId: "worker",
+      parentId: "root",
+      title,
+      description,
+      state: { type: "idle" },
+      capabilities: { harborConnected: true },
+    },
+  };
+  const tabsTarget = document.createElement("div");
+  tabsTarget.className = "test-chat-actions";
+  document.body.appendChild(tabsTarget);
+  render(<Chat session={{ ...session, providerId, reviewOpen: true, sidebarSection: "agents" }} tabsTarget={tabsTarget} />);
+  const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  expect(within(sidebar).queryByRole("textbox")).toBeNull();
+  const card = within(sidebar).getByRole("button", { name: `Open ${cardTitle} conversation` });
+  expect(card.classList.contains("subagent-card")).toBe(true);
+  expect(card.querySelector(".subagent-card-title")?.textContent).toBe(cardTitle);
+  expect(card.querySelector(".subagent-card-description")?.textContent ?? null).toBe(cardTitle === title ? description : title);
+  expect(within(card).queryByText("idle")).toBeNull();
+  expect(within(sidebar).queryByRole("button", { name: `Open ${cardTitle} in a new window` })).toBeNull();
+  fireEvent.click(card);
+  expect(screen.getByRole("tab", { name: cardTitle }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tab", { name: session.title })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: `Message ${cardTitle}` })).toBeTruthy();
+  expect(within(sidebar).queryByRole("textbox")).toBeNull();
+});

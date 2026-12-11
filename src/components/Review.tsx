@@ -24,7 +24,6 @@ import {
   ExternalLink,
   Columns2,
   Rows3,
-  X,
 } from "@/lib/icons";
 import { call } from "../lib/api";
 import { useStore } from "../lib/store";
@@ -49,7 +48,7 @@ function FileLabel({ path }: { path: string }) {
   );
 }
 
-export function Review({ sessionId, onClose }: { sessionId: string; onClose?: () => void }) {
+export function Review({ sessionId }: { sessionId: string }) {
   const { setError } = useStore();
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -136,14 +135,9 @@ export function Review({ sessionId, onClose }: { sessionId: string; onClose?: ()
     setFile("");
   };
   const files = data?.files ?? [];
-  const body = (
+  return (
     <div ref={panel} className="review-body" tabIndex={-1} aria-busy={busy}>
       <div className="review-toolbar">
-        {onClose && (
-          <Button size="icon-compact" variant="ghost" aria-label="Close review" onClick={onClose}>
-            <X size={rem(14)} />
-          </Button>
-        )}
         <span className="sr-only" aria-live="polite">
           {announcement}
         </span>
@@ -328,5 +322,4 @@ export function Review({ sessionId, onClose }: { sessionId: string; onClose?: ()
       )}
     </div>
   );
-  return onClose ? <aside className="review-pane">{body}</aside> : body;
 }

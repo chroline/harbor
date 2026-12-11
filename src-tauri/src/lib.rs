@@ -868,6 +868,7 @@ async fn begin_session(
         draft: String::new(),
         scroll_top: 0.,
         review_open: false,
+        sidebar_section: "changes".into(),
         archived: false,
     };
     state.db.put("session", &session.id, &session)?;
@@ -1628,6 +1629,7 @@ async fn save_session_ui(
     draft: String,
     scroll_top: f64,
     review_open: bool,
+    sidebar_section: Option<String>,
 ) -> Result<(), String> {
     let state = state.inner().clone();
     tokio::task::spawn_blocking(move || {
@@ -1635,11 +1637,23 @@ async fn save_session_ui(
             s.draft = draft;
             s.scroll_top = scroll_top;
             s.review_open = review_open;
+            if let Some(section) = sidebar_section.as_deref().and_then(sidebar_section_name) {
+                s.sidebar_section = section.into();
+            }
         })?;
         Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+fn sidebar_section_name(value: &str) -> Option<&'static str> {
+    match value {
+        "changes" => Some("changes"),
+        "pull_request" => Some("pull_request"),
+        "agents" => Some("agents"),
+        "processes" => Some("processes"),
+        _ => None,
+    }
 }
 #[tauri::command]
 async fn session_has_uncommitted_changes(

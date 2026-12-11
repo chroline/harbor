@@ -47,9 +47,12 @@ export function ResizablePanel(props: ComponentProps<typeof Panel>) {
 /** The handle's grip, without the panel separator. A separator cannot render outside its group. */
 export function ResizeGrip({
   active = false,
+  focused = false,
   className,
 }: {
   active?: boolean;
+  /** The handle has keyboard focus, so the grip stays visible. */
+  focused?: boolean;
   className?: string;
 }) {
   const { ref, ...grip } = useResizeGrip("center");
@@ -62,7 +65,7 @@ export function ResizeGrip({
       sync({
         hovered: near,
         held: active,
-        focused: false,
+        focused,
       });
     };
     const onMove = (event: PointerEvent) => {
@@ -80,7 +83,7 @@ export function ResizeGrip({
     read();
     window.addEventListener("pointermove", onMove, { passive: true });
     return () => window.removeEventListener("pointermove", onMove);
-  }, [active, ref, sync]);
+  }, [active, focused, ref, sync]);
   return (
     <span ref={(node) => { ref.current = node; }} aria-hidden className={className}>
       <AnimatePresence>

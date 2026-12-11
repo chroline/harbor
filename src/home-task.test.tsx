@@ -1335,18 +1335,20 @@ it("keeps the selected workspace when folder selection is cancelled", async () =
   expect(mocks.call).not.toHaveBeenCalled();
 });
 
-it("nests ordinary project agent sessions and opens the standard chat", async () => {
+it("keeps project agents out of the sidebar and opens the orchestrator", async () => {
   const root={...session,id:"project-chat",title:"Project orchestrator",isOrchestrator:true,projectId:"repo",workspaceId:"workspace"};
   const child={...session,id:"worker-a",title:"Billing implementation",parentSessionId:root.id,isOrchestrator:false,projectId:"repo",workspaceId:"workspace",status:"working"};
   mocks.initialSessions=[root,child,{...session,id:"ordinary",title:"Ordinary workspace chat",workspaceId:"workspace"}];mocks.projectActiveId=root.id;mocks.call.mockResolvedValue(root);
   render(<App />);
   const projects=within(screen.getByRole("region",{name:"Projects"}));const workspaces=within(screen.getByRole("region",{name:"Workspaces"}));
-  expect(workspaces.queryByRole("button",{name:child.title})).toBeNull();expect(workspaces.queryByRole("button",{name:root.title})).toBeNull();expect(workspaces.getByRole("button",{name:"Ordinary workspace chat"})).toBeTruthy();
-  fireEvent.click(projects.getByRole("button",{name:/Billing implementation/}));
-  expect(await screen.findByLabelText("Active chat")).toHaveProperty("textContent",child.title);
-  expect(document.title).toBe("Billing implementation — Harbor");expect(screen.queryByTestId("selected-project-worker")).toBeNull();
-  fireEvent.click(projects.getByRole("button",{name:"Harbor"}));await waitFor(()=>expect(screen.getByLabelText("Active chat").textContent).toBe(root.title));
-  fireEvent.click(screen.getByRole("button",{name:/Back ·/}));await waitFor(()=>expect(screen.getByLabelText("Active chat").textContent).toBe(child.title));
+  expect(workspaces.queryByRole("button",{name:child.title})).toBeNull();
+  expect(workspaces.queryByRole("button",{name:root.title})).toBeNull();
+  expect(projects.queryByRole("button",{name:/Billing implementation/})).toBeNull();
+  expect(projects.queryByRole("list",{name:"Agents in Harbor"})).toBeNull();
+  expect(workspaces.getByRole("button",{name:"Ordinary workspace chat"})).toBeTruthy();
+  fireEvent.click(projects.getByRole("button",{name:"Harbor"}));
+  await waitFor(()=>expect(screen.getByLabelText("Active chat").textContent).toBe(root.title));
+  expect(screen.queryByTestId("selected-project-worker")).toBeNull();
 });
 
 it("keeps previous orchestrators in project history instead of rendering them as agents", async () => {
@@ -1372,7 +1374,8 @@ it("shows only actual agents beneath the active project after starting fresh", (
   render(<App />);
   const projects = within(screen.getByRole("region", { name: "Projects" }));
   expect(projects.getAllByRole("button", { name: "Harbor" })).toHaveLength(1);
-  expect(within(projects.getByRole("list", { name: "Agents in Harbor" })).getByRole("button", { name: child.title })).toBeTruthy();
+  expect(projects.queryByRole("list", { name: "Agents in Harbor" })).toBeNull();
+  expect(projects.queryByRole("button", { name: child.title })).toBeNull();
   expect(projects.queryByRole("list", { name: "History in Harbor" })).toBeNull();
 });
 
@@ -1409,29 +1412,33 @@ it("deletes only the selected project and keeps a failed deletion retryable", as
   expect(mocks.call.mock.calls.filter(([c]) => c === "delete_project")).toEqual([["delete_project", { projectId: "repo" }], ["delete_project", { projectId: "repo" }]]);
 });
 
-it("shows pending questions on the ordinary child session", () => {
+it("does not list a project worker in the sidebar when it needs input", () => {
   const root={...session,id:"question-root",isOrchestrator:true,projectId:"repo",status:"idle"};
   const child={...session,id:"question-child",title:"Question worker",parentSessionId:root.id,isOrchestrator:false,projectId:"repo",status:"needs_input"};
-  mocks.initialSessions=[root,child];mocks.projectActiveId=root.id;const view=render(<App />);
-  const row=()=>within(screen.getByRole("region",{name:"Projects"})).getByRole("button",{name:/Question worker/});
-  expect(row().querySelector('[data-state="attention"]')).not.toBeNull();child.status="completed";view.rerender(<App />);expect(row().querySelector('[data-state="attention"]')).toBeNull();
+  mocks.initialSessions=[root,child];mocks.projectActiveId=root.id;render(<App />);
+  const projects=within(screen.getByRole("region",{name:"Projects"}));
+  expect(projects.queryByRole("button",{name:/Question worker/})).toBeNull();
+  expect(projects.getByRole("button",{name:"Harbor"}).querySelector('[data-state="attention"]')).toBeNull();
 });
-it("uses ordinary conversation menus for project children and keeps pins nested", async () => {
+it("restores archived project agents from the project menu without listing them", async () => {
   const root={...session,id:"worker-menu-root",isOrchestrator:true,projectId:"repo",workspaceId:"workspace"};
-  const children=["First worker","Second worker"].map((title,index)=>({...session,id:`worker-${index}`,title,parentSessionId:root.id,isOrchestrator:false,projectId:"repo",status:"completed"}));
+  const children=["First worker","Second worker"].map((title,index)=>({...session,id:`worker-${index}`,title,parentSessionId:root.id,isOrchestrator:false,projectId:"repo",status:"completed",archived:true}));
   mocks.initialSessions=[root,...children];mocks.projectActiveId=root.id;
-  mocks.call.mockImplementation(async(command,args)=>{if(command==="delete_session"||command==="restore_chat"){const child=children.find(c=>c.id===args.sessionId)!;child.archived=command==="delete_session";mocks.addedSession=child;}});
-  render(<App />);const agents=()=>screen.getByRole("list",{name:"Agents in Harbor"});const row=(name:string)=>within(agents()).getByRole("button",{name});
-  await selectSidebarAction(row("First worker"),"Pin conversation");expect(screen.queryByRole("region",{name:"Pinned"})).toBeNull();
-  await selectSidebarAction(row("First worker"),"Unpin conversation");
-  await selectSidebarAction(row("First worker"),"Archive conversation…");await waitFor(()=>expect(within(agents()).queryByRole("button",{name:"First worker"})).toBeNull());
-  expect(mocks.call).toHaveBeenCalledWith("delete_session",{sessionId:"worker-0"});expect(mocks.call.mock.calls.some(([c])=>c==="cancel_turn")).toBe(false);
-  await selectSidebarAction(within(screen.getByRole("region",{name:"Projects"})).getByRole("button",{name:"Harbor"}),"Restore archived agents");await waitFor(()=>expect(row("First worker")).toBeTruthy());
+  mocks.call.mockImplementation(async(command,args)=>{if(command==="restore_chat"){const child=children.find(c=>c.id===args.sessionId)!;child.archived=false;mocks.addedSession=child;}});
+  render(<App />);
+  const projects=within(screen.getByRole("region",{name:"Projects"}));
+  expect(projects.queryByRole("button",{name:"First worker"})).toBeNull();
+  await selectSidebarAction(projects.getByRole("button",{name:"Harbor"}),"Restore archived agents");
+  await waitFor(()=>expect(mocks.call).toHaveBeenCalledWith("restore_chat",{sessionId:"worker-0"}));
+  expect(mocks.call).toHaveBeenCalledWith("restore_chat",{sessionId:"worker-1"});
+  expect(projects.queryByRole("list",{name:"Agents in Harbor"})).toBeNull();
+  expect(projects.queryByRole("button",{name:"First worker"})).toBeNull();
 });
-it("uses the standard archive confirmation for a working project chat", async () => {
+it("leaves a working project agent off the sidebar", () => {
   const root={...session,id:"busy-menu-root",isOrchestrator:true,projectId:"repo"};const child={...session,id:"busy-child",title:"Busy worker",parentSessionId:root.id,isOrchestrator:false,projectId:"repo",status:"working"};
   mocks.initialSessions=[root,child];mocks.projectActiveId=root.id;render(<App />);
-  await selectSidebarAction(screen.getByRole("button",{name:/Busy worker/}),"Archive conversation…");expect(await screen.findByRole("dialog",{name:"Archive “Busy worker”?"})).toBeTruthy();expect(mocks.call.mock.calls.some(([c])=>c==="cancel_turn"||c==="delete_session")).toBe(false);
+  expect(screen.queryByRole("button",{name:/Busy worker/})).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("lists a shared workspace once regardless of its associated projects", () => {

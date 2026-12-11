@@ -4,8 +4,6 @@ import { ProjectDialog } from "./components/ProjectDialog";
 import { projectIcons } from "./components/ProjectIcon";
 import { ProjectContext } from "./components/ProjectContext";
 import type { Project } from "./lib/bindings/Project";
-import type { ToolProcess } from "./hooks/use-tool-processes";
-import { BackgroundProcesses } from "./components/BackgroundProcesses";
 import { Tooltip } from "./components/ui/tooltip";
 import { supportedProviderId, defaultProvider } from "./lib/providers";
 import {
@@ -130,7 +128,8 @@ import {
 } from "./components/ChromeSidebarTrack";
 import { TopbarHistory } from "./components/TopbarHistory";
 import { ReorderableWorkspaceItem, SidebarRowMenu } from "./components/SidebarRowMenu";
-import { ResizeGrip } from "./components/ui/resizable";
+import { ColumnResizeHandle } from "./components/ColumnResizeHandle";
+import { chatSidebarEnabled } from "./lib/feature-flags";
 import { MIN_SIDEBAR_WIDTH, sidebarWidthCeiling } from "./lib/shell-layout";
 
 function SidebarResizeHandle({
@@ -146,42 +145,18 @@ function SidebarResizeHandle({
 }) {
   const { setIsResizing } = useSidebar();
   return (
-    <div
+    <ColumnResizeHandle
       className="harbor-sidebar-handle"
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        const handle = event.currentTarget;
-        const startX = event.clientX;
-        const startWidth = width;
-        handle.setPointerCapture(event.pointerId);
-        handle.dataset.separator = "active";
-        setActive(true);
-        setIsResizing(true);
-        const move = (pointer: PointerEvent) => {
-          const next = Math.max(
-            MIN_SIDEBAR_WIDTH,
-            Math.min(
-              sidebarWidthCeiling(window.innerWidth),
-              startWidth + pointer.clientX - startX,
-            ),
-          );
-          setWidth(pixelsToRem(next));
-        };
-        const up = () => {
-          handle.dataset.separator = "inactive";
-          setActive(false);
-          setIsResizing(false);
-          document.removeEventListener("pointermove", move, true);
-          document.removeEventListener("pointerup", up, true);
-          document.removeEventListener("pointercancel", up, true);
-        };
-        document.addEventListener("pointermove", move, true);
-        document.addEventListener("pointerup", up, true);
-        document.addEventListener("pointercancel", up, true);
-      }}
-    >
-      <ResizeGrip active={active} className="pointer-events-none absolute inset-0" />
-    </div>
+      label="Resize sidebar"
+      width={width}
+      setWidth={setWidth}
+      active={active}
+      setActive={setActive}
+      edge="start"
+      min={MIN_SIDEBAR_WIDTH}
+      max={() => sidebarWidthCeiling(window.innerWidth)}
+      onResizing={setIsResizing}
+    />
   );
 }
 import { open as openFolder } from "@tauri-apps/plugin-dialog";
@@ -208,6 +183,7 @@ const WINDOW_NO_DRAG = [
   "[data-sidebar='menu-item']",
   "[data-sidebar='menu-sub-item']",
   ".harbor-sidebar-handle",
+  ".review-pane-handle",
 ].join(", ");
 const sidebarChildrenClassName = "ml-0 border-l-0 pl-0";
 // Messages and input requests move a chat up; opening or scrolling it doesn't.
@@ -344,6 +320,9 @@ export default function App() {
   const [chatTabsTarget, setChatTabsTarget] = useState<HTMLDivElement | null>(
     null,
   );
+  const [sidebarTabsTarget, setSidebarTabsTarget] = useState<HTMLDivElement | null>(
+    null,
+  );
   // Chats being archived, as they were when archiving began. They leave at
   // once; the sidebar keeps their rows from these snapshots only to collapse
   // them away, even after the backend has marked them archived.
@@ -380,7 +359,6 @@ export default function App() {
     typeof view === "object"
       ? sessions.find((s) => s.id === view.session)
       : undefined;
-  const [processRequest, setProcessRequest] = useState<{ sessionId: string; process: ToolProcess; nonce: number } | null>(null);
   const activeIdRef = useRef(active?.id);
   activeIdRef.current = active?.id;
   const unseen = useUnseenTurns(sessions, active?.id);
@@ -776,12 +754,7 @@ export default function App() {
       active={active?.id === s.id && !(s.isOrchestrator && typeof view === "object" && view.child)}
       reorder={sidebarOrder.row(group,s.id,s.title,ids)}
       onOpen={()=>go({session:s.id})} onTogglePin={()=>togglePinnedChat(s.id)} onArchive={()=>void requestArchive(s)}>
-      {s.isOrchestrator && (projectWorkers[s.id]?.length ?? 0) > 0 && <SidebarMenuSub className={sidebarChildrenClassName} aria-label={`Agents in ${s.title}`}>{workerRows(s)}</SidebarMenuSub>}
     </SidebarConversationRow>);
-  };
-  const workerRows = (session: SessionRecord) => {
-    const children=sessions.filter(child=>child.parentSessionId===session.id);
-    return [true,false].flatMap(pinned=>chatRows(children.filter(child=>pinnedChatIds.includes(child.id)===pinned),`project-agents:${session.id}:${pinned ? "pinned" : "chats"}`));
   };
   useEffect(()=>{if (typeof view==="object" && view.child && sessions.find(s=>s.id===view.session)?.isOrchestrator) go({session:view.session});},[data.sessions,view]);
   const title =
@@ -871,9 +844,11 @@ export default function App() {
             </span></Tooltip>
           ) : null}
         </div>
+        {chatSidebarEnabled && (
+          <div ref={setSidebarTabsTarget} className="topbar-sidebar-tabs" />
+        )}
         <div className="topbar-right">
           {contextProject && <Button variant="ghost" size="compact" aria-expanded={contextOpen} onClick={() => setContextOpen((v) => !v)}>Context</Button>}
-          {active && <BackgroundProcesses key={active.id} sessionId={active.id} onOpen={(process) => setProcessRequest((previous) => ({ sessionId: active.id, process, nonce: (previous?.nonce ?? 0) + 1 }))} />}
           {!desktop && <span className="preview-label">Browser preview</span>}
           {view === "home" && (
             <DropdownMenu open={notifications} onOpenChange={setNotifications}>
@@ -981,7 +956,6 @@ export default function App() {
                 ]}>
                   <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectIcons[project.icon as keyof typeof projectIcons] ?? Folder} isActive={active?.id === current?.id && !!current && !(typeof view === "object" && view.child)} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
                 </SidebarRowMenu>
-                {current && (projectWorkers[current.id]?.length ?? 0) > 0 && <SidebarMenuSub className={sidebarChildrenClassName} aria-label={`Agents in ${project.name}`}>{workerRows(current)}</SidebarMenuSub>}
               </SidebarMenuItem>;
               })}</SidebarMenu>
             </SidebarGroup>
@@ -1231,11 +1205,10 @@ export default function App() {
                 projectChild={active.isOrchestrator && typeof view === "object" ? view.child ?? null : undefined}
                 projectSelectionVersion={projectSelectionVersion}
                 onProjectConversationChange={(child) => go({ session: active.id, ...(child ? { child } : {}) })}
-                processRequest={processRequest?.sessionId === active.id ? processRequest : undefined}
-                onProcessOpened={() => setProcessRequest(null)}
                 tabsTarget={chatTabsTarget}
-                starting={startingTasks[active.id]}
+                sidebarTabsTarget={sidebarTabsTarget}
                 onTabDividerChange={setTabDividerVisible}
+                starting={startingTasks[active.id]}
               />
             ) : (
               <div className="large-empty">

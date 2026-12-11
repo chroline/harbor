@@ -1,4 +1,4 @@
-import { ThinkingIndicatorGlyph } from "./ui/thinking-indicator";
+import { ThinkingIndicator, ThinkingIndicatorGlyph } from "./ui/thinking-indicator";
 import { ProcessTerminal } from "./ProcessTerminal";
 import type { ToolProcess } from "../hooks/use-tool-processes";
 import { PromptQueue } from "./PromptQueue";
@@ -32,7 +32,7 @@ import {
   setDraftFiles,
 } from "../lib/attachments";
 import { normalizeCommandAliases } from "../lib/commands";
-import { rem } from "@/lib/units";
+import { pixelsToRem, rem } from "@/lib/units";
 import { SessionModelMenu, WorkerModelMenu } from "./ModelMenu";
 import { ChatScroller, TranscriptRow } from "./ChatScroller";
 import { ChatLoadingSkeleton } from "./ChatLoadingSkeleton";
@@ -45,7 +45,14 @@ import { MessageImage, MessageImageContext } from "./MessageImage";
 import { useSessionMode } from "./ModePicker";
 import { useTerminalTabs } from "../hooks/use-terminal-tabs";
 import { useTaskTabs, orderTaskTabs } from "../hooks/use-task-tabs";
+import { BackgroundProcesses } from "./BackgroundProcesses";
+import { ColumnResizeHandle } from "./ColumnResizeHandle";
 import { TaskTab } from "./TaskTab";
+import {
+  chatSidebarWidthLimit,
+  MIN_CHAT_SIDEBAR_WIDTH,
+  useChatSidebarWidth,
+} from "../lib/shell-layout";
 import {
   readTaskTabSelection,
   saveTaskTabSelection,
@@ -56,18 +63,19 @@ import {
 } from "../lib/task-tab-selection";
 import { TaskComposer } from "./TaskComposer";
 import * as Tabs from "@radix-ui/react-tabs";
-import { ThinkingIndicator } from "./ui/thinking-indicator";
 import { Card } from "./ui/card";
 import { Disclosure } from "./fluid";
 import {
   useDeferredValue,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   CircleAlert,
   TerminalSquare,
@@ -78,6 +86,7 @@ import {
   Plus,
   X,
   ExternalLink,
+  PanelRight,
 } from "@/lib/icons";
 import { Button } from "./ui/button";
 import { RichText, IconButton, ChatLink } from "./shared";
@@ -85,6 +94,9 @@ import { Review } from "./Review";
 import { NativeTerminal } from "./NativeTerminal";
 import { useStore } from "../lib/store";
 import { call, json } from "../lib/api";
+import {
+  chatSidebarEnabled,
+} from "../lib/feature-flags";
 import {
   toolImageSource,
   emptyTranscript,
@@ -100,9 +112,24 @@ import {
   type ToolTerminalOutput,
 } from "../lib/protocol";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
+import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
+type SidebarSection = "changes" | "agents" | "processes";
+const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
+const SIDEBAR_SECTIONS: { id: SidebarSection; label: string }[] = [
+  { id: "changes", label: "Changes" },
+  { id: "agents", label: "Agents" },
+  { id: "processes", label: "Processes" },
+];
+function sidebarSectionOf(session: SessionRecord): SidebarSection {
+  const value = (session as SessionRecord & { sidebarSection?: string }).sidebarSection;
+  return SIDEBAR_SECTIONS.some((section) => section.id === value)
+    ? (value as SidebarSection)
+    : "changes";
+}
 export function Chat({
   session,
   tabsTarget,
+  sidebarTabsTarget,
   onTabDividerChange,
   standaloneTab,
   initialDraft,
@@ -122,6 +149,8 @@ export function Chat({
   projectSelectionVersion?: number;
   onProjectConversationChange?: (child: string | null) => void;
   tabsTarget?: HTMLDivElement | null;
+  /** Top-bar strip aligned with this chat's sidebar. Section tabs render here. */
+  sidebarTabsTarget?: HTMLDivElement | null;
   onTabDividerChange?: (visible: boolean) => void;
   standaloneTab?: string;
   initialDraft?: string;
@@ -149,12 +178,10 @@ export function Chat({
   );
   const [processTabs, setProcessTabs] = useState<ToolProcess[]>([]);
   const [activeProcess, setActiveProcess] = useState<string | null>(null);
+  const openProcessRef = useRef<(process: ToolProcess) => void>(() => {});
   useEffect(() => {
     if (!processRequest) return;
-    const process = processRequest.process;
-    setProcessTabs((tabs) => tabs.some((p) => p.id === process.id) ? tabs : [...tabs, process]);
-    terminals.setActive(null);
-    setActiveProcess(process.id);
+    openProcessRef.current(processRequest.process);
     onProcessOpened?.();
   }, [processRequest]);
   const closeProcessTab = (id: string) => {
@@ -185,6 +212,72 @@ export function Chat({
     initialDraft ?? session.draft,
   );
   const [review, setReview] = useState(session.reviewOpen);
+  const sidebarPane = useRef<HTMLElement>(null);
+  // The shell stays mounted so the first open can ease in. Section content
+  // stays through the close so the column doesn't empty mid-slide.
+  const [sidebarHeld, setSidebarHeld] = useState(review);
+  if (review && !sidebarHeld) setSidebarHeld(true);
+  useEffect(() => {
+    if (review || !sidebarHeld) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      setSidebarHeld(false);
+      return;
+    }
+    const slide = sidebarPane.current?.querySelector(".review-pane-slide");
+    if (!slide) {
+      setSidebarHeld(false);
+      return;
+    }
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      setSidebarHeld(false);
+    };
+    const onEnd = (event: Event) => {
+      const transition = event as TransitionEvent;
+      if (transition.target !== slide || transition.propertyName !== "transform") return;
+      finish();
+    };
+    slide.addEventListener("transitionend", onEnd);
+    const timer = window.setTimeout(finish, 500);
+    return () => {
+      slide.removeEventListener("transitionend", onEnd);
+      window.clearTimeout(timer);
+    };
+  }, [review, sidebarHeld]);
+  const [section, setSection] = useState<SidebarSection>(() => sidebarSectionOf(session));
+  // In the top-bar strip the section tabs sit far from the column in document
+  // order. There they leave the Tab sequence and rejoin it at the column:
+  // entry guard, selected tab, Close, then the section's content.
+  const sidebarStripped = !!sidebarTabsTarget;
+  const sidebarId = useId();
+  const sidebarPanelId = `${sidebarId}-panel`;
+  const sidebarTabId = (id: SidebarSection) => `${sidebarId}-tab-${id}`;
+  const sidebarChrome = useRef<HTMLDivElement>(null);
+  const sidebarGuard = useRef<HTMLSpanElement>(null);
+  const sidebarPanel = useRef<HTMLDivElement>(null);
+  const sidebarToggleButton = useRef<HTMLButtonElement>(null);
+  const leavingSidebar = useRef(false);
+  const focusSidebarTab = () =>
+    sidebarChrome.current
+      ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      ?.focus();
+  const focusSidebarClose = () => sidebarToggleButton.current?.focus();
+  const focusSidebarContent = () => {
+    const panel = sidebarPanel.current;
+    if (!panel) return;
+    // Whether a control takes focus is the browser's call (hidden, inert), so
+    // try each in order rather than guess at visibility.
+    for (const node of panel.querySelectorAll<HTMLElement>(FOCUSABLE)) {
+      if (node.tabIndex < 0 || node.matches(":disabled")) continue;
+      node.focus();
+      if (document.activeElement === node) return;
+    }
+    panel.focus();
+  };
+  const { width: reviewWidth, setWidth: setReviewWidth } = useChatSidebarWidth();
+  const [reviewResizing, setReviewResizing] = useState(false);
   const initialChild = standaloneTab?.startsWith("worker:")
     ? standaloneTab.slice(7)
     : initialTab.startsWith("worker:")
@@ -198,9 +291,22 @@ export function Chat({
   const [child, setChild] = useState<string | null>(initialChild);
   // Transcript rows are memoized; cards call the latest opener through this.
   const openWorkerTabRef = useRef<(id: string) => void>(() => {});
+  const openSidebar = (next: SidebarSection) => {
+    if (!chatSidebarEnabled) return;
+    setSection(next);
+    setReview(true);
+  };
   const [nativeTerminal, setNativeTerminal] = useState(
     session.mode === "terminal",
   );
+  const openProcess = (process: ToolProcess) => {
+    setProcessTabs((tabs) => tabs.some((item) => item.id === process.id) ? tabs : [...tabs, process]);
+    terminals.setActive(null);
+    setNativeTerminal(false);
+    setActiveProcess(process.id);
+    openSidebar("processes");
+  };
+  openProcessRef.current = openProcess;
   const [nativeTerminalDismissed, setNativeTerminalDismissed] = useState(
     () => readNativeTerminalDismissed(session.id),
   );
@@ -275,6 +381,7 @@ export function Chat({
   const composer = useRef<HTMLDivElement>(null);
   const draftRef = useRef(draft);
   const reviewRef = useRef(review);
+  const sectionRef = useRef(section);
   const scrollRef = useRef(session.scrollTop);
   const taskTabs = useTaskTabs(
     session.id,
@@ -292,6 +399,7 @@ export function Chat({
           draft: draftRef.current,
           scrollTop: scrollRef.current,
           reviewOpen: reviewRef.current,
+          sidebarSection: sectionRef.current,
         });
       await call("detach_task_tab", {
         sessionId: session.id,
@@ -342,6 +450,7 @@ export function Chat({
     scrollRef.current = session.scrollTop;
     setDraft(initialDraft ?? readRootDraft(session.id) ?? session.draft);
     setReview(session.reviewOpen);
+    setSection(sidebarSectionOf(session));
     setChild(initialChild);
     setChildErrors({});
     setChildOpeningState({});
@@ -358,6 +467,12 @@ export function Chat({
     setActiveProcess(null);
     setNativeTerminal(false);
   }, [session.id, projectChild, projectSelectionVersion, standaloneTab]);
+  const seenAgents = useRef<string | null>(null);
+  const seenSession = useRef(session.id);
+  if (seenSession.current !== session.id) {
+    seenSession.current = session.id;
+    seenAgents.current = null;
+  }
   const childSessions = session.isOrchestrator ? data.sessions ?? [] : [];
   const agentKey = [
     ...Object.keys(transcript.children),
@@ -368,13 +483,23 @@ export function Chat({
     .sort()
     .join("\0");
   useEffect(() => {
+    if (seenAgents.current !== null) {
+      const previous = new Set(seenAgents.current.split("\0").filter(Boolean));
+      if (agentKey.split("\0").filter(Boolean).some((id) => id && !previous.has(id)))
+        openSidebar("agents");
+    }
+    seenAgents.current = agentKey;
+  }, [agentKey]);
+  useEffect(() => {
     draftRef.current = draft;
     reviewRef.current = review;
+    sectionRef.current = section;
     if (!ownsParent) return;
     updateSession({
       ...session,
       draft,
       reviewOpen: review,
+      sidebarSection: section,
       scrollTop: scrollRef.current,
     });
     const timer = setTimeout(() => {
@@ -383,10 +508,11 @@ export function Chat({
         draft,
         scrollTop: scrollRef.current,
         reviewOpen: review,
+        sidebarSection: section,
       }).catch((e) => setError(String(e)));
     }, 350);
     return () => clearTimeout(timer);
-  }, [draft, review, session.id, ownsParent]);
+  }, [draft, review, section, session.id, ownsParent]);
   useEffect(
     () => () => {
       if (!ownsParentRef.current) return;
@@ -395,6 +521,7 @@ export function Chat({
         draft: draftRef.current,
         scrollTop: scrollRef.current,
         reviewOpen: reviewRef.current,
+        sidebarSection: sectionRef.current,
       }).catch(() => {});
     },
     [session.id],
@@ -502,6 +629,7 @@ export function Chat({
         : [];
       if (activeSession.current !== root) return;
       const textToSend = normalizeCommandAliases(text, id ? workerViaParent ? [] : (transcript.childCommands[id] ?? []) : transcript.commands);
+      if (!id && /\bdiff\b/i.test(textToSend)) openSidebar("changes");
       if (edit) {
         const accepted = await call<QueueSnapshot>("end_queued_edit", { sessionId: root, childId: id, id: edit.id, text: textToSend, attachments, steer: intent === "steer" });
         promptQueue.accept(accepted);
@@ -758,7 +886,6 @@ export function Chat({
             },
           ]
         : []),
-      ...processTabs.map((process) => ({ id: `process:${process.id}`, title: process.command, status: "", shellId: "" })),
       ...terminals.tabs.map((tab) => ({
         id: `shell:${tab.id}`,
         title: tab.title,
@@ -770,6 +897,7 @@ export function Chat({
   );
   const tabIds = tabItems.map((tab) => tab.id);
   const tabList = useRef<HTMLDivElement>(null);
+  const sectionList = useRef<HTMLDivElement>(null);
   const firstTabId = tabItems[0]?.id;
   useLayoutEffect(() => {
     const list = tabList.current;
@@ -791,6 +919,87 @@ export function Chat({
       observer.disconnect();
     };
   }, [activeTab, firstTabId, tabItems.length, tabsTarget, onTabDividerChange]);
+  // Section tabs live in the top-bar strip, on the same row as the conversation
+  // tabs and aligned to this column. The card below stays content only.
+  useLayoutEffect(() => {
+    const pane = sidebarPane.current;
+    const slot = sidebarTabsTarget;
+    const shell = pane?.closest(".app-shell") as HTMLElement | null;
+    if (!pane || !slot || !shell) return;
+    const sync = () => {
+      const bar = slot.parentElement;
+      if (!bar) return;
+      const paneRect = pane.getBoundingClientRect();
+      const barRect = bar.getBoundingClientRect();
+      const slide = pane.querySelector<HTMLElement>(".review-pane-slide");
+      const slideStyle = slide ? getComputedStyle(slide) : null;
+      const pad = Number.parseFloat(slideStyle?.paddingRight ?? "") || 0;
+      // Room the slide leaves on the left for the card's edge ring.
+      const edge = Number.parseFloat(slideStyle?.paddingLeft ?? "") || 0;
+      // The strip clips to the column the way the pane clips its card, with
+      // the bleed styles.css gives it so focus rings at its ends stay whole.
+      const bleed = Number.parseFloat(getComputedStyle(slot).paddingTop) || 0;
+      const visible = Math.max(0, paneRect.width - pad);
+      slot.style.left = `${paneRect.left - barRect.left - bleed}px`;
+      slot.style.width = `${visible ? visible + bleed * 2 : 0}px`;
+      slot.style.right = "auto";
+      // The tabs keep the card's full width and ride with it through the
+      // open and close slide, so their labels never squeeze mid-transition.
+      if (slide) {
+        const slideRect = slide.getBoundingClientRect();
+        slot.style.setProperty(
+          "--sidebar-chrome-width",
+          `${Math.max(0, slideRect.width - pad - edge)}px`,
+        );
+        slot.style.setProperty(
+          "--sidebar-chrome-offset",
+          `${slideRect.left + edge - paneRect.left + bleed}px`,
+        );
+      }
+      shell.style.setProperty("--review-column-width", `${paneRect.width}px`);
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(pane);
+    if (pane.parentElement) observer.observe(pane.parentElement);
+    window.addEventListener("resize", sync);
+    pane.addEventListener("transitionend", sync);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", sync);
+      pane.removeEventListener("transitionend", sync);
+      slot.style.left = "";
+      slot.style.width = "";
+      slot.style.right = "";
+      slot.style.removeProperty("--sidebar-chrome-width");
+      slot.style.removeProperty("--sidebar-chrome-offset");
+      shell.style.removeProperty("--review-column-width");
+    };
+  }, [sidebarTabsTarget, review, reviewWidth, terminals.active, detachedActive]);
+
+  useLayoutEffect(() => {
+    const list = sectionList.current;
+    if (!list) return;
+    const updateFade = () => {
+      const remaining = Math.max(0, list.scrollWidth - list.clientWidth - list.scrollLeft);
+      list.style.setProperty("--task-tabs-overflow", `${remaining}px`);
+    };
+    const revealSelected = () => {
+      if (review) {
+        list.querySelector<HTMLElement>('[aria-selected="true"]')
+          ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
+      updateFade();
+    };
+    revealSelected();
+    list.addEventListener("scroll", updateFade, { passive: true });
+    const observer = new ResizeObserver(revealSelected);
+    observer.observe(list);
+    return () => {
+      list.removeEventListener("scroll", updateFade);
+      observer.disconnect();
+    };
+  }, [section, review, sidebarHeld, sidebarTabsTarget, terminals.active, detachedActive]);
 
   useEffect(() => {
     const list = tabList.current;
@@ -950,6 +1159,119 @@ export function Chat({
     setChild(id);
     if (leavingTerminal) void reconnect();
   };
+  const agents: SubagentRecord[] = [
+    ...Object.values(transcript.children),
+    ...childSessions
+      .filter(
+        (item) =>
+          item.parentSessionId === session.id &&
+          !item.archived &&
+          !transcript.children[item.id],
+      )
+      .map(
+        (item): SubagentRecord => ({
+          sessionId: item.id,
+          parentId: item.parentSessionId ?? session.id,
+          title: item.title,
+          description: null,
+          state: { type: item.status },
+          capabilities: item.capabilities.raw,
+        }),
+      ),
+  ];
+  const sidebarToggle = (
+    <Button
+      ref={sidebarToggleButton}
+      variant={review ? "secondary" : "ghost"}
+      size="icon-compact"
+      aria-label="Toggle sidebar"
+      aria-pressed={review}
+      tabIndex={sidebarStripped && review ? -1 : undefined}
+      onKeyDown={
+        sidebarStripped && review
+          ? (event) => {
+              if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+              event.preventDefault();
+              if (event.shiftKey) focusSidebarTab();
+              else focusSidebarContent();
+            }
+          : undefined
+      }
+      onClick={() => setReview((open) => !open)}
+    >
+      <PanelRight size={rem(15)} />
+    </Button>
+  );
+  const sectionTabs = (
+    <div
+      ref={sidebarChrome}
+      className="sidebar-chrome"
+      inert={review ? undefined : true}
+      aria-hidden={review ? undefined : true}
+      onKeyDown={
+        sidebarStripped
+          ? (event) => {
+              if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+              if (!event.shiftKey) {
+                event.preventDefault();
+                focusSidebarClose();
+              } else if (sidebarGuard.current) {
+                // Step out backwards from the column's place in the page, not
+                // the strip's: move to the guard and let the key carry on.
+                leavingSidebar.current = true;
+                sidebarGuard.current.focus();
+              }
+            }
+          : undefined
+      }
+    >
+      <Tabs.Root
+        className="sidebar-section-switcher"
+        value={section}
+        activationMode="manual"
+        onValueChange={(value) => setSection(value as SidebarSection)}
+      >
+        <Tabs.List
+          ref={sectionList}
+          className="task-tab-list sidebar-sections"
+          aria-label="Sidebar sections"
+          tabIndex={sidebarStripped ? -1 : undefined}
+        >
+          {SIDEBAR_SECTIONS.map((item) => (
+            <div className="task-tab-item" key={item.id}>
+              <div className="task-tab-surface">
+                <TaskTab
+                  value={item.id}
+                  title={item.label}
+                  active={section === item.id}
+                  id={sidebarTabId(item.id)}
+                  controls={section === item.id ? sidebarPanelId : undefined}
+                  tabIndex={sidebarStripped ? -1 : undefined}
+                />
+              </div>
+            </div>
+          ))}
+        </Tabs.List>
+      </Tabs.Root>
+      {/* In the card (no top-bar strip) this is the only close control. In the
+          strip the sidebar button takes its place and stays on screen. */}
+      {!sidebarStripped && (
+        <Button
+          variant="ghost"
+          size="icon-compact"
+          className="icon-button"
+          aria-label="Close sidebar"
+          data-sidebar-close
+          onClick={() => {
+            flushSync(() => setReview(false));
+            sidebarToggleButton.current?.focus();
+          }}
+        >
+          <X size={rem(14)} />
+        </Button>
+      )}
+    </div>
+  );
   return (
     <Tabs.Root
       asChild
@@ -957,7 +1279,15 @@ export function Chat({
       value={activeTab}
       onValueChange={selectTab}
     >
-      <div className="chat-layout" data-warm-switch={warmChatSwitch || undefined}>
+      <div
+        className="chat-layout"
+        data-warm-switch={warmChatSwitch || undefined}
+        data-resizing={reviewResizing || undefined}
+        style={{ "--review-open-width": pixelsToRem(reviewWidth) } as CSSProperties}
+      >
+        {chatSidebarEnabled && !tabsTarget && !sidebarTabsTarget && (
+          <div className="chat-sidebar-toggle">{sidebarToggle}</div>
+        )}
         {tabsTarget &&
           createPortal(
             <div className="task-tabs-toolbar">
@@ -972,7 +1302,7 @@ export function Chat({
                   const surface = (
                     <div
                       className={`task-tab-surface${floating ? " topbar task-tab-floating" : ""}`}
-                      {...(tab.id.startsWith("process:") ? {} : taskTabs.surfaceProps(tab.id))}
+                      {...taskTabs.surfaceProps(tab.id)}
                     >
                       <TaskTab
                         value={tab.id}
@@ -988,7 +1318,7 @@ export function Chat({
                         icon={
                           detached ? (
                             <ExternalLink size={rem(14)} aria-hidden="true" />
-                          ) : tab.shellId || tab.id.startsWith("process:") ? (
+                          ) : tab.shellId ? (
                             <TerminalSquare size={rem(14)} aria-hidden="true" />
                           ) : null
                         }
@@ -997,7 +1327,7 @@ export function Chat({
                           if (detached) taskTabs.focus(tab.id);
                         }}
                       />
-                      {(tab.id.startsWith("worker:") || !!tab.shellId || tab.id === "terminal" || tab.id.startsWith("process:")) && !detached && (
+                      {(tab.id.startsWith("worker:") || !!tab.shellId || tab.id === "terminal") && !detached && (
                         <IconButton
                           label={`Close ${tab.title}`}
                           size="icon-compact"
@@ -1005,7 +1335,6 @@ export function Chat({
                           disabled={tab.id === "terminal" && busy}
                           onClick={() => {
                             if (tab.id.startsWith("worker:")) closeWorkerTab(tab.id.slice("worker:".length));
-                            else if (tab.id.startsWith("process:")) closeProcessTab(tab.id.slice(8));
                             else if (tab.id === "terminal") void closeNativeTerminal();
                             else void terminals.close(tab.shellId);
                           }}
@@ -1017,9 +1346,9 @@ export function Chat({
                   );
                   return (
                     <div
-                      className={`task-tab-item${tab.shellId || tab.id.startsWith("process:") ? " terminal-tab" : ""}`}
+                      className={`task-tab-item${tab.shellId ? " terminal-tab" : ""}`}
                       key={tab.id}
-                      {...(tab.id.startsWith("process:") ? {} : taskTabs.props(tab.id, tab.title, tabIds))}
+                      {...taskTabs.props(tab.id, tab.title, tabIds)}
                     >
                       {floating
                         ? createPortal(surface, document.body)
@@ -1036,6 +1365,7 @@ export function Chat({
               >
                 <Plus size={rem(15)} />
               </IconButton>
+              {chatSidebarEnabled && !sidebarTabsTarget && sidebarToggle}
             </div>,
             tabsTarget,
           )}
@@ -1327,14 +1657,98 @@ export function Chat({
               </section>
             </Tabs.Content>
           ))}
-        {review &&
-          session.isGit &&
-          conversationReady &&
-          !terminals.active &&
-          !activeProcess &&
-          !detachedActive && (
-            <Review sessionId={session.id} onClose={() => setReview(false)} />
-          )}
+        {chatSidebarEnabled && !terminals.active && !detachedActive && (
+            <>
+            {sidebarTabsTarget &&
+              createPortal(
+                (review || sidebarHeld) && sectionTabs,
+                sidebarTabsTarget,
+              )}
+            {sidebarTabsTarget?.parentElement &&
+              createPortal(
+                <div className="sidebar-toggle-anchor">{sidebarToggle}</div>,
+                sidebarTabsTarget.parentElement,
+              )}
+            <ColumnResizeHandle
+              className="review-pane-handle"
+              label="Resize chat sidebar"
+              width={reviewWidth}
+              setWidth={setReviewWidth}
+              active={reviewResizing}
+              setActive={setReviewResizing}
+              edge="end"
+              min={MIN_CHAT_SIDEBAR_WIDTH}
+              max={() => chatSidebarWidthLimit(sidebarPane.current?.parentElement?.clientWidth || window.innerWidth)}
+            />
+            <aside
+              ref={sidebarPane}
+              className="review-pane"
+              data-state={review ? "open" : "closed"}
+              aria-label="Chat sidebar"
+              aria-hidden={review ? undefined : true}
+              inert={review ? undefined : true}
+            >
+              <div className="review-pane-slide">
+              {(review || sidebarHeld) && <>
+              {!sidebarTabsTarget && sectionTabs}
+              {sidebarStripped && (
+                <span
+                  ref={sidebarGuard}
+                  className="sr-only"
+                  tabIndex={0}
+                  aria-hidden="true"
+                  data-focus-guard
+                  onFocus={(event) => {
+                    if (leavingSidebar.current) {
+                      leavingSidebar.current = false;
+                      return;
+                    }
+                    const from = event.relatedTarget as Node | null;
+                    if (from && sidebarPanel.current?.contains(from)) focusSidebarClose();
+                    else focusSidebarTab();
+                  }}
+                />
+              )}
+              <div
+                ref={sidebarPanel}
+                className="review-card"
+                role="tabpanel"
+                id={sidebarPanelId}
+                aria-labelledby={sidebarTabId(section)}
+                tabIndex={-1}
+              >
+              {section === "changes" && <Review sessionId={session.id} />}
+              {section === "processes" && (
+                <BackgroundProcesses
+                  sessionId={session.id}
+                  activeId={activeProcess}
+                  onOpen={openProcess}
+                />
+              )}
+              {section === "agents" && (
+                <div className="sidebar-section">
+                  {agents.length ? (
+                    agents.map((worker) => (
+                      <SubagentCard
+                        key={worker.sessionId}
+                        worker={worker}
+                        onOpen={(id) => openWorkerTabRef.current(id)}
+                      />
+                    ))
+                  ) : (
+                    <div className="empty-panel">
+                      <h3>No agents yet</h3>
+                      <p>Workers started from this chat show up here.</p>
+                    </div>
+                  )}
+                </div>
+              )}
+              </div>
+              </>}
+              </div>
+            </aside>
+            </>
+        )}
       </div>
     </Tabs.Root>
   );

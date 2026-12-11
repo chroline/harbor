@@ -449,10 +449,14 @@ it("lists arriving workers and opens a tab when one is clicked", async () => {
   rerender(<Chat {...props} />);
   expect(taskTabs()).toHaveLength(1);
   expect(screen.getByRole("textbox", { name: "Message your agent" }).textContent).toBe("Keep parent draft");
-  fireEvent.click(await screen.findByRole("button", { name: "Open Research conversation" }));
+  expect(await screen.findByRole("tab", { name: "Agents" })).toHaveProperty("ariaSelected", "true");
+  const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  expect(within(sidebar).queryByRole("textbox")).toBeNull();
+  fireEvent.click(within(sidebar).getByRole("button", { name: "Open Research conversation" }));
   expect(within(screen.getByRole("tablist", { name: "Task conversations" })).getByRole("tab", { name: "Research" }).getAttribute("aria-selected")).toBe("true");
   expect(within(screen.getByRole("tablist", { name: "Task conversations" })).getByRole("tab", { name: session.title })).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "Message Research" })).toBeTruthy();
+  expect(within(sidebar).queryByRole("textbox")).toBeNull();
   await waitFor(() => expect(localStorage.getItem("harbor.worker-tabs.chat")).toBe(JSON.stringify(["first"])));
   mock.children = {
     ...mock.children,
@@ -464,9 +468,11 @@ it("lists arriving workers and opens a tab when one is clicked", async () => {
   expect(screen.getByRole("textbox", { name: "Message Research" })).toBeTruthy();
   fireEvent.mouseDown(screen.getByRole("tab", { name: session.title }), { button: 0, ctrlKey: false });
   expect(screen.getByRole("textbox", { name: "Message your agent" }).textContent).toBe("Keep parent draft");
+  expect(within(sidebar).getByRole("button", { name: "Open Research conversation" })).toBeTruthy();
   const researchTab = screen.getByRole("tab", { name: "Research" });
   expect(researchTab.getAttribute("aria-selected")).toBe("false");
   expect(researchTab.querySelector('.task-tab-status[data-status="running"]')).toBeTruthy();
+  expect(within(sidebar).queryByRole("textbox")).toBeNull();
 });
 
 it("shows the divider for another selected tab or tabs scrolled behind its left edge", async () => {
@@ -774,18 +780,19 @@ it("retains a working chat draft when steering is rejected", async () => {
   expect(input.textContent).toBe("Keep my instruction");
 });
 
-it("opens a process in a reusable terminal tab and closes the view without stopping it", async () => {
+it("opens a process terminal without a top-bar tab and leaves it running", async () => {
   const tabsTarget = document.createElement("div");
   document.body.appendChild(tabsTarget);
   const process = { id:"watch",command:"watch CI",cwd:"/workspace",startedAt:1,wireSessionId:"root",output:"pending",truncated:false,exitCode:null,stopped:false };
   const view = render(<Chat session={session} tabsTarget={tabsTarget} processRequest={{process,nonce:1}} />);
   await screen.findByTestId("process-terminal");
-  expect(screen.getByRole("tab", { name:"watch CI" }).getAttribute("data-state")).toBe("active");
+  const tasks = within(screen.getByRole("tablist", { name: "Task conversations" }));
+  expect(tasks.queryByRole("tab", { name: "watch CI" })).toBeNull();
+  expect(tasks.getByRole("tab", { name: session.title })).toBeTruthy();
   view.rerender(<Chat session={session} tabsTarget={tabsTarget} processRequest={{process,nonce:2}} />);
-  expect(screen.getAllByRole("tab",{name:"watch CI"})).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button",{name:"Close watch CI"}));
-  expect(screen.queryByTestId("process-terminal")).toBeNull();
-  expect(screen.queryByRole("tab",{name:"watch CI"})).toBeNull();
+  expect(screen.getAllByTestId("process-terminal")).toHaveLength(1);
+  fireEvent.mouseDown(tasks.getByRole("tab", { name: session.title }), { button: 0, ctrlKey: false });
+  expect(screen.getByTestId("process-terminal").closest("section")?.style.display).toBe("none");
   expect(mock.call.mock.calls.some(([command]) => command === "stop_tool_process")).toBe(false);
   tabsTarget.remove();
 });

@@ -7,4 +7,8 @@ export type SessionRecord = { parentSessionId: string | null, isOrchestrator: bo
  * When a message was last sent or received, or the agent asked for input.
  * Unlike `updated_at`, drafts and scroll positions don't change it.
  */
-lastActivityAt: number, configOptions: JsonValue, modes: JsonValue, models: JsonValue, capabilities: AgentCapabilities, error: string | null, draft: string, scrollTop: number, reviewOpen: boolean, archived: boolean, };
+lastActivityAt: number, configOptions: JsonValue, modes: JsonValue, models: JsonValue, capabilities: AgentCapabilities, error: string | null, draft: string, scrollTop: number, reviewOpen: boolean, 
+/**
+ * Last section of the chat's right sidebar: changes, pull_request, agents, or processes.
+ */
+sidebarSection: string, archived: boolean, };

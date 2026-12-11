@@ -10,6 +10,11 @@ import type { SessionRecord } from "../src/lib/bindings/SessionRecord";
 import type { SessionEvent } from "../src/lib/bindings/SessionEvent";
 import { populateShowcase } from "./showcase-fixture";
 const toolProcesses: import("../src/components/BackgroundProcesses").ToolProcess[] = [];
+// Right-sidebar fixtures. Null means the built-in default below.
+type ReviewFixture = { files: string[]; status: string; diff: string };
+let reviewFixture: ReviewFixture | null = null;
+const fileFixtures = new Map<string, string>();
+
 const attachmentPreviews = new Map<string, string>();
 const showcase = new URLSearchParams(location.search).has("showcase");
 const data: Bootstrap = {
@@ -211,6 +216,8 @@ mockIPC(
         if (!preview) throw new Error("Image unavailable");
         return preview;
       }
+      case "plugin:window|is_fullscreen":
+        return false;
       case "plugin:window|set_theme":
       case "plugin:window|set_title":
         return;
@@ -534,12 +541,14 @@ mockIPC(
         return { bytes, end: bytes.length };
       }
       case "get_review":
+        if (reviewFixture) return structuredClone(reviewFixture);
         return {
           files: ["src/retry.ts"],
           status: " M src/retry.ts",
           diff: "diff --git a/src/retry.ts b/src/retry.ts\n--- a/src/retry.ts\n+++ b/src/retry.ts\n@@ -1 +1,2 @@\n-const order = createOrder();\n+const existing = await orders.find(key);\n+if (existing) return existing;",
         };
       case "read_file":
+        if (fileFixtures.has(args.path)) return fileFixtures.get(args.path);
         return "const existing = await orders.find(key);\nif (existing) return existing;";
       case "save_settings":
         data.settings = args.settings;
@@ -590,6 +599,12 @@ Object.assign(window, {
       await event(child,"session/update",{sessionId:child.acpSessionId,update:{sessionUpdate:"agent_message_chunk",messageId:"saved-worker-reply",content:{type:"text",text:"Saved project worker findings"}}});
     },
     setToolProcesses: (processes: typeof toolProcesses) => { toolProcesses.splice(0, toolProcesses.length, ...processes); },
+    /** What the Changes section loads next; null restores the default diff. */
+    setReview: (review: ReviewFixture | null, files: Record<string, string> = {}) => {
+      reviewFixture = review && structuredClone(review);
+      fileFixtures.clear();
+      for (const [path, text] of Object.entries(files)) fileFixtures.set(path, text);
+    },
     showQuestion: async (provider: string) => {
       const s = data.sessions.at(-1)!;
       await event(s, "disconnected", {});

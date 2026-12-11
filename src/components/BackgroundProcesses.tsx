@@ -1,13 +1,5 @@
-import { useState } from "react";
-import {
-  DropdownMenu,
-  DropdownTrigger,
-  DropdownContent,
-  DropdownLabel,
-} from "./ui/dropdown";
-import { MenuItem } from "./ui/menu-item";
-import { TerminalSquare } from "@/lib/icons";
-import { Button } from "./ui/button";
+import { CircleAlert, TerminalSquare } from "@/lib/icons";
+import { rem } from "@/lib/units";
 import {
   useToolProcesses,
   type ToolProcess,
@@ -17,67 +9,59 @@ export type { ToolProcess } from "../hooks/use-tool-processes";
 
 export function BackgroundProcesses({
   sessionId,
+  activeId,
   onOpen,
 }: {
   sessionId: string;
+  activeId: string | null;
   onOpen: (process: ToolProcess) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const { processes, unavailable } = useToolProcesses(sessionId);
-  const running = processes.filter((process) => process.exitCode === null);
+  const { processes, unavailable, loaded } = useToolProcesses(sessionId);
+  // A row is a claim that the process is running. Once that cannot be
+  // checked, the last known rows are withheld rather than shown as current.
+  const running = unavailable
+    ? []
+    : processes.filter((process) => process.exitCode === null);
   return (
-    <div
-      className="topbar-process-control"
-      onMouseDown={(event) => event.stopPropagation()}
-    >
-      <DropdownMenu open={open} onOpenChange={setOpen}>
-        <DropdownTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-compact"
-              className="topbar-process-button"
-              aria-label="Background processes"
-              title={
-                unavailable
-                  ? "Process status unavailable"
-                  : `${running.length} background processes running`
-              }
-            >
-              <TerminalSquare aria-hidden="true" />
-              {!unavailable && running.length > 0 && (
-                <span className="process-count" aria-hidden="true">
-                  {running.length}
-                </span>
-              )}
-            </Button>
-          }
-        />
-        <DropdownContent align="end" className="background-processes">
-          <DropdownLabel>Background processes</DropdownLabel>
-          <p className="process-menu-status" role="status">
-            {unavailable
-              ? "Process status unavailable"
-              : running.length
-                ? `${running.length} ${running.length === 1 ? "process" : "processes"} running`
-                : "No background processes."}
+    <div className="sidebar-section">
+      <div role="status">
+        {unavailable ? (
+          <div className="empty-panel" data-tone="warning">
+            <h3>
+              <CircleAlert size={rem(14)} aria-hidden="true" />
+              Process status unavailable
+            </h3>
+            <p>Harbor could not check which processes are running. It will keep trying.</p>
+          </div>
+        ) : running.length ? (
+          <p className="sidebar-note">
+            {`${running.length} ${running.length === 1 ? "process" : "processes"} running`}
           </p>
-          {!unavailable &&
-            running.map((process, index) => (
-              <MenuItem
-                key={process.id}
-                index={index}
-                icon={TerminalSquare}
-                label={process.command}
+        ) : !loaded ? null : (
+          <div className="empty-panel">
+            <h3>No background processes</h3>
+            <p>Commands your agent leaves running show up here.</p>
+          </div>
+        )}
+      </div>
+      {running.length > 0 && (
+        <ul className="sidebar-list">
+          {running.map((process) => (
+            <li key={process.id}>
+              <button
+                type="button"
+                className="sidebar-process"
+                aria-current={activeId === process.id ? "true" : undefined}
                 title={process.command}
-                onSelect={() => {
-                  onOpen(process);
-                  setOpen(false);
-                }}
-              />
-            ))}
-        </DropdownContent>
-      </DropdownMenu>
+                onClick={() => onOpen(process)}
+              >
+                <TerminalSquare size={rem(14)} aria-hidden="true" />
+                <span>{process.command}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

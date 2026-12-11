@@ -246,6 +246,10 @@ pub enum CommandRequest {
         scroll_top: f64,
         #[ts(rename = "reviewOpen")]
         review_open: bool,
+        /// Last right-sidebar section: changes, pull_request, agents, or processes.
+        #[ts(optional)]
+        #[ts(rename = "sidebarSection")]
+        sidebar_section: Option<String>,
     },
     DeleteSession {
         #[ts(rename = "sessionId")]
@@ -456,7 +460,13 @@ pub struct SessionRecord {
     pub draft: String,
     pub scroll_top: f64,
     pub review_open: bool,
+    /// Last section of the chat's right sidebar: changes, pull_request, agents, or processes.
+    #[serde(default = "default_sidebar_section")]
+    pub sidebar_section: String,
     pub archived: bool,
+}
+fn default_sidebar_section() -> String {
+    "changes".into()
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

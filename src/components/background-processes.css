@@ -25,6 +25,40 @@
 .background-processes {
   width: min(26rem, calc(100vw - 1.5rem));
 }
+.sidebar-list li:has(.sidebar-process) {
+  padding: 0;
+}
+.sidebar-process {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 1.75rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-process span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* A command, set like the terminal header that opens from it. */
+  font-family: var(--font-code);
+  font-size: var(--fs-caption);
+}
+.sidebar-process > svg {
+  flex-shrink: 0;
+}
+.sidebar-process[aria-current="true"],
+.sidebar-process:hover {
+  background: var(--hover);
+}
 .process-menu-status {
   padding: 0 0.5rem 0.5rem;
   margin: 0;

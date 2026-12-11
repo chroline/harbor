@@ -5,7 +5,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BackgroundProcesses, type ToolProcess } from "./BackgroundProcesses";
@@ -24,14 +23,6 @@ const process: ToolProcess = {
 };
 beforeEach(() => {
   call.mockReset();
-  window.matchMedia = vi
-    .fn()
-    .mockReturnValue({
-      matches: true,
-      addEventListener() {},
-      removeEventListener() {},
-    });
-  HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -45,7 +36,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
-it("lists only running processes and opens a terminal instead of an accordion", async () => {
+it("lists only running processes and opens a terminal from the row", async () => {
   call.mockResolvedValue([
     process,
     { ...process, id: "finished", command: "git status", exitCode: 0 },
@@ -58,68 +49,36 @@ it("lists only running processes and opens a terminal instead of an accordion", 
     },
   ]);
   const onOpen = vi.fn();
-  render(<BackgroundProcesses sessionId="chat" onOpen={onOpen} />);
-  fireEvent.pointerDown(
-    screen.getByRole("button", { name: "Background processes" }),
-    { button: 0, ctrlKey: false, pointerType: "mouse" },
-  );
-  await screen.findByRole("menuitem", { name: process.command });
-  expect(screen.queryByText("git status")).toBeNull();
-  expect(screen.queryByText("old watcher")).toBeNull();
-  expect(document.querySelector("details")).toBeNull();
+  render(<BackgroundProcesses sessionId="chat" activeId={null} onOpen={onOpen} />);
+  const row = await screen.findByRole("button", { name: process.command });
+  expect(screen.queryByRole("button", { name: "git status" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "old watcher" })).toBeNull();
   expect(screen.queryByText("Checks pending")).toBeNull();
-  fireEvent.click(screen.getByRole("menuitem", { name: process.command }));
+  fireEvent.click(row);
   expect(onOpen).toHaveBeenCalledWith(process);
-  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 });
-it("removes a process from the dropdown when it exits", async () => {
+it("removes a process from the section when it exits", async () => {
   vi.useFakeTimers();
   call
     .mockResolvedValueOnce([process])
     .mockResolvedValue([{ ...process, exitCode: 1 }]);
-  render(<BackgroundProcesses sessionId="chat" onOpen={vi.fn()} />);
-  fireEvent.pointerDown(
-    screen.getByRole("button", { name: "Background processes" }),
-    { button: 0, ctrlKey: false, pointerType: "mouse" },
-  );
+  render(<BackgroundProcesses sessionId="chat" activeId={null} onOpen={vi.fn()} />);
   await act(async () => {});
-  expect(screen.getByRole("menuitem", { name: process.command })).toBeTruthy();
+  expect(screen.getByRole("button", { name: process.command })).toBeTruthy();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1000);
   });
-  expect(screen.queryByRole("menuitem", { name: process.command })).toBeNull();
-  expect(screen.getByText("No background processes.")).toBeTruthy();
-  expect(document.querySelector(".process-count")).toBeNull();
+  expect(screen.queryByRole("button", { name: process.command })).toBeNull();
+  expect(screen.getByText("No background processes")).toBeTruthy();
 });
-it("does not let stale status open an unverified process", async () => {
+it("does not list a process once status can no longer be verified", async () => {
   vi.useFakeTimers();
   call.mockResolvedValueOnce([process]).mockRejectedValue(new Error("offline"));
-  render(<BackgroundProcesses sessionId="chat" onOpen={vi.fn()} />);
-  fireEvent.pointerDown(
-    screen.getByRole("button", { name: "Background processes" }),
-    { button: 0, ctrlKey: false, pointerType: "mouse" },
-  );
+  render(<BackgroundProcesses sessionId="chat" activeId={null} onOpen={vi.fn()} />);
   await act(async () => {});
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1000);
   });
   expect(screen.getByText("Process status unavailable")).toBeTruthy();
-  expect(screen.queryByRole("menuitem", { name: process.command })).toBeNull();
-});
-it("keeps dropdown interactions from starting a header drag", async () => {
-  call.mockResolvedValue([process]);
-  const drag = vi.fn();
-  render(
-    <header onMouseDown={drag}>
-      <BackgroundProcesses sessionId="chat" onOpen={vi.fn()} />
-    </header>,
-  );
-  fireEvent.pointerDown(
-    screen.getByRole("button", { name: "Background processes" }),
-    { button: 0, ctrlKey: false, pointerType: "mouse" },
-  );
-  fireEvent.mouseDown(
-    await screen.findByRole("menuitem", { name: process.command }),
-  );
-  expect(drag).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: process.command })).toBeNull();
 });

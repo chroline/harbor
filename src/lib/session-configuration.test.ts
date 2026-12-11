@@ -23,6 +23,7 @@ const session = (status = "idle", current = "agent"): SessionRecord => ({
   draft: "",
   scrollTop: 0,
   reviewOpen: false,
+  sidebarSection: "changes",
   capabilities: {
     loadSession: true,
     resumeSession: false,
