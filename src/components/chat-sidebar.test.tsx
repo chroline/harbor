@@ -214,28 +214,48 @@ it("names the section panel after its tab and walks Tab from the strip into the 
 
   // The strip sits far from the column in document order, so its controls
   // are reached through the column's entry point instead.
-  expect([changes, close].map((node) => node.tabIndex)).toEqual([-1, -1]);
+  const closeChanges = within(strip).getByRole("button", { name: "Close Changes" });
+  const addTab = within(strip).getByRole("button", { name: "Open sidebar tab" });
+  expect([changes, closeChanges, addTab, close].map((node) => node.tabIndex)).toEqual([-1, -1, -1, -1]);
   const guard = sidebar.querySelector<HTMLElement>("[data-focus-guard]")!;
   guard.focus();
   expect(document.activeElement).toBe(changes);
   fireEvent.keyDown(changes, { key: "Tab" });
+  expect(document.activeElement).toBe(closeChanges);
+  fireEvent.keyDown(closeChanges, { key: "Tab" });
+  expect(document.activeElement).toBe(addTab);
+  fireEvent.keyDown(addTab, { key: "Tab" });
   expect(document.activeElement).toBe(close);
   fireEvent.keyDown(close, { key: "Tab" });
   expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Refresh changes" }));
-  // Back out of the content: Close, then the selected tab.
+  // Back out of the content: Close, then strip controls in reverse order.
   guard.focus();
   expect(document.activeElement).toBe(close);
   fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(addTab);
+  fireEvent.keyDown(addTab, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(closeChanges);
+  fireEvent.keyDown(closeChanges, { key: "Tab", shiftKey: true });
   expect(document.activeElement).toBe(changes);
 
   // Open Agents from the strip menu: only the selected tab points at the panel,
   // and a section with nothing to focus still receives focus on its panel.
-  await user.click(within(strip).getByRole("button", { name: "Open sidebar tab" }));
+  await user.click(addTab);
   await user.click(await screen.findByRole("menuitem", { name: "Agents" }));
   expect(changes.hasAttribute("aria-controls")).toBe(false);
   const agents = within(sidebar).getByRole("tabpanel", { name: "Agents" });
   fireEvent.keyDown(close, { key: "Tab" });
   expect(document.activeElement).toBe(agents);
+
+  // Closing a focused tab restores focus to the next remaining tab, and then
+  // to the add button when the last tab closes.
+  const closeAgents = within(strip).getByRole("button", { name: "Close Agents" });
+  closeAgents.focus();
+  fireEvent.click(closeAgents);
+  expect(document.activeElement).toBe(changes);
+  closeChanges.focus();
+  fireEvent.click(closeChanges);
+  expect(document.activeElement).toBe(addTab);
 });
 
 it.each([

@@ -102,13 +102,18 @@ export function Review({ sessionId }: { sessionId: string }) {
     }
     return { byFile, added, removed };
   }, [patches]);
-  const untracked = useMemo(() => {
+  const isUntracked = useMemo(() => {
     const entries = (data?.status ?? "").split(/[\0\n]/);
-    const set = new Set<string>();
+    const exact = new Set<string>();
+    const dirs: string[] = [];
     for (const entry of entries) {
-      if (entry.startsWith("?? ")) set.add(entry.slice(3));
+      if (!entry.startsWith("?? ")) continue;
+      const path = entry.slice(3);
+      if (path.endsWith("/")) dirs.push(path);
+      else exact.add(path);
     }
-    return set;
+    return (path: string) =>
+      exact.has(path) || dirs.some((dir) => path.startsWith(dir));
   }, [data?.status]);
   const selectedPatch = patches.find((patch) => patch.filename === file);
   const selectedFile = useRef("");
@@ -278,7 +283,7 @@ export function Review({ sessionId }: { sessionId: string }) {
               },
               ...files.map((path) => {
                 const stats = patchStats.byFile.get(path);
-                const isNew = untracked.has(path);
+                const isNew = isUntracked(path);
                 return {
                   id: path,
                   content: (

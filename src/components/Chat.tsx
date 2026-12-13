@@ -300,13 +300,30 @@ export function Chat({
   const sidebarPanel = useRef<HTMLDivElement>(null);
   const sidebarToggleButton = useRef<HTMLButtonElement>(null);
   const leavingSidebar = useRef(false);
+  const sidebarStripStops = (): HTMLElement[] => {
+    const chrome = sidebarChrome.current;
+    if (!chrome) return [];
+    const stops: HTMLElement[] = [];
+    const activeTabEl = chrome.querySelector<HTMLElement>(
+      '[role="tab"][aria-selected="true"]',
+    );
+    if (activeTabEl) {
+      stops.push(activeTabEl);
+      const closeBtn = activeTabEl
+        .closest(".task-tab-item")
+        ?.querySelector<HTMLElement>(".terminal-tab-close");
+      if (closeBtn) stops.push(closeBtn);
+    }
+    const addBtn = chrome.querySelector<HTMLElement>("[data-sidebar-add]");
+    if (addBtn) stops.push(addBtn);
+    return stops;
+  };
   const focusSidebarTab = () => {
-    const target =
-      sidebarChrome.current?.querySelector<HTMLElement>(
-        '[role="tab"][aria-selected="true"]',
-      ) ??
-      sidebarChrome.current?.querySelector<HTMLElement>("[data-sidebar-add]");
-    target?.focus();
+    sidebarStripStops()[0]?.focus();
+  };
+  const focusSidebarStripEnd = () => {
+    const stops = sidebarStripStops();
+    stops[stops.length - 1]?.focus();
   };
   const focusSidebarClose = () => sidebarToggleButton.current?.focus();
   const focusSidebarContent = () => {
@@ -343,10 +360,23 @@ export function Chat({
   const closeSectionTab = (target: SidebarSection) => {
     const index = openSections.indexOf(target);
     if (index === -1) return;
+    const closingItem = document
+      .getElementById(sidebarTabId(target))
+      ?.closest(".task-tab-item");
+    const shouldRestoreFocus = Boolean(
+      closingItem &&
+        document.activeElement &&
+        closingItem.contains(document.activeElement),
+    );
     const nextTabs = openSections.filter((item) => item !== target);
-    setOpenSections(nextTabs);
-    if (section === target) {
-      setSection(nextTabs[Math.min(index, nextTabs.length - 1)] ?? null);
+    flushSync(() => {
+      setOpenSections(nextTabs);
+      if (section === target) {
+        setSection(nextTabs[Math.min(index, nextTabs.length - 1)] ?? null);
+      }
+    });
+    if (shouldRestoreFocus) {
+      focusSidebarTab();
     }
   };
   const openSidebar = (next: SidebarSection) => {
@@ -1284,7 +1314,7 @@ export function Chat({
           ? (event) => {
               if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
               event.preventDefault();
-              if (event.shiftKey) focusSidebarTab();
+              if (event.shiftKey) focusSidebarStripEnd();
               else focusSidebarContent();
             }
           : undefined
@@ -1351,9 +1381,19 @@ export function Chat({
         sidebarStripped
           ? (event) => {
               if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+              const stops = sidebarStripStops();
+              const active = document.activeElement as HTMLElement | null;
+              const index = active ? stops.indexOf(active) : -1;
               if (!event.shiftKey) {
                 event.preventDefault();
-                focusSidebarClose();
+                if (index >= 0 && index + 1 < stops.length) {
+                  stops[index + 1].focus();
+                } else {
+                  focusSidebarClose();
+                }
+              } else if (index > 0) {
+                event.preventDefault();
+                stops[index - 1].focus();
               } else if (sidebarGuard.current) {
                 // Step out backwards from the column's place in the page, not
                 // the strip's: move to the guard and let the key carry on.

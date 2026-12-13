@@ -255,6 +255,12 @@ export function PullRequestPanel({
               </span>
             </div>
           )}
+          {retryError && (
+            <div className="pr-refresh-error" role="alert">
+              <CircleAlert size={rem(13)} aria-hidden="true" />
+              <span>{retryError}</span>
+            </div>
+          )}
         </div>
 
         <section className="pr-section">
