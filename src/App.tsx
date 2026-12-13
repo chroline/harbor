@@ -353,6 +353,10 @@ export default function App() {
     typeof view === "object"
       ? sessions.find((s) => s.id === view.session)
       : undefined;
+  const hiddenProjectView =
+    typeof view === "object" &&
+    !projectsEnabled &&
+    data.sessions.some((s) => s.id === view.session && isProjectSession(s));
   const activeIdRef = useRef(active?.id);
   activeIdRef.current = active?.id;
   const unseen = useUnseenTurns(sessions, active?.id);
@@ -1069,7 +1073,7 @@ export default function App() {
           >
             {projectsEnabled && startingProject ? (
               <div className="large-empty"><ThinkingIndicator label={`Starting ${startingProject.name}…`} /></div>
-            ) : view === "home" ? (
+            ) : view === "home" || hiddenProjectView ? (
               <HomeScene city={skylineCity(record(data.settings).skylineCity)}>
                 <HomePager
                   sheet={
@@ -1171,7 +1175,7 @@ export default function App() {
                 onTabDividerChange={setTabDividerVisible}
                 starting={startingTasks[active.id]}
               />
-            ) : (
+            ) : !ready ? null : (
               <div className="large-empty">
                 <Archive size={rem(30)} />
                 <h2>This conversation is archived</h2>

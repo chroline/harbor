@@ -9,6 +9,7 @@ import { PINNED_CHATS_KEY } from "./lib/pinned-chats";
 const mocks = vi.hoisted(() => ({
   call: vi.fn(),
   projectsEnabled: false,
+  ready: true,
   sessions: [] as SessionRecord[],
   projects: [] as Project[],
 }));
@@ -66,7 +67,7 @@ vi.mock("./lib/store", () => ({
         },
       ],
     },
-    ready: true,
+    ready: mocks.ready,
     refresh: vi.fn().mockResolvedValue(undefined),
     error: null,
     setError: vi.fn(),
@@ -137,6 +138,7 @@ beforeEach(() => {
   localStorage.clear();
   mocks.call.mockReset();
   mocks.projectsEnabled = false;
+  mocks.ready = true;
   mocks.projects = [
     {
       id: "proj-1",
@@ -207,4 +209,24 @@ it("shows projects UI when projectsEnabled is true", () => {
   expect(screen.getByRole("region", { name: "Projects" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Create project" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Secret Project" })).toBeTruthy();
+});
+
+it("does not show archived state while restoring a hidden project view", () => {
+  localStorage.setItem(
+    "harbor.last-view",
+    JSON.stringify({ session: "orch-1" }),
+  );
+  mocks.ready = false;
+
+  const { rerender } = render(<App />);
+
+  expect(screen.queryByText("This conversation is archived")).toBeNull();
+  expect(screen.queryByRole("button", { name: "View archives" })).toBeNull();
+
+  mocks.ready = true;
+  rerender(<App />);
+
+  expect(screen.queryByText("This conversation is archived")).toBeNull();
+  expect(screen.queryByRole("button", { name: "View archives" })).toBeNull();
+  expect(screen.getByLabelText("New task composer")).toBeTruthy();
 });

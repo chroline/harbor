@@ -96,7 +96,15 @@ export function Worktrees({
       (projectsEnabled || (!s.isOrchestrator && !s.parentSessionId)) &&
       !data.archives.some((a) => a.sessionId === s.id && !a.restored),
   );
-  const archives = data.archives.filter((a) => !a.restored);
+  const archives = data.archives.filter((a) => {
+    if (a.restored) return false;
+    if (projectsEnabled) return true;
+    if (a.worktree.projectId) return false;
+    const session = a.sessionId
+      ? data.sessions.find((s) => s.id === a.sessionId)
+      : undefined;
+    return !session || (!session.isOrchestrator && !session.parentSessionId);
+  });
   const archiveCount = archives.length + archivedChats.length;
   const projectLabel = (projectId: string | null, path: string) =>
     (projectsEnabled ? data.projects.find((p) => p.id === projectId)?.name : undefined) ??
