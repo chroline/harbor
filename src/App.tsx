@@ -120,7 +120,7 @@ import {
 import { TopbarHistory } from "./components/TopbarHistory";
 import { ReorderableWorkspaceItem, SidebarRowMenu } from "./components/SidebarRowMenu";
 import { ColumnResizeHandle } from "./components/ColumnResizeHandle";
-import { chatSidebarEnabled } from "./lib/feature-flags";
+import { chatSidebarEnabled, projectsEnabled } from "./lib/feature-flags";
 import { MIN_SIDEBAR_WIDTH, sidebarWidthCeiling } from "./lib/shell-layout";
 
 function SidebarResizeHandle({
@@ -181,6 +181,8 @@ const sidebarChildrenClassName = "ml-0 border-l-0 pl-0";
 const lastActivity = (s: SessionRecord) => s.lastActivityAt;
 const newestFirst = (a: SessionRecord, b: SessionRecord) =>
   lastActivity(b) - lastActivity(a);
+const isProjectSession = (s: SessionRecord) =>
+  s.isOrchestrator || !!s.parentSessionId;
 
 export default function App() {
   const {
@@ -318,7 +320,9 @@ export default function App() {
   // once; the sidebar keeps their rows from these snapshots only to collapse
   // them away, even after the backend has marked them archived.
   const [archiving, setArchiving] = useState<ReadonlyMap<string, SessionRecord>>(() => new Map());
-  const unarchived = data.sessions.filter((s) => !s.archived);
+  const unarchived = data.sessions.filter(
+    (s) => !s.archived && (projectsEnabled || !isProjectSession(s)),
+  );
   const sessions = unarchived.filter((s) => !archiving.has(s.id));
   const sidebarSessions = [
     ...sessions,
@@ -396,6 +400,7 @@ export default function App() {
       ?.focus();
   }, [view, focusComposer, creating]);
   const openProject = async (project: Project, fresh = false, throwOnError = false) => {
+    if (!projectsEnabled) return;
     if (creatingRef.current && startingProject?.id === project.id) return;
     const generation = ++navigationGeneration.current;
     setError(null);
@@ -427,7 +432,7 @@ export default function App() {
       }
     } catch (e) { setError(String(e)); if (throwOnError) throw e; }
   };
-  const contextProject = (active?.isOrchestrator || active?.parentSessionId) ? data.projects.find((p) => p.id === active.projectId) : undefined;
+  const contextProject = projectsEnabled && active && isProjectSession(active) ? data.projects.find((p) => p.id === active.projectId) : undefined;
   const canCreate =
     ready &&
     (!workspace || !!selectedWorkspace?.available) &&
@@ -550,7 +555,11 @@ export default function App() {
     setHistory((current) =>
       pruneHistory(
         current,
-        new Set(data.sessions.filter((s) => !s.archived).map((s) => s.id)),
+        new Set(
+          data.sessions
+            .filter((s) => !s.archived && (projectsEnabled || !isProjectSession(s)))
+            .map((s) => s.id),
+        ),
       ),
     );
   }, [ready, data.sessions]);
@@ -886,6 +895,7 @@ export default function App() {
                 </SidebarMenu>
               </SidebarGroup>
             )}
+            {projectsEnabled && (
             <SidebarGroup collapsible role="region" aria-label="Projects">
               <SidebarGroupLabel>Projects</SidebarGroupLabel>
               <SidebarGroupAction title="Create project" aria-label="Create project" onClick={() => setProjectDialog("new")}><Plus /></SidebarGroupAction>
@@ -909,6 +919,7 @@ export default function App() {
               </SidebarMenuItem>;
               })}</SidebarMenu>
             </SidebarGroup>
+            )}
             <SidebarGroup collapsible role="region" aria-label="Workspaces">
               <SidebarGroupLabel>Workspaces</SidebarGroupLabel>
               <SidebarGroupAction title={"Add workspace"}
@@ -1056,7 +1067,7 @@ export default function App() {
             variant={view === "home" ? "home" : "chat"}
             active={view === "home" || !!active}
           >
-            {startingProject ? (
+            {projectsEnabled && startingProject ? (
               <div className="large-empty"><ThinkingIndicator label={`Starting ${startingProject.name}…`} /></div>
             ) : view === "home" ? (
               <HomeScene city={skylineCity(record(data.settings).skylineCity)}>
@@ -1171,7 +1182,8 @@ export default function App() {
         </div>
         {contextOpen && contextProject && <ProjectContext key={contextProject.id} projectId={contextProject.id} sessionId={active?.isOrchestrator || active?.parentSessionId ? active.id : undefined} onClose={() => setContextOpen(false)} />}
       </div>
-      {projectDialog && <ProjectDialog project={projectDialog === "new" ? undefined : projectDialog} workspaces={data.workspaces} modelMenu={projectDialog === "new" ? <DiscoveryModelMenu state={modelState} provider={provider} onProviderChange={(id) => setProvider(defaultProvider(id))} disabled={creating} /> : undefined} startDisabled={projectDialog === "new" && (modelState.busy || creating)} onClose={() => setProjectDialog(null)} onSaved={async (project) => { await refresh(); await openProject(project, false, true); }} />}
+      {projectsEnabled && projectDialog && <ProjectDialog project={projectDialog === "new" ? undefined : projectDialog} workspaces={data.workspaces} modelMenu={projectDialog === "new" ? <DiscoveryModelMenu state={modelState} provider={provider} onProviderChange={(id) => setProvider(defaultProvider(id))} disabled={creating} /> : undefined} startDisabled={projectDialog === "new" && (modelState.busy || creating)} onClose={() => setProjectDialog(null)} onSaved={async (project) => { await refresh(); await openProject(project, false, true); }} />}
+      {projectsEnabled && (
       <CommandMenuDialog
         open={!!projectHistory}
         onOpenChange={(open) => { if (!open) setProjectHistory(null); }}
@@ -1187,6 +1199,7 @@ export default function App() {
           <CommandMenuList><CommandMenuEmpty>No previous conversations.</CommandMenuEmpty></CommandMenuList>
         </CommandMenu>
       </CommandMenuDialog>
+      )}
       <CommandMenuDialog
         open={search}
         onOpenChange={setSearch}
@@ -1256,6 +1269,7 @@ export default function App() {
           </div>
         </DialogContent>
       </Dialog>
+      {projectsEnabled && (
       <Dialog open={!!deletingProject} onOpenChange={(open) => { if (!open && !projectDeleteBusy) setDeletingProject(null); }}>
         <DialogContent className="archive-dialog" aria-describedby={undefined}>
           <DialogHeader>
@@ -1269,10 +1283,11 @@ export default function App() {
           </div>
         </DialogContent>
       </Dialog>
+      )}
       <AppNotifications
         error={error}
         onDismissError={() => setError(null)}
-        sessions={data.sessions}
+        sessions={projectsEnabled ? data.sessions : data.sessions.filter((s) => !isProjectSession(s))}
         ready={ready}
         activeSessionId={active?.id}
         onOpenSession={(id) => go({ session: id })}
