@@ -2,8 +2,11 @@ name: macOS release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+      - '!v*-preview.*'
   workflow_dispatch:
 
 permissions:
@@ -11,6 +14,7 @@ permissions:
 
 jobs:
   release:
+    if: github.event.deleted != true
     runs-on: macos-latest
     env:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -33,12 +37,43 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
-      - name: Validate tag, versions, and signing credentials
+      - name: Determine release version and validate signing credentials
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_TYPE" == tag ]] || { echo 'Run this workflow on a version tag.'; exit 1; }
-          node -e 'const p=require("./package.json").version; const t=require("./src-tauri/tauri.conf.json").version; const tag=process.env.GITHUB_REF_NAME; if (p!==t || tag!==`v${p}` || !/^\d+\.\d+\.\d+$/.test(p)) throw Error("Tag and app versions must match a stable vMAJOR.MINOR.PATCH release");'
+          node --input-type=commonjs <<'NODE' >> "$GITHUB_ENV"
+          const version = require('./package.json').version;
+          const desktop = require('./src-tauri/tauri.conf.json');
+          if (version !== desktop.version || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+            throw new Error('The package and desktop app must have matching stable MAJOR.MINOR.PATCH versions.');
+          }
+
+          const { GITHUB_REF_TYPE, GITHUB_REF_NAME, GITHUB_RUN_NUMBER, GITHUB_RUN_ATTEMPT } = process.env;
+          if (GITHUB_REF_TYPE === 'tag') {
+            if (GITHUB_REF_NAME !== `v${version}`) {
+              throw new Error(`The stable release tag must be v${version}.`);
+            }
+            console.log(`RELEASE_TAG=${GITHUB_REF_NAME}`);
+          } else {
+            if (GITHUB_REF_TYPE !== 'branch' || GITHUB_REF_NAME !== 'main') {
+              throw new Error('Run this workflow on main for a preview, or on a version tag for a stable release.');
+            }
+            const [major, minor, patch] = version.split('.');
+            const nextPatch = `${major}.${minor}.${BigInt(patch) + 1n}`;
+            const build = `${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}`;
+            // macOS bundle versions use numeric components. The release tag and DMG carry the full SemVer.
+            const config = {
+              identifier: `${desktop.identifier}.preview`,
+              version: nextPatch,
+              bundle: {
+                icon: desktop.bundle.icon.map((icon) => icon === 'icons/icon.icns' ? 'icons/icon-nightly.icns' : icon),
+                macOS: { bundleVersion: build },
+              },
+            };
+            console.log(`RELEASE_TAG=v${nextPatch}-preview.${build}`);
+            console.log(`PREVIEW_CONFIG=${JSON.stringify(config)}`);
+          }
+          NODE
           for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID KEYCHAIN_PASSWORD; do
             [[ -n "${!name}" ]] || { echo "Missing $name secret"; exit 1; }
           done
@@ -63,7 +98,14 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain"
           rm "$certificate"
       - name: Build and notarize DMG
-        run: npm run tauri -- build --target aarch64-apple-darwin --bundles dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(build --target aarch64-apple-darwin --bundles dmg)
+          if [[ -n "${PREVIEW_CONFIG:-}" ]]; then
+            args+=(--config "$PREVIEW_CONFIG")
+          fi
+          npm run tauri -- "${args[@]}"
       - name: Verify notarized app and bundled Worktrunk from DMG
         shell: bash
         run: |
@@ -78,10 +120,18 @@ jobs:
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
           node scripts/verify-bundled-worktrunk.mjs "$app"
-      - name: Create draft release
+      - name: Publish preview or draft stable release
         shell: bash
         run: |
           set -euo pipefail
           dmgs=(src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg)
           [[ ${#dmgs[@]} -eq 1 && -f "${dmgs[0]}" ]] || { echo 'Expected one DMG'; exit 1; }
-          gh release create "$GITHUB_REF_NAME" "${dmgs[0]}" --draft --title "Harbor ${GITHUB_REF_NAME}" --generate-notes --verify-tag
+          if [[ -n "${PREVIEW_CONFIG:-}" ]]; then
+            asset="$RUNNER_TEMP/Harbor-Preview-${RELEASE_TAG#v}-arm64.dmg"
+            mv "${dmgs[0]}" "$asset"
+            gh release create "$RELEASE_TAG" "$asset" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Harbor ${RELEASE_TAG#v}" \
+              --notes "Apple silicon preview from commit $GITHUB_SHA. Look for the NIGHTLY badge on the Harbor icon. The preview keeps its own app data."
+          else
+            gh release create "$RELEASE_TAG" "${dmgs[0]}" --draft --title "Harbor $RELEASE_TAG" --generate-notes --verify-tag
+          fi
