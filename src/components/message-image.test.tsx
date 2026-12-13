@@ -71,3 +71,49 @@ it("keeps web image URLs intact and handles browser load failures", () => {
   fireEvent.error(img);
   expect(screen.getByText("Screenshot — Image unavailable")).toBeTruthy();
 });
+
+it("resolves file:// Markdown images through the conversation image reader", async () => {
+  vi.mocked(call).mockResolvedValue(image);
+  const path =
+    "/Users/example/.gemini/antigravity-cli/brain/session-1/scratch/verify headings.png";
+  render(
+    <MessageImageContext.Provider value={{ sessionId: "chat", childId: null }}>
+      <RichText
+        text={
+          "![Code box heading verification](file:///Users/example/.gemini/antigravity-cli/brain/session-1/scratch/verify%20headings.png)"
+        }
+      />
+    </MessageImageContext.Provider>,
+  );
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("img", { name: "Code box heading verification" })
+        .getAttribute("src"),
+    ).toBe(image),
+  );
+  expect(call).toHaveBeenCalledWith("read_message_image", {
+    sessionId: "chat",
+    childId: null,
+    source: path,
+  });
+});
+
+it("decodes percent-encoded relative Markdown image paths", async () => {
+  vi.mocked(call).mockResolvedValue(image);
+  render(
+    <MessageImageContext.Provider value={{ sessionId: "chat", childId: null }}>
+      <RichText text="![Shot](shots/my%20shot.png)" />
+    </MessageImageContext.Provider>,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("img", { name: "Shot" }).getAttribute("src")).toBe(
+      image,
+    ),
+  );
+  expect(call).toHaveBeenCalledWith("read_message_image", {
+    sessionId: "chat",
+    childId: null,
+    source: "shots/my shot.png",
+  });
+});

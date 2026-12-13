@@ -23,7 +23,7 @@ import {
 } from "react";
 import { StreamingText } from "./ui/streaming-text";
 import { Terminal, Copy, Check, ChevronDown } from "@/lib/icons";
-import Markdown, { type Components } from "react-markdown";
+import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MermaidBlock } from "./MermaidBlock";
 import {
@@ -34,7 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from "./ui/table";
-import { MessageImage } from "./MessageImage";
+import { MessageImage, MessageImageContext, localFilePath } from "./MessageImage";
 import type { RootContent } from "hast";
 import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
@@ -216,10 +216,30 @@ function streamed(
   };
 }
 
+function markdownUrlTransform(url: string): string {
+  if (
+    /^file:/i.test(url) ||
+    /^[^/:?#]+\.[a-z0-9]+:\d+(?:[:-]\d+)?$/i.test(url)
+  )
+    return url;
+  return defaultUrlTransform(url);
+}
+
 export function ChatLink({ href, children }: { href?: string; children: ReactNode }) {
   const { setError } = useStore();
+  const imageContext = useContext(MessageImageContext);
+  const localPath = href ? localFilePath(href) : undefined;
   const link = (
     <a href={href} target="_blank" rel="noreferrer" onClick={(event) => {
+      if (href && localPath) {
+        event.preventDefault();
+        if (!imageContext) return;
+        void call("open_message_file", {
+          ...imageContext,
+          source: localPath,
+        }).catch((error) => setError(`Could not open file: ${String(error)}`));
+        return;
+      }
       if (isTauri() && href && /^(https?:|mailto:)/i.test(href)) {
         event.preventDefault();
         void openUrl(href).catch((error) => setError(`Could not open link: ${String(error)}`));
@@ -344,6 +364,7 @@ export const RichText = memo(function RichText({
             remarkGfm,
             [remarkCommandReferences, { ranges: commandRanges }],
           ]}
+          urlTransform={markdownUrlTransform}
           components={markdownComponents}
         >
           {text}

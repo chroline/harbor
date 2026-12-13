@@ -1867,6 +1867,91 @@ async fn read_message_image(
         message_images::read(&path)
     }).await.map_err(|e| e.to_string())?
 }
+
+fn open_system_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "pdf" | "mp4" | "mov" | "webm"
+            )
+        })
+}
+
+fn strip_line_suffix(source: &str) -> Option<&str> {
+    let bytes = source.as_bytes();
+    let mut end = bytes.len();
+    for _ in 0..2 {
+        let sep = bytes[..end].iter().rposition(|&b| b == b':' || b == b'-')?;
+        let tail = &bytes[sep + 1..end];
+        if tail.is_empty() || !tail.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        if bytes[sep] == b':' {
+            let prefix = &source[..sep];
+            if prefix.is_empty() {
+                return None;
+            }
+            // Check for another `:line` before `:col` (e.g. `file.ts:10:5`).
+            if let Some(earlier) = strip_single_colon_line(prefix) {
+                return Some(earlier);
+            }
+            return Some(prefix);
+        }
+        // Found `-end`, keep scanning backwards for `:start`.
+        end = sep;
+    }
+    None
+}
+
+fn strip_single_colon_line(source: &str) -> Option<&str> {
+    let sep = source.rfind(':')?;
+    let tail = &source.as_bytes()[sep + 1..];
+    (!tail.is_empty() && tail.iter().all(u8::is_ascii_digit) && sep > 0).then_some(&source[..sep])
+}
+
+#[tauri::command]
+async fn open_message_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    session_id: String,
+    child_id: Option<String>,
+    source: String,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let session: SessionRecord = state.db.get("session", &session_id)?;
+    if let Some(child) = &child_id {
+        let _: SubagentRecord = state.db.get("subagent", &worker_key(&session_id, child))?;
+    }
+    let session_dir = session_file_dir(&session, child_id.as_deref());
+    let settings: Value = state.db.get("settings", "app").unwrap_or(json!({}));
+    let editor = settings["editor"].as_str().unwrap_or("code").to_owned();
+    tokio::task::spawn_blocking(move || {
+        let cwd = Path::new(&session.cwd);
+        let path = message_images::resolve(cwd, session_dir.as_deref(), &source)
+            .or_else(|err| match strip_line_suffix(&source) {
+                Some(stripped) => message_images::resolve(cwd, session_dir.as_deref(), stripped),
+                None => Err(err),
+            })
+            .map_err(|_| "File is missing or outside this conversation".to_string())?;
+        if !path.is_file() {
+            return Err("File is missing or outside this conversation".into());
+        }
+        let open_default = || {
+            app.opener()
+                .open_path(path.to_string_lossy().as_ref(), None::<&str>)
+                .map_err(|e| e.to_string())
+        };
+        if open_system_file(&path) {
+            open_default()
+        } else {
+            editors::open(&editor, &path).or_else(|_| open_default())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 #[tauri::command]
 async fn read_file(
     state: tauri::State<'_, Arc<AppState>>,
@@ -2394,6 +2479,7 @@ pub fn run() {
             get_review,
             read_file,
             read_message_image,
+            open_message_file,
             open_in_editor,
             enter_terminal,
             tab_windows::list_detached_tabs,
@@ -2582,5 +2668,13 @@ mod freeform_tests {
         .await
         .unwrap();
         assert_ne!(cwd, other);
+    }
+    #[test]
+    fn strips_colon_line_and_range_suffixes_without_touching_plain_paths() {
+        assert_eq!(strip_line_suffix("notes.md:10"), Some("notes.md"));
+        assert_eq!(strip_line_suffix("src/Chat.tsx:42:5"), Some("src/Chat.tsx"));
+        assert_eq!(strip_line_suffix("src/Chat.tsx:10-20"), Some("src/Chat.tsx"));
+        assert_eq!(strip_line_suffix("image.png"), None);
+        assert_eq!(strip_line_suffix("dir/file-1.png"), None);
     }
 }

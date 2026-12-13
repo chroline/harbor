@@ -291,6 +291,13 @@ pub enum CommandRequest {
         child_id: Option<String>,
         source: String,
     },
+    OpenMessageFile {
+        #[ts(rename = "sessionId")]
+        session_id: String,
+        #[ts(rename = "childId")]
+        child_id: Option<String>,
+        source: String,
+    },
     OpenInEditor {
         #[ts(rename = "sessionId")]
         session_id: String,
