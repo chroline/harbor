@@ -129,6 +129,9 @@ export function PullRequestPanel({
   useEffect(() => {
     if (block) setConfirming(false);
   }, [!!block]);
+  useEffect(() => {
+    setRetryError("");
+  }, [sessionId, snapshot?.pullRequest]);
   const open = (url: string) =>
     void openUrl(url).catch((error) =>
       setError(`Could not open link: ${String(error)}`),

@@ -300,13 +300,20 @@ export function Chat({
   const sidebarPanel = useRef<HTMLDivElement>(null);
   const sidebarToggleButton = useRef<HTMLButtonElement>(null);
   const leavingSidebar = useRef(false);
-  const sidebarStripStops = (): HTMLElement[] => {
+  const sidebarStripStops = (focused?: HTMLElement | null): HTMLElement[] => {
     const chrome = sidebarChrome.current;
     if (!chrome) return [];
     const stops: HTMLElement[] = [];
-    const activeTabEl = chrome.querySelector<HTMLElement>(
-      '[role="tab"][aria-selected="true"]',
-    );
+    const focusedTab =
+      focused && chrome.contains(focused)
+        ? focused.closest<HTMLElement>('[role="tab"]') ??
+          focused
+            .closest(".task-tab-item")
+            ?.querySelector<HTMLElement>('[role="tab"]')
+        : null;
+    const activeTabEl =
+      focusedTab ??
+      chrome.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     if (activeTabEl) {
       stops.push(activeTabEl);
       const closeBtn = activeTabEl
@@ -1381,8 +1388,8 @@ export function Chat({
         sidebarStripped
           ? (event) => {
               if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
-              const stops = sidebarStripStops();
               const active = document.activeElement as HTMLElement | null;
+              const stops = sidebarStripStops(active);
               const index = active ? stops.indexOf(active) : -1;
               if (!event.shiftKey) {
                 event.preventDefault();
