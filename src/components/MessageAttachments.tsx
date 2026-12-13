@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
-import { X } from "@/lib/icons";
+import { FileText, X } from "@/lib/icons";
 import { LightboxPhoto } from "./ui/lightbox";
 import { MessageImageContext } from "./MessageImage";
 import { call } from "../lib/api";
@@ -16,28 +16,6 @@ function formatSize(size: number) {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${Math.ceil(size / 1024)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function FileGlyph() {
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      className="size-8 shrink-0 rounded-[0.25rem] bg-[#4C8DFF]"
-      aria-hidden="true"
-    >
-      <path
-        fill="#fff"
-        d="M9.2 8.2h8.1l5.5 5.4v10.2a1.6 1.6 0 0 1-1.6 1.6H9.2a1.6 1.6 0 0 1-1.6-1.6V9.8a1.6 1.6 0 0 1 1.6-1.6Z"
-      />
-      <path fill="#4C8DFF" d="M17.3 8.2v4.6c0 .5.4.9.9.9h4.6L17.3 8.2Z" />
-      <path
-        stroke="#4C8DFF"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        d="M11.2 17.4h9.2M11.2 20.4h6.4"
-      />
-    </svg>
-  );
 }
 
 function Spinner({ label }: { label: string }) {
@@ -85,7 +63,9 @@ function FileChip({
           <Spinner label={`Loading ${file.name}`} />
         </span>
       ) : (
-        <FileGlyph />
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-[0.25rem] bg-[#4C8DFF] text-white">
+          <FileText size={20} />
+        </span>
       )}
       <span className="min-w-0">
         <span className="block truncate text-[0.8125rem] leading-4 font-medium text-foreground">
