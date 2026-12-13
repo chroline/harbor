@@ -98,6 +98,9 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain"
           rm "$certificate"
       - name: Build and notarize DMG
+        env:
+          # Run Finder layout on the macOS runner so the installer retains its background.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         shell: bash
         run: |
           set -euo pipefail

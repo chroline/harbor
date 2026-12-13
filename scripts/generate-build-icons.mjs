@@ -36,10 +36,10 @@ for (const color of Object.keys(waveColors)) {
 
 const temp = mkdtempSync(join(tmpdir(), "harbor-build-icons-"));
 try {
-  for (const variant of ["dev", "preview"]) {
+  for (const variant of ["dev", "preview", "production"]) {
     let icon = source;
     for (const [color, variants] of Object.entries(waveColors)) {
-      icon = icon.replaceAll(color, variants[variant]);
+      icon = icon.replaceAll(color, variants[variant] ?? color);
     }
 
     const input = join(temp, `${variant}.svg`);
@@ -48,10 +48,37 @@ try {
     execFileSync(process.execPath, [tauri, "icon", input, "--output", output], {
       cwd: root,
     });
-    copyFileSync(
-      join(output, "icon.icns"),
-      join(root, `src-tauri/icons/icon-${variant}.icns`),
+    const destination = join(
+      root,
+      "src-tauri/icons",
+      variant === "production" ? "icon.icns" : `icon-${variant}.icns`,
     );
+    const original = join(output, "icon.icns");
+    if (variant === "dev") {
+      copyFileSync(original, destination);
+      continue;
+    }
+
+    // Finder places the 16-point volume icon one point above the title.
+    // Shift its viewport up 1/16 of its height at both display scales.
+    const shifted = icon.replace(
+      'viewBox="78 72 1098 1098"',
+      'viewBox="78 3.375 1098 1098"',
+    );
+    if (shifted === icon)
+      throw new Error("Update the title icon viewport for the new artwork.");
+    const full = join(temp, variant + ".iconset");
+    const small = join(output, "small.iconset");
+    execFileSync("iconutil", ["-c", "iconset", original, "-o", full]);
+    writeFileSync(input, shifted);
+    execFileSync(process.execPath, [tauri, "icon", input, "--output", output], {
+      cwd: root,
+    });
+    execFileSync("iconutil", ["-c", "iconset", original, "-o", small]);
+    for (const file of ["icon_16x16.png", "icon_16x16@2x.png"]) {
+      copyFileSync(join(small, file), join(full, file));
+    }
+    execFileSync("iconutil", ["-c", "icns", full, "-o", destination]);
   }
 } finally {
   rmSync(temp, { recursive: true, force: true });
