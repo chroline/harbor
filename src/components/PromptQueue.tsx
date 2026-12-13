@@ -13,12 +13,13 @@ import {
   useIsPresent,
   useReducedMotion,
 } from "framer-motion";
-import { GripVertical, ListEnd } from "lucide-react";
 import {
   ArrowDown,
   ArrowUp,
   CornerDownRight,
   Ellipsis,
+  GripVertical,
+  ListEnd,
   Paperclip,
   Pencil,
   Trash2,
