@@ -21,7 +21,7 @@ pub fn resolve(
         }
     }
     if let Some(images) = session_images {
-        if let Some(path) = resolve_session_image(images, requested)? {
+        if let Some(path) = resolve_session_image(images, &workspace, requested)? {
             return Ok(path);
         }
     }
@@ -37,16 +37,20 @@ pub fn resolve(
     Err("Image is missing or outside this conversation".into())
 }
 
-fn resolve_session_image(images: &Path, requested: &Path) -> Result<Option<PathBuf>, String> {
-    // Relative provider references are explicitly namespaced as images/.
+fn resolve_session_image(
+    images: &Path,
+    workspace: &Path,
+    requested: &Path,
+) -> Result<Option<PathBuf>, String> {
+    // Relative provider references are explicitly namespaced as images/,
+    // or may traverse from workspace to this session's artifact directory.
     let relative = requested.strip_prefix("images").ok();
     let candidate = if requested.is_absolute() {
         requested.to_path_buf()
+    } else if let Some(relative) = relative {
+        images.join(relative)
     } else {
-        match relative {
-            Some(relative) => images.join(relative),
-            None => return Ok(None),
-        }
+        workspace.join(requested)
     };
     let root = match images.canonicalize() {
         Ok(root) => root,
@@ -60,7 +64,7 @@ fn resolve_session_image(images: &Path, requested: &Path) -> Result<Option<PathB
         Ok(path) => path,
         Err(_) => return Ok(None),
     };
-    Ok(path.starts_with(&root).then_some(path))
+    Ok((path.is_file() && path.starts_with(&root)).then_some(path))
 }
 
 fn temporary_roots() -> Vec<PathBuf> {

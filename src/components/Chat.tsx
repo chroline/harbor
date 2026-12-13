@@ -1800,12 +1800,15 @@ export function ToolCard({
     (block) => record(block).type === "terminal",
   );
   const files = toolFileChanges(tool);
+  const hasContentImage = tool.content.some(toolImageSource);
+  const fallbackImage = !hasContentImage ? presentation.imageSource : undefined;
   const readSnapshot =
     tool.kind === "read" &&
     tool.status === "completed" &&
     presentation.path &&
     presentation.output.length > 0 &&
-    !tool.content.some(toolImageSource);
+    !hasContentImage &&
+    !fallbackImage;
   const details = (
     <div className="tool-detail">
       {presentation.url && (
@@ -1894,6 +1897,9 @@ export function ToolCard({
               );
             return null;
           })}
+          {fallbackImage && (
+            <MessageImage src={fallbackImage} alt={presentation.title} />
+          )}
           {!!presentation.references.length && (
             <div className="tool-references">
               {presentation.references.map((reference) => (

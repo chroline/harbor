@@ -565,3 +565,67 @@ it("renders truncated JSON as code rather than prose", () => {
   );
   expect(container.querySelector("details")).toBeNull();
 });
+
+it("renders Antigravity file reads cleanly without line headers, double numbering, or Input JSON", () => {
+  const { container } = render(
+    <ToolCard
+      detailsOnly
+      tool={write({
+        name: "read_file",
+        title: "File ../../../repo/src/hello.ts",
+        kind: "read",
+        rawInput: {
+          Path: "/repo/src/hello.ts",
+          StartLine: 2,
+          EndLine: 4,
+        },
+        locations: [{ path: "/repo/src/hello.ts" }],
+        rawOutput: "Showing lines 2-4 of 6\n2: line two\n3: \n4:   indented",
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "Showing lines 2-4 of 6\n2: line two\n3: \n4:   indented",
+            },
+          },
+        ],
+      })}
+    />,
+  );
+  const panel = container.querySelector(
+    '[data-slot="file-diff"][data-mode="read"]',
+  );
+  expect(panel).toBeTruthy();
+  expect(panel?.querySelector("pre")?.textContent).toBe(
+    "line two\n\n  indented\n",
+  );
+  expect(panel?.textContent).not.toContain("Showing lines");
+  expect(container.querySelector("code.language-json")).toBeNull();
+});
+
+it("renders Antigravity new write_file diffs as additions without missing-previous notes", () => {
+  const { container } = render(
+    <ToolCard
+      detailsOnly
+      tool={write({
+        name: "write_file",
+        title: "File ../../../repo/created.txt",
+        kind: "edit",
+        rawInput: { Path: "/repo/created.txt", Content: "alpha\nbeta\n" },
+        locations: [{ path: "/repo/created.txt" }],
+        rawOutput: {},
+        content: [
+          {
+            type: "diff",
+            path: "/repo/created.txt",
+            newText: "alpha\nbeta\n",
+          },
+        ],
+      })}
+    />,
+  );
+  expect(screen.getByText("2 added, 0 removed")).toBeTruthy();
+  expect(container.textContent).not.toContain("Previous contents unavailable");
+  expect(container.querySelector("code.language-json")).toBeNull();
+});

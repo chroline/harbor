@@ -86,3 +86,60 @@ it("recognizes image resources by MIME type or URI, without treating other resou
     toolImageSource({ type: "resource_link", name: path }),
   ).toBeUndefined();
 });
+
+it("renders an Antigravity binary image read through the conversation image reader", async () => {
+  vi.mocked(call).mockResolvedValue(image);
+  const brainShot =
+    "/Users/example/.gemini/antigravity-cli/brain/1177300d-67c0-4fb8-93fa-89c4ab8c8b46/scratch/shots/before-dark-01-changes.png";
+  const transcript = reduceEvent(emptyTranscript(), {
+    sequence: 1,
+    sessionId: "chat",
+    timestamp: 1,
+    kind: "session/update",
+    payload: {
+      sessionId: "native",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "read-shot",
+        name: "read_file",
+        kind: "read",
+        status: "completed",
+        title:
+          "File ../../../.gemini/antigravity-cli/brain/1177300d-67c0-4fb8-93fa-89c4ab8c8b46/scratch/shots/before-dark-01-changes.png",
+        rawInput: { Path: brainShot },
+        locations: [{ path: brainShot }],
+        rawOutput: "Showing binary file of type image/png",
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "Showing binary file of type image/png",
+            },
+          },
+        ],
+      },
+    },
+  });
+  const { container } = render(
+    <MessageImageContext.Provider value={{ sessionId: "chat", childId: null }}>
+      <ToolCard detailsOnly tool={Object.values(transcript.tools)[0]} />
+    </MessageImageContext.Provider>,
+  );
+  const preview = await screen.findByRole("img", {
+    name: "Read before-dark-01-changes.png",
+  });
+  expect(preview.getAttribute("src")).toBe(image);
+  expect(call).toHaveBeenCalledWith("read_message_image", {
+    sessionId: "chat",
+    childId: null,
+    source: brainShot,
+  });
+  expect(
+    screen.getByRole("button", {
+      name: "Open Read before-dark-01-changes.png",
+    }),
+  ).toBeTruthy();
+  expect(container.querySelector('[data-mode="read"]')).toBeNull();
+  expect(container.textContent).not.toContain("Showing binary file");
+});

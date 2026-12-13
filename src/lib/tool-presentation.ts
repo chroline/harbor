@@ -1,4 +1,4 @@
-import { array, record, str, type Tool } from "./protocol";
+import { array, record, str, toolImageSource, type Tool } from "./protocol";
 
 // Only known text envelopes are unwrapped; transport objects are never dumped.
 export function resultText(value: unknown): string[] {
@@ -77,11 +77,14 @@ export function toolActivityKind(tool: Tool): string {
   if (name === "edit" || name === "edit_file" || name === "multiedit")
     return "edit";
   if (
-    name === "exec_command" &&
+    (name === "exec_command" || name === "read_file") &&
     tool.kind === "read" &&
-    tool.locations?.some((location) =>
+    (tool.locations?.some((location) =>
       /[/\\]skills[/\\][^/\\]+[/\\]SKILL\.md$/.test(location.path),
-    )
+    ) ||
+      /[/\\]skills[/\\][^/\\]+[/\\]SKILL\.md$/.test(
+        str(record(tool.rawInput).Path),
+      ))
   )
     return "skill";
   const diffs = tool.content
@@ -146,6 +149,7 @@ export function toolActivityLabel(tool: Tool): string {
 /** Files a finished tool changed: its diffs, or the content a write created. */
 export function toolFileChanges(tool: Tool): Record<string, unknown>[] {
   if (tool.status !== "completed") return [];
+  const name = (tool.name || tool.title).toLowerCase();
   const diffs = tool.content
     .map(record)
     .filter(
@@ -155,12 +159,31 @@ export function toolFileChanges(tool: Tool): Record<string, unknown>[] {
           typeof c.oldText === "string" ||
           c.newText === null),
     );
-  if (diffs.length) return diffs;
+  if (diffs.length)
+    return name === "write_file"
+      ? diffs.map((diff) =>
+          diff.oldText === undefined && typeof diff.newText === "string"
+            ? { ...diff, oldText: null }
+            : diff,
+        )
+      : diffs;
   const input = record(tool.rawInput);
-  return (tool.name || tool.title).toLowerCase() === "write" &&
-    typeof (input.file_path ?? input.path) === "string" &&
-    typeof input.content === "string"
-    ? [{ path: input.file_path ?? input.path, newText: input.content }]
+  const inputPath = input.file_path ?? input.path ?? input.Path;
+  const inputContent = input.content ?? input.Content;
+  return (name === "write" || name === "write_file") &&
+    typeof inputPath === "string" &&
+    typeof inputContent === "string"
+    ? [
+        {
+          path: inputPath,
+          ...(name === "write_file" &&
+          input.Overwrite !== true &&
+          input.Append !== true
+            ? { oldText: null }
+            : {}),
+          newText: inputContent,
+        },
+      ]
     : [];
 }
 
@@ -192,11 +215,17 @@ export function toolPresentation(tool: Tool) {
     str(input.Path) ||
     tool.locations?.[0]?.path;
   const start =
-    typeof input.offset === "number" ? input.offset : tool.locations?.[0]?.line;
+    typeof input.offset === "number"
+      ? input.offset
+      : typeof input.StartLine === "number"
+        ? input.StartLine
+        : tool.locations?.[0]?.line;
   const end =
     start !== undefined && typeof input.limit === "number"
       ? start + input.limit - 1
-      : undefined;
+      : typeof input.EndLine === "number"
+        ? input.EndLine
+        : undefined;
   const location = path
     ? `${path}${start !== undefined ? `:${start}${end !== undefined ? `–${end}` : ""}` : ""}`
     : undefined;
@@ -230,6 +259,25 @@ export function toolPresentation(tool: Tool) {
             : path.split(/[/\\]/).at(-1)!,
         )
       : title;
+  const antigravityFileVerb = (
+    { read_file: "Read", write_file: "Write", edit_file: "Edit" } as Record<
+      string,
+      string
+    >
+  )[name];
+  if (
+    antigravityFileVerb &&
+    path &&
+    !suppliedDescription &&
+    /^File\s+/.test(tool.title)
+  ) {
+    const shortPath =
+      name === "read_file" &&
+      /[/\\]skills[/\\][^/\\]+[/\\]SKILL\.md$/.test(path)
+        ? path.split(/[/\\]/).slice(-2).join("/")
+        : path.split(/[/\\]/).at(-1)!;
+    title = `${antigravityFileVerb} ${shortPath}`;
+  }
   const changedFiles = tool.content
     .map(record)
     .filter((block) => block.type === "diff" && typeof block.path === "string");
@@ -273,7 +321,7 @@ export function toolPresentation(tool: Tool) {
     if (!output.some((previous) => unfence(previous) === unfence(cleaned)))
       output.push(cleaned);
   }
-  if (success && ["write", "edit"].includes(name)) {
+  if (success && ["write", "write_file", "edit", "edit_file"].includes(name)) {
     for (let i = output.length - 1; i >= 0; i--) {
       if (
         /^(File (created|updated|written) successfully|Successfully (wrote|updated)|\(file state is current)/i.test(
@@ -283,6 +331,16 @@ export function toolPresentation(tool: Tool) {
         output.splice(i, 1);
     }
   }
+  const binaryImagePattern =
+    /^Showing binary file of type image\/(?:png|jpe?g|gif|webp)$/i;
+  const imageSource =
+    success &&
+    tool.kind === "read" &&
+    path &&
+    !tool.content.some(toolImageSource) &&
+    output.some((text) => binaryImagePattern.test(text.trim()))
+      ? path
+      : undefined;
   const references = [
     ...new Set(
       array(tool.rawOutput).flatMap((value) => {
@@ -296,6 +354,7 @@ export function toolPresentation(tool: Tool) {
   ];
   const visibleOutput = output.filter(
     (text) =>
+      !(imageSource && binaryImagePattern.test(text.trim())) &&
       !references.some(
         (reference) => text === reference || text === `Tool: ${reference}`,
       ),
@@ -310,7 +369,19 @@ export function toolPresentation(tool: Tool) {
       if (cwd && key === "cwd") return false;
       if ((searchAction || openAction) && ["action", "query"].includes(key))
         return false;
-      if (path && ["file_path", "path", "Path", "offset", "limit"].includes(key))
+      if (
+        path &&
+        [
+          "file_path",
+          "path",
+          "Path",
+          "offset",
+          "limit",
+          "StartLine",
+          "EndLine",
+          "ByteOffset",
+        ].includes(key)
+      )
         return false;
       if (task && ["prompt", "Prompt", "message"].includes(key) && value === task)
         return false;
@@ -333,6 +404,7 @@ export function toolPresentation(tool: Tool) {
     path,
     start,
     location,
+    imageSource,
     task,
     context,
     output: visibleOutput,

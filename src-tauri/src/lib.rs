@@ -1828,6 +1828,23 @@ async fn get_review(
         .await
         .map_err(|e| e.to_string())?
 }
+fn session_file_dir(session: &SessionRecord, child_id: Option<&str>) -> Option<PathBuf> {
+    let native_id = child_id
+        .or(session.native_session_id.as_deref())
+        .or(session.acp_session_id.as_deref());
+    let home = std::env::var_os("HOME")?;
+    if session.provider_id == "grok" {
+        native_id.and_then(|id| {
+            adapters::grok_build::plan::plan_path(Path::new(&home), Path::new(&session.cwd), id)
+                .and_then(|plan| plan.parent().map(|p| p.join("images")))
+        })
+    } else if session.provider_id == "antigravity" {
+        native_id.and_then(|id| adapters::antigravity::brain_dir(Path::new(&home), id))
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 async fn read_message_image(
     state: tauri::State<'_, Arc<AppState>>,
@@ -1839,12 +1856,7 @@ async fn read_message_image(
     if let Some(child) = &child_id {
         let _: SubagentRecord = state.db.get("subagent", &worker_key(&session_id, child))?;
     }
-    let native_id = child_id.as_deref().or(session.native_session_id.as_deref()).or(session.acp_session_id.as_deref());
-    let images = if session.provider_id == "grok" {
-        std::env::var_os("HOME").and_then(|home| native_id.and_then(|id|
-            adapters::grok_build::plan::plan_path(Path::new(&home), Path::new(&session.cwd), id)
-                .and_then(|plan| plan.parent().map(|p| p.join("images")))))
-    } else { None };
+    let images = session_file_dir(&session, child_id.as_deref());
     let attachment_root = state.data.join("attachments");
     tokio::task::spawn_blocking(move || {
         let path = if let Some(relative) = source.strip_prefix("harbor-attachment:") {

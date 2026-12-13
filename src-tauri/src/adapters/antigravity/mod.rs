@@ -12,8 +12,22 @@
 use super::contract::*;
 use crate::types::SupportedProviderId;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 pub struct Antigravity;
 pub(crate) const ACP_ARGS: &[&str] = &["acp"];
+
+/// Session artifact/scratch root (`~/.gemini/antigravity-cli/brain/<session-id>`).
+/// Only valid session identifiers are accepted so path segments cannot escape.
+pub(crate) fn brain_dir(home: &Path, sid: &str) -> Option<PathBuf> {
+    if sid.is_empty()
+        || !sid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(home.join(".gemini/antigravity-cli/brain").join(sid))
+}
 impl Adapter for Antigravity {
     fn project_orchestration(&self) -> ProjectOrchestration {
         crate::projects::communication(SupportedProviderId::Antigravity)
@@ -80,5 +94,76 @@ impl Adapter for Antigravity {
     }
     fn worker_announcements(&self, _: &str, _: &Value) -> Vec<WorkerAnnouncement> {
         vec![]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message_images;
+
+    #[test]
+    fn resolves_session_brain_images_without_allowing_escapes() {
+        let root_dir = std::env::current_dir()
+            .unwrap()
+            .join(format!(".harbor-antigravity-image-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root_dir).unwrap();
+        let home = root_dir.canonicalize().unwrap();
+        let workspace = home.join("workspace");
+        let sid = "1177300d-67c0-4fb8-93fa-89c4ab8c8b46";
+        let brain = brain_dir(&home, sid).unwrap();
+        let shots = brain.join("scratch/shots");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&shots).unwrap();
+        let shot = shots.join("before-dark-01-changes.png");
+        std::fs::write(&shot, b"\x89PNG\r\n\x1a\n").unwrap();
+
+        let other = brain_dir(&home, "other-session").unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let other_shot = other.join("secret.png");
+        std::fs::write(&other_shot, b"\x89PNG\r\n\x1a\n").unwrap();
+
+        let result = std::panic::catch_unwind(|| {
+            assert_eq!(
+                message_images::resolve(&workspace, Some(&brain), shot.to_str().unwrap()).unwrap(),
+                shot
+            );
+            assert_eq!(
+                message_images::resolve(
+                    &workspace,
+                    Some(&brain),
+                    &format!("../.gemini/antigravity-cli/brain/{sid}/scratch/shots/before-dark-01-changes.png"),
+                )
+                .unwrap(),
+                shot
+            );
+            assert!(
+                message_images::resolve(&workspace, Some(&brain), other_shot.to_str().unwrap())
+                    .is_err()
+            );
+            assert!(
+                message_images::resolve(
+                    &workspace,
+                    Some(&brain),
+                    "../.gemini/antigravity-cli/brain/other-session/secret.png",
+                )
+                .is_err()
+            );
+            assert!(brain_dir(&home, "").is_none());
+            assert!(brain_dir(&home, "../other").is_none());
+            assert!(brain_dir(&home, "a/b").is_none());
+
+            #[cfg(unix)]
+            {
+                let escape = shots.join("escape.png");
+                std::os::unix::fs::symlink(&other_shot, &escape).unwrap();
+                assert!(
+                    message_images::resolve(&workspace, Some(&brain), escape.to_str().unwrap())
+                        .is_err()
+                );
+            }
+        });
+        std::fs::remove_dir_all(&root_dir).ok();
+        result.unwrap();
     }
 }

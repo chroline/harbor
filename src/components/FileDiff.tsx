@@ -63,18 +63,27 @@ export function FileRead({
   const snapshot = useMemo(() => {
     const plain = text.replace(/^```[^\n]*\n([\s\S]*?)\n```\s*$/, "$1");
     const rows = plain === "" ? [] : plain.replace(/\n$/, "").split("\n");
-    const numbered = rows.map((row) => /^\s*(\d+)(?:\t|→)(.*)$/.exec(row));
+    const hasLineHeader =
+      rows.length > 1 &&
+      /^Showing lines \d+-\d+ of \d+(?:\b.*)?$/.test(rows[0]);
+    const body = hasLineHeader ? rows.slice(1) : rows;
+    const numbered = body.map((row) =>
+      hasLineHeader
+        ? /^\s*(\d+):(?: (.*)|())$/.exec(row)
+        : /^\s*(\d+)(?:\t|→)(.*)$/.exec(row),
+    );
     const first = Number(numbered[0]?.[1]);
     const hasNumbers =
       numbered.length > 0 &&
       numbered.every(
         (match, index) => match && Number(match[1]) === first + index,
       );
+    const sourceRows = hasLineHeader && hasNumbers ? body : rows;
     return {
       start: hasNumbers ? first : start,
-      lines: rows.map((row, index) => ({
+      lines: sourceRows.map((row, index) => ({
         kind: "context" as const,
-        text: hasNumbers ? numbered[index]![2] : row,
+        text: hasNumbers ? (numbered[index]![2] ?? "") : row,
       })),
     };
   }, [text, start]);
