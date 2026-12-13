@@ -200,6 +200,7 @@ export function SubagentCard({
       type="button"
       className="subagent-card"
       data-status={tone}
+      data-worker-state={status}
       title={full}
       onClick={() => onOpen(worker.sessionId)}
       aria-label={`Open ${worker.title} conversation`}

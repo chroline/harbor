@@ -37,3 +37,19 @@ export function saveWorkerTabs(session: string, ids: string[]) {
   try { localStorage.setItem(workerTabsKey(session), JSON.stringify(ids)); }
   catch { /* Open tabs still work for this window when storage is unavailable. */ }
 }
+
+const sidebarTabsKey = (session: string) => `harbor.sidebar-tabs.${session}`;
+export function readSidebarTabs(session: string): string[] | null {
+  try {
+    const raw = localStorage.getItem(sidebarTabsKey(session));
+    if (raw === null) return null;
+    const saved = JSON.parse(raw);
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
+  } catch {
+    return null;
+  }
+}
+export function saveSidebarTabs(session: string, sections: string[]) {
+  try { localStorage.setItem(sidebarTabsKey(session), JSON.stringify(sections)); }
+  catch { /* Open tabs still work for this window when storage is unavailable. */ }
+}

@@ -36,7 +36,7 @@ import { pixelsToRem, rem } from "@/lib/units";
 import { SessionModelMenu, WorkerModelMenu } from "./ModelMenu";
 import { ChatScroller, TranscriptRow } from "./ChatScroller";
 import { ChatLoadingSkeleton } from "./ChatLoadingSkeleton";
-import { PlanTrace, SubagentCard, ToolGlyph } from "./AgentTrace";
+import { PlanTrace, SubagentCard, ToolGlyph, traceStatus } from "./AgentTrace";
 import { Marker, MarkerContent } from "./ui/marker";
 import { FileChange, FileRead } from "./FileDiff";
 import { chatMinimapItems } from "./chat-minimap";
@@ -60,6 +60,8 @@ import {
   saveNativeTerminalDismissed,
   readWorkerTabs,
   saveWorkerTabs,
+  readSidebarTabs,
+  saveSidebarTabs,
 } from "../lib/task-tab-selection";
 import { TaskComposer } from "./TaskComposer";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -79,7 +81,6 @@ import { createPortal, flushSync } from "react-dom";
 import {
   CircleAlert,
   TerminalSquare,
-  ChevronRight,
   Check,
   RefreshCw,
   ShieldCheck,
@@ -87,7 +88,13 @@ import {
   X,
   ExternalLink,
   PanelRight,
+  Network,
+  FileCode2,
+  GitPullRequest,
 } from "@/lib/icons";
+import type { IconComponent } from "../lib/icon-context";
+import { DropdownMenu, DropdownTrigger, DropdownContent } from "./ui/dropdown";
+import { MenuItem } from "./ui/menu-item";
 import { Button } from "./ui/button";
 import { RichText, IconButton, ChatLink } from "./shared";
 import { Review } from "./Review";
@@ -118,17 +125,40 @@ import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
 import type { PullRequestSnapshot } from "../lib/bindings/PullRequestSnapshot";
 type SidebarSection = "changes" | "pull_request" | "agents" | "processes";
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
-const SIDEBAR_SECTIONS: { id: SidebarSection; label: string }[] = [
-  { id: "changes", label: "Changes" },
-  { id: "pull_request", label: "Pull request" },
-  { id: "agents", label: "Agents" },
-  { id: "processes", label: "Processes" },
+const SIDEBAR_SECTIONS: {
+  id: SidebarSection;
+  label: string;
+  icon: IconComponent;
+}[] = [
+  { id: "changes", label: "Changes", icon: FileCode2 },
+  { id: "pull_request", label: "Pull request", icon: GitPullRequest },
+  { id: "agents", label: "Agents", icon: Network },
+  { id: "processes", label: "Processes", icon: TerminalSquare },
 ];
+function isSidebarSection(value: unknown): value is SidebarSection {
+  return SIDEBAR_SECTIONS.some((section) => section.id === value);
+}
 function sidebarSectionOf(session: SessionRecord): SidebarSection {
   const value = (session as SessionRecord & { sidebarSection?: string }).sidebarSection;
-  return SIDEBAR_SECTIONS.some((section) => section.id === value)
-    ? (value as SidebarSection)
-    : "changes";
+  return isSidebarSection(value) ? value : "changes";
+}
+function initialSidebarTabs(session: SessionRecord): {
+  open: SidebarSection[];
+  active: SidebarSection | null;
+} {
+  const saved = readSidebarTabs(session.id);
+  const preferred = sidebarSectionOf(session);
+  if (saved !== null) {
+    const valid = saved.filter(isSidebarSection);
+    return {
+      open: valid,
+      active: valid.includes(preferred) ? preferred : (valid[0] ?? null),
+    };
+  }
+  if (session.reviewOpen) {
+    return { open: [preferred], active: preferred };
+  }
+  return { open: [], active: null };
 }
 export function Chat({
   session,
@@ -252,10 +282,15 @@ export function Chat({
       window.clearTimeout(timer);
     };
   }, [review, sidebarHeld]);
-  const [section, setSection] = useState<SidebarSection>(() => sidebarSectionOf(session));
+  const [openSections, setOpenSections] = useState<SidebarSection[]>(
+    () => initialSidebarTabs(session).open,
+  );
+  const [section, setSection] = useState<SidebarSection | null>(
+    () => initialSidebarTabs(session).active,
+  );
   // In the top-bar strip the section tabs sit far from the column in document
   // order. There they leave the Tab sequence and rejoin it at the column:
-  // entry guard, selected tab, Close, then the section's content.
+  // entry guard, selected tab (or add menu), Close, then the section's content.
   const sidebarStripped = !!sidebarTabsTarget;
   const sidebarId = useId();
   const sidebarPanelId = `${sidebarId}-panel`;
@@ -265,10 +300,38 @@ export function Chat({
   const sidebarPanel = useRef<HTMLDivElement>(null);
   const sidebarToggleButton = useRef<HTMLButtonElement>(null);
   const leavingSidebar = useRef(false);
-  const focusSidebarTab = () =>
-    sidebarChrome.current
-      ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-      ?.focus();
+  const sidebarStripStops = (focused?: HTMLElement | null): HTMLElement[] => {
+    const chrome = sidebarChrome.current;
+    if (!chrome) return [];
+    const stops: HTMLElement[] = [];
+    const focusedTab =
+      focused && chrome.contains(focused)
+        ? focused.closest<HTMLElement>('[role="tab"]') ??
+          focused
+            .closest(".task-tab-item")
+            ?.querySelector<HTMLElement>('[role="tab"]')
+        : null;
+    const activeTabEl =
+      focusedTab ??
+      chrome.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (activeTabEl) {
+      stops.push(activeTabEl);
+      const closeBtn = activeTabEl
+        .closest(".task-tab-item")
+        ?.querySelector<HTMLElement>(".terminal-tab-close");
+      if (closeBtn) stops.push(closeBtn);
+    }
+    const addBtn = chrome.querySelector<HTMLElement>("[data-sidebar-add]");
+    if (addBtn) stops.push(addBtn);
+    return stops;
+  };
+  const focusSidebarTab = () => {
+    sidebarStripStops()[0]?.focus();
+  };
+  const focusSidebarStripEnd = () => {
+    const stops = sidebarStripStops();
+    stops[stops.length - 1]?.focus();
+  };
   const focusSidebarClose = () => sidebarToggleButton.current?.focus();
   const focusSidebarContent = () => {
     const panel = sidebarPanel.current;
@@ -297,9 +360,35 @@ export function Chat({
   const [child, setChild] = useState<string | null>(initialChild);
   // Transcript rows are memoized; cards call the latest opener through this.
   const openWorkerTabRef = useRef<(id: string) => void>(() => {});
+  const openSectionTab = (next: SidebarSection) => {
+    setOpenSections((tabs) => (tabs.includes(next) ? tabs : [...tabs, next]));
+    setSection(next);
+  };
+  const closeSectionTab = (target: SidebarSection) => {
+    const index = openSections.indexOf(target);
+    if (index === -1) return;
+    const closingItem = document
+      .getElementById(sidebarTabId(target))
+      ?.closest(".task-tab-item");
+    const shouldRestoreFocus = Boolean(
+      closingItem &&
+        document.activeElement &&
+        closingItem.contains(document.activeElement),
+    );
+    const nextTabs = openSections.filter((item) => item !== target);
+    flushSync(() => {
+      setOpenSections(nextTabs);
+      if (section === target) {
+        setSection(nextTabs[Math.min(index, nextTabs.length - 1)] ?? null);
+      }
+    });
+    if (shouldRestoreFocus) {
+      focusSidebarTab();
+    }
+  };
   const openSidebar = (next: SidebarSection) => {
     if (!chatSidebarEnabled) return;
-    setSection(next);
+    openSectionTab(next);
     setReview(true);
   };
   const [nativeTerminal, setNativeTerminal] = useState(
@@ -387,7 +476,7 @@ export function Chat({
   const composer = useRef<HTMLDivElement>(null);
   const draftRef = useRef(draft);
   const reviewRef = useRef(review);
-  const sectionRef = useRef(section);
+  const sectionRef = useRef<SidebarSection>(section ?? sidebarSectionOf(session));
   const scrollRef = useRef(session.scrollTop);
   const taskTabs = useTaskTabs(
     session.id,
@@ -456,7 +545,9 @@ export function Chat({
     scrollRef.current = session.scrollTop;
     setDraft(initialDraft ?? readRootDraft(session.id) ?? session.draft);
     setReview(session.reviewOpen);
-    setSection(sidebarSectionOf(session));
+    const nextSidebar = initialSidebarTabs(session);
+    setOpenSections(nextSidebar.open);
+    setSection(nextSidebar.active);
     setChild(initialChild);
     setChildErrors({});
     setChildOpeningState({});
@@ -516,15 +607,16 @@ export function Chat({
     seenAgents.current = agentKey;
   }, [agentKey]);
   useEffect(() => {
+    const persistedSection = section ?? sidebarSectionOf(session);
     draftRef.current = draft;
     reviewRef.current = review;
-    sectionRef.current = section;
+    sectionRef.current = persistedSection;
     if (!ownsParent) return;
     updateSession({
       ...session,
       draft,
       reviewOpen: review,
-      sidebarSection: section,
+      sidebarSection: persistedSection,
       scrollTop: scrollRef.current,
     });
     const timer = setTimeout(() => {
@@ -533,11 +625,15 @@ export function Chat({
         draft,
         scrollTop: scrollRef.current,
         reviewOpen: review,
-        sidebarSection: section,
+        sidebarSection: persistedSection,
       }).catch((e) => setError(String(e)));
     }, 350);
     return () => clearTimeout(timer);
   }, [draft, review, section, session.id, ownsParent]);
+  useEffect(() => {
+    if (standaloneTab) return;
+    if (openSections.length > 0 || review) saveSidebarTabs(session.id, openSections);
+  }, [session.id, openSections, review, standaloneTab]);
   useEffect(
     () => () => {
       if (!ownsParentRef.current) return;
@@ -928,11 +1024,15 @@ export function Chat({
     const list = tabList.current;
     if (!list) return;
     const update = () => {
+      const leading = Math.max(0, list.scrollLeft);
       const remaining = Math.max(
         0,
         list.scrollWidth - list.clientWidth - list.scrollLeft,
       );
+      list.style.setProperty("--task-tabs-overflow-start", `${leading}px`);
       list.style.setProperty("--task-tabs-overflow", `${remaining}px`);
+      list.dataset.overflowStart = String(leading > 0.5);
+      list.dataset.overflowEnd = String(remaining > 0.5);
       onTabDividerChange?.(activeTab !== firstTabId || list.scrollLeft > 0.5);
     };
     update();
@@ -1006,8 +1106,12 @@ export function Chat({
     const list = sectionList.current;
     if (!list) return;
     const updateFade = () => {
+      const leading = Math.max(0, list.scrollLeft);
       const remaining = Math.max(0, list.scrollWidth - list.clientWidth - list.scrollLeft);
+      list.style.setProperty("--task-tabs-overflow-start", `${leading}px`);
       list.style.setProperty("--task-tabs-overflow", `${remaining}px`);
+      list.dataset.overflowStart = String(leading > 0.5);
+      list.dataset.overflowEnd = String(remaining > 0.5);
     };
     const revealSelected = () => {
       if (review) {
@@ -1217,7 +1321,7 @@ export function Chat({
           ? (event) => {
               if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
               event.preventDefault();
-              if (event.shiftKey) focusSidebarTab();
+              if (event.shiftKey) focusSidebarStripEnd();
               else focusSidebarContent();
             }
           : undefined
@@ -1226,6 +1330,53 @@ export function Chat({
     >
       <PanelRight size={rem(15)} />
     </Button>
+  );
+  const agentStatuses = agents.map((worker) => {
+    const state = record(worker.state);
+    return traceStatus(str(state.type, str(state.state, "unknown")));
+  });
+  const activeAgentCount = agentStatuses.filter((status) => status === "running").length;
+  const failedAgentCount = agentStatuses.filter((status) => status === "error").length;
+  const sectionStatus = (id: SidebarSection): string | undefined => {
+    if (id === "pull_request") {
+      const mark = pullSnapshot?.pullRequest?.mark;
+      if (mark === "failing") return "error";
+      if (mark === "checks_running") return "working";
+    }
+    if (id === "agents") {
+      if (failedAgentCount > 0) return "error";
+      if (activeAgentCount > 0) return "working";
+    }
+    return undefined;
+  };
+  const sidebarAddMenu = (
+    <DropdownMenu size="compact">
+      <DropdownTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            className="icon-button sidebar-add-button"
+            aria-label="Open sidebar tab"
+            data-sidebar-add
+            tabIndex={sidebarStripped ? -1 : undefined}
+          >
+            <Plus size={rem(15)} />
+          </Button>
+        }
+      />
+      <DropdownContent align="start" className="w-44">
+        {SIDEBAR_SECTIONS.map((item, index) => (
+          <MenuItem
+            key={item.id}
+            index={index}
+            icon={item.icon}
+            label={item.label}
+            onSelect={() => openSectionTab(item.id)}
+          />
+        ))}
+      </DropdownContent>
+    </DropdownMenu>
   );
   const sectionTabs = (
     <div
@@ -1237,9 +1388,19 @@ export function Chat({
         sidebarStripped
           ? (event) => {
               if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+              const active = document.activeElement as HTMLElement | null;
+              const stops = sidebarStripStops(active);
+              const index = active ? stops.indexOf(active) : -1;
               if (!event.shiftKey) {
                 event.preventDefault();
-                focusSidebarClose();
+                if (index >= 0 && index + 1 < stops.length) {
+                  stops[index + 1].focus();
+                } else {
+                  focusSidebarClose();
+                }
+              } else if (index > 0) {
+                event.preventDefault();
+                stops[index - 1].focus();
               } else if (sidebarGuard.current) {
                 // Step out backwards from the column's place in the page, not
                 // the strip's: move to the guard and let the key carry on.
@@ -1250,34 +1411,55 @@ export function Chat({
           : undefined
       }
     >
-      <Tabs.Root
-        className="sidebar-section-switcher"
-        value={section}
-        activationMode="manual"
-        onValueChange={(value) => setSection(value as SidebarSection)}
-      >
-        <Tabs.List
-          ref={sectionList}
-          className="task-tab-list sidebar-sections"
-          aria-label="Sidebar sections"
-          tabIndex={sidebarStripped ? -1 : undefined}
-        >
-          {SIDEBAR_SECTIONS.map((item) => (
-            <div className="task-tab-item" key={item.id}>
-              <div className="task-tab-surface">
-                <TaskTab
-                  value={item.id}
-                  title={item.label}
-                  active={section === item.id}
-                  id={sidebarTabId(item.id)}
-                  controls={section === item.id ? sidebarPanelId : undefined}
-                  tabIndex={sidebarStripped ? -1 : undefined}
-                />
-              </div>
-            </div>
-          ))}
-        </Tabs.List>
-      </Tabs.Root>
+      <div className="sidebar-section-switcher">
+        {openSections.length > 0 && (
+          <Tabs.Root
+            className="sidebar-section-tabs"
+            value={section ?? undefined}
+            activationMode="manual"
+            onValueChange={(value) => setSection(value as SidebarSection)}
+          >
+            <Tabs.List
+              ref={sectionList}
+              className="task-tab-list sidebar-sections"
+              aria-label="Sidebar sections"
+              tabIndex={sidebarStripped ? -1 : undefined}
+            >
+              {openSections.map((id) => {
+                const item = SIDEBAR_SECTIONS.find((entry) => entry.id === id)!;
+                const Icon = item.icon;
+                return (
+                  <div className="task-tab-item" key={item.id}>
+                    <div className="task-tab-surface">
+                      <TaskTab
+                        value={item.id}
+                        title={item.label}
+                        active={section === item.id}
+                        icon={<Icon size={rem(14)} aria-hidden="true" />}
+                        status={sectionStatus(item.id)}
+                        id={sidebarTabId(item.id)}
+                        controls={section === item.id ? sidebarPanelId : undefined}
+                        tabIndex={sidebarStripped ? -1 : undefined}
+                      />
+                      <Button
+                        variant="ghost"
+                        size="icon-compact"
+                        className="icon-button terminal-tab-close"
+                        aria-label={`Close ${item.label}`}
+                        tabIndex={sidebarStripped ? -1 : undefined}
+                        onClick={() => closeSectionTab(item.id)}
+                      >
+                        <X size={rem(12)} />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </Tabs.List>
+          </Tabs.Root>
+        )}
+        {sidebarAddMenu}
+      </div>
       {/* In the card (no top-bar strip) this is the only close control. In the
           strip the sidebar button takes its place and stays on screen. */}
       {!sidebarStripped && (
@@ -1737,11 +1919,39 @@ export function Chat({
               <div
                 ref={sidebarPanel}
                 className="review-card"
-                role="tabpanel"
-                id={sidebarPanelId}
-                aria-labelledby={sidebarTabId(section)}
+                role={section ? "tabpanel" : undefined}
+                id={section ? sidebarPanelId : undefined}
+                aria-labelledby={section ? sidebarTabId(section) : undefined}
                 tabIndex={-1}
               >
+              {section === null && (
+                <div className="sidebar-launcher" role="group" aria-label="Open a sidebar view">
+                  <div className="sidebar-launcher-list">
+                    {SIDEBAR_SECTIONS.map((item) => {
+                      const status = sectionStatus(item.id);
+                      return (
+                        <Button
+                          key={item.id}
+                          variant="secondary"
+                          size="default"
+                          leadingIcon={item.icon}
+                          className="sidebar-launcher-button"
+                          onClick={() => openSectionTab(item.id)}
+                        >
+                          <span>{item.label}</span>
+                          {status && (
+                            <span
+                              className="task-tab-status"
+                              data-status={status}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {section === "changes" && <Review sessionId={session.id} />}
               {section === "pull_request" && (
                 <PullRequestPanel
@@ -1753,22 +1963,50 @@ export function Chat({
               {section === "processes" && (
                 <BackgroundProcesses
                   sessionId={session.id}
+                  sessionCwd={session.cwd}
                   activeId={activeProcess}
                   onOpen={openProcess}
                 />
               )}
               {section === "agents" && (
-                <div className="sidebar-section">
+                <div className="sidebar-section sidebar-agents">
                   {agents.length ? (
-                    agents.map((worker) => (
-                      <SubagentCard
-                        key={worker.sessionId}
-                        worker={worker}
-                        onOpen={(id) => openWorkerTabRef.current(id)}
-                      />
-                    ))
+                    <>
+                      <div className="sidebar-panel-header">
+                        <div className="sidebar-panel-title">
+                          <span>
+                            {agents.length}{" "}
+                            {agents.length === 1 ? "agent" : "agents"}
+                          </span>
+                        </div>
+                        <div className="sidebar-panel-badges" aria-hidden="true">
+                          {activeAgentCount > 0 && (
+                            <span className="sidebar-pill" data-tone="working">
+                              {activeAgentCount} running
+                            </span>
+                          )}
+                          {failedAgentCount > 0 && (
+                            <span className="sidebar-pill" data-tone="error">
+                              {failedAgentCount} failed
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="sidebar-scroll sidebar-agents-list">
+                        {agents.map((worker) => (
+                          <SubagentCard
+                            key={worker.sessionId}
+                            worker={worker}
+                            onOpen={(id) => openWorkerTabRef.current(id)}
+                          />
+                        ))}
+                      </div>
+                    </>
                   ) : (
                     <div className="empty-panel">
+                      <span className="empty-panel-icon" aria-hidden="true">
+                        <Network size={rem(16)} />
+                      </span>
                       <h3>No agents yet</h3>
                       <p>Workers started from this chat show up here.</p>
                     </div>
