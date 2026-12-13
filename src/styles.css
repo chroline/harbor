@@ -7,8 +7,8 @@
 
 /* Fluid's shared scale also supplies custom CSS surfaces and controls. */
 @theme static {
-  --font-sans: "Katagami Sans", system-ui, sans-serif;
   --font-text: "Katagami Text", system-ui, sans-serif;
+  --font-sans: var(--font-text);
   --font-mono: "Katagami Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-code: var(--font-mono);
   --radius-xs: 0.125rem;
@@ -282,9 +282,6 @@ option {
   h2,
   h3 {
     margin: 0;
-  }
-  :where(h1, h2, h3, h4, h5, h6, [role="heading"]) {
-    font-family: var(--font-sans);
   }
 }
 code,
@@ -700,7 +697,6 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-  font-family: var(--font-sans);
   font-size: 0.8125rem;
   font-weight: 550;
   letter-spacing: -0.01em;
@@ -1540,7 +1536,6 @@ html.standalone {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-sans);
   font-size: var(--fs-body);
   color: var(--foreground);
   pointer-events: none;
@@ -2428,7 +2423,6 @@ html.standalone {
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  font-family: var(--font-sans);
   font-size: 0.875rem;
 }
 .file-preview,
@@ -3294,20 +3288,6 @@ html.transitioning *::after {
       display: none;
     }
   }
-}
-@font-face {
-  font-family: "Katagami Sans";
-  src: url("./assets/fonts/KatagamiSans.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Katagami Sans";
-  src: url("./assets/fonts/KatagamiSans-Italic.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: italic;
-  font-display: swap;
 }
 @font-face {
   font-family: "Katagami Text";
