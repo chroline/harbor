@@ -70,27 +70,22 @@ export type FileDiffProps = {
 // Longer snippets scroll instead of pushing the conversation down.
 const MAX_VISIBLE_LINES = 10;
 
-/** The directory gives way first, so a narrow heading still names the file. */
+/** Truncate long paths from the start so the filename and nearest directories stay visible. */
 function FilePath({ path }: { path: string }) {
-  const cut = path.lastIndexOf("/");
-  const text = "truncate font-mono text-xs text-foreground";
-  if (cut <= 0)
+  const text = "min-w-0 truncate font-mono text-xs text-foreground";
+  if (!path.includes("/"))
     return (
-      <span dir="auto" title={path} className={cn(text, "min-w-0")}>
+      <span dir="auto" title={path} className={text}>
         {path}
       </span>
     );
-  // The name does not shrink while the directory has width left: any shrink,
-  // even a fraction of a pixel, would put an ellipsis on it.
   return (
-    <span title={path} className="file-diff-path flex min-w-0">
-      {/* Room for one letter and the ellipsis, so "s…/name" still reads as a path. */}
-      <span dir="auto" className={cn(text, "min-w-[2ch]")}>
-        {path.slice(0, cut)}
-      </span>
-      <span dir="auto" className={cn(text, "max-w-[calc(100%-2ch)] shrink-0")}>
-        {path.slice(cut)}
-      </span>
+    <span
+      dir="rtl"
+      title={path}
+      className={cn("file-diff-path text-left", text)}
+    >
+      <bdi dir="ltr">{path}</bdi>
     </span>
   );
 }
