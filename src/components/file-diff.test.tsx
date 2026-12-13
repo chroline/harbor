@@ -191,8 +191,10 @@ it("does not present text that is not a patch as a file change", () => {
   expect(filePatches("fatal: bad revision 'HEAD'")).toEqual([]);
 });
 
-it("names the full path on a heading whose directory can truncate", () => {
-  render(<FileDiff filename="src/components/ui/file-diff.tsx" lines={[...demo]} />);
-  const heading = screen.getByTitle("src/components/ui/file-diff.tsx");
-  expect(heading.textContent).toBe("src/components/ui/file-diff.tsx");
+it("truncates paths from the start while keeping the full path on the heading", () => {
+  render(<FileDiff filename="/Users/dev/project/src/components/ui/file-diff.tsx" lines={[...demo]} />);
+  const heading = screen.getByTitle("/Users/dev/project/src/components/ui/file-diff.tsx");
+  expect(heading.textContent).toBe("/Users/dev/project/src/components/ui/file-diff.tsx");
+  expect(heading.getAttribute("dir")).toBe("rtl");
+  expect(heading.querySelector("bdi")?.getAttribute("dir")).toBe("ltr");
 });

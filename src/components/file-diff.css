@@ -35,7 +35,7 @@
   font-size: 0.75rem;
   line-height: 1rem;
 }
-[data-slot="file-diff"] .file-diff-heading > span {
+[data-slot="file-diff"] .file-diff-heading span {
   font-size: inherit;
   line-height: inherit;
 }
