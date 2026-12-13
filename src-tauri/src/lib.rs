@@ -1938,15 +1938,12 @@ async fn open_message_file(
         if !path.is_file() {
             return Err("File is missing or outside this conversation".into());
         }
-        let open_default = || {
+        if open_system_file(&path) {
             app.opener()
                 .open_path(path.to_string_lossy().as_ref(), None::<&str>)
                 .map_err(|e| e.to_string())
-        };
-        if open_system_file(&path) {
-            open_default()
         } else {
-            editors::open(&editor, &path).or_else(|_| open_default())
+            editors::open(&editor, &path)
         }
     })
     .await

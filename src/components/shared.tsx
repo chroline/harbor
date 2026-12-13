@@ -34,7 +34,12 @@ import {
   TableHeader,
   TableRow,
 } from "./ui/table";
-import { MessageImage, MessageImageContext, localFilePath } from "./MessageImage";
+import {
+  MessageImage,
+  MessageImageContext,
+  fileUrlToPath,
+  localFilePath,
+} from "./MessageImage";
 import type { RootContent } from "hast";
 import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
@@ -218,7 +223,7 @@ function streamed(
 
 function markdownUrlTransform(url: string): string {
   if (
-    /^file:/i.test(url) ||
+    fileUrlToPath(url) ||
     /^[^/:?#]+\.[a-z0-9]+:\d+(?:[:-]\d+)?$/i.test(url)
   )
     return url;
@@ -229,9 +234,10 @@ export function ChatLink({ href, children }: { href?: string; children: ReactNod
   const { setError } = useStore();
   const imageContext = useContext(MessageImageContext);
   const localPath = href ? localFilePath(href) : undefined;
+  const safeHref = href && /^file:/i.test(href) && !localPath ? "" : href;
   const link = (
-    <a href={href} target="_blank" rel="noreferrer" onClick={(event) => {
-      if (href && localPath) {
+    <a href={safeHref} target="_blank" rel="noreferrer" onClick={(event) => {
+      if (safeHref && localPath) {
         event.preventDefault();
         if (!imageContext) return;
         void call("open_message_file", {
@@ -240,15 +246,15 @@ export function ChatLink({ href, children }: { href?: string; children: ReactNod
         }).catch((error) => setError(`Could not open file: ${String(error)}`));
         return;
       }
-      if (isTauri() && href && /^(https?:|mailto:)/i.test(href)) {
+      if (isTauri() && safeHref && /^(https?:|mailto:)/i.test(safeHref)) {
         event.preventDefault();
-        void openUrl(href).catch((error) => setError(`Could not open link: ${String(error)}`));
+        void openUrl(safeHref).catch((error) => setError(`Could not open link: ${String(error)}`));
       }
     }}>
       {children}
     </a>
   );
-  return href ? <Tooltip content={href} className="chat-link-preview">{link}</Tooltip> : link;
+  return safeHref ? <Tooltip content={safeHref} className="chat-link-preview">{link}</Tooltip> : link;
 }
 
 function MarkdownOrderedList({ node: _node, children, start, style, ...props }: ComponentProps<"ol"> & { node?: unknown }) {

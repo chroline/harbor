@@ -21,15 +21,19 @@ pub fn resolve(
         }
     }
     if let Some(images) = session_images {
-        if let Some(path) = resolve_session_image(images, &workspace, requested)? {
+        if let Some(path) = resolve_session_image(images, &workspace, requested) {
             return Ok(path);
         }
     }
     // Agents capture screenshots to /tmp instead of the project. Canonicalize
-    // first so a temp symlink cannot point at a file outside that directory.
+    // first so a temp symlink cannot point at a file outside that directory,
+    // and only allow verified raster image files.
     if requested.is_absolute() {
         if let Ok(path) = requested.canonicalize() {
-            if path.is_file() && temporary_roots().iter().any(|root| path.starts_with(root)) {
+            if path.is_file()
+                && temporary_roots().iter().any(|root| path.starts_with(root))
+                && is_temp_image(&path)
+            {
                 return Ok(path);
             }
         }
@@ -41,7 +45,7 @@ fn resolve_session_image(
     images: &Path,
     workspace: &Path,
     requested: &Path,
-) -> Result<Option<PathBuf>, String> {
+) -> Option<PathBuf> {
     // Relative provider references are explicitly namespaced as images/,
     // or may traverse from workspace to this session's artifact directory.
     let relative = requested.strip_prefix("images").ok();
@@ -52,19 +56,56 @@ fn resolve_session_image(
     } else {
         workspace.join(requested)
     };
-    let root = match images.canonicalize() {
-        Ok(root) => root,
-        Err(_) => return Ok(None),
+    let root = images.canonicalize().ok()?;
+    let parent = match images.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        Some(_) => Path::new("."),
+        None => return None,
     };
+    let expected = parent.canonicalize().ok()?.join(images.file_name()?);
     // Do not follow a provider's images-directory symlink outside its session.
-    if root != images {
-        return Err("Image directory is outside this conversation".into());
+    if root != expected {
+        return None;
     }
-    let path = match candidate.canonicalize() {
-        Ok(path) => path,
-        Err(_) => return Ok(None),
+    let path = candidate.canonicalize().ok()?;
+    (path.is_file() && path.starts_with(&root)).then_some(path)
+}
+
+fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn is_temp_image(path: &Path) -> bool {
+    let expected_mime = match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        _ => return false,
     };
-    Ok((path.is_file() && path.starts_with(&root)).then_some(path))
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = Vec::with_capacity(12);
+    if file.take(12).read_to_end(&mut header).is_err() {
+        return false;
+    }
+    image_mime(&header) == Some(expected_mime)
 }
 
 fn temporary_roots() -> Vec<PathBuf> {
@@ -94,17 +135,7 @@ pub fn read(path: &Path) -> Result<String, String> {
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err("Image preview is limited to 10 MiB".into());
     }
-    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        "image/webp"
-    } else {
-        return Err("Unsupported image format".into());
-    };
+    let mime = image_mime(&bytes).ok_or_else(|| "Unsupported image format".to_string())?;
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
@@ -166,6 +197,40 @@ mod tests {
             ));
             std::os::unix::fs::symlink(&outside, &link).unwrap();
             assert!(resolve(&workspace, None, link.to_str().unwrap()).is_err());
+            let non_image = std::env::temp_dir().join(format!(
+                "harbor-message-file-{}-{}.command",
+                std::process::id(),
+                uuid_suffix()
+            ));
+            std::fs::write(&non_image, b"#!/bin/sh\necho hi\n").unwrap();
+            assert!(resolve(&workspace, None, non_image.to_str().unwrap()).is_err());
+            let fake_png = std::env::temp_dir().join(format!(
+                "harbor-message-fake-{}-{}.png",
+                std::process::id(),
+                uuid_suffix()
+            ));
+            std::fs::write(&fake_png, b"not a png").unwrap();
+            assert!(resolve(&workspace, None, fake_png.to_str().unwrap()).is_err());
+            std::fs::remove_file(&non_image).ok();
+            std::fs::remove_file(&fake_png).ok();
+            let linked_parent = root.join("linked-home");
+            std::fs::create_dir_all(&linked_parent).unwrap();
+            std::os::unix::fs::symlink(root.join("session"), linked_parent.join("session"))
+                .unwrap();
+            let aliased_images = linked_parent.join("session/images");
+            assert_eq!(
+                resolve(&workspace, Some(&aliased_images), "images/shot.png").unwrap(),
+                images.join("shot.png")
+            );
+            let symlinked_session_dir = root.join("session/symlink-images");
+            std::os::unix::fs::symlink(&outside_dir, &symlinked_session_dir).unwrap();
+            assert!(
+                resolve(&workspace, Some(&symlinked_session_dir), "images/shot.png").is_err()
+            );
+            assert_eq!(
+                resolve(&workspace, Some(&symlinked_session_dir), shot.to_str().unwrap()).unwrap(),
+                shot.canonicalize().unwrap()
+            );
             std::fs::remove_file(&shot).ok();
             std::fs::remove_file(&link).ok();
             let tmp_shot = PathBuf::from(format!(
