@@ -1,7 +1,7 @@
 import { ThinkingIndicator, ThinkingIndicatorGlyph } from "./components/ui/thinking-indicator";
 import { ROW_LEAVE_MS, SidebarConversationRow } from "./components/SidebarConversationRow";
 import { ProjectDialog } from "./components/ProjectDialog";
-import { projectIcons } from "./components/ProjectIcon";
+import { projectGlyph } from "./components/ProjectIcon";
 import { ProjectContext } from "./components/ProjectContext";
 import type { Project } from "./lib/bindings/Project";
 import { Tooltip } from "./components/ui/tooltip";
@@ -904,7 +904,7 @@ export default function App() {
                   { label: "Edit project…", icon: Settings2, onSelect: () => setProjectDialog(project) },
                   { label: "Delete project…", icon: Trash2, destructive: true, onSelect: () => void requestProjectDelete(project) },
                 ]}>
-                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectIcons[project.icon as keyof typeof projectIcons] ?? Folder} isActive={active?.id === current?.id && !!current && !(typeof view === "object" && view.child)} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
+                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectGlyph(project.icon)} isActive={active?.id === current?.id && !!current && !(typeof view === "object" && view.child)} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
                 </SidebarRowMenu>
               </SidebarMenuItem>;
               })}</SidebarMenu>
