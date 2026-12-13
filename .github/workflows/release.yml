@@ -131,7 +131,7 @@ jobs:
             mv "${dmgs[0]}" "$asset"
             gh release create "$RELEASE_TAG" "$asset" --target "$GITHUB_SHA" \
               --prerelease --latest=false --title "Harbor ${RELEASE_TAG#v}" \
-              --notes "Apple silicon preview from commit $GITHUB_SHA. Look for the PREVIEW badge on the Harbor icon. The preview keeps its own app data."
+              --notes "Apple silicon preview from commit $GITHUB_SHA. The Harbor icon has a purple wave. The preview keeps its own app data."
           else
             gh release create "$RELEASE_TAG" "${dmgs[0]}" --draft --title "Harbor $RELEASE_TAG" --generate-notes --verify-tag
           fi

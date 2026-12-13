@@ -42,7 +42,7 @@ Harbor is built in that spirit: a place to work with coding agents, follow an id
 
 Harbor runs on Apple silicon Macs with macOS 12 or later. Download the latest stable DMG from [GitHub Releases](https://github.com/chroline/harbor/releases/latest), open it, and drag Harbor into Applications. Open Harbor from Applications, then install and authenticate your preferred agent separately. Harbor bundles Worktrunk for worktree management; no separate Worktrunk installation is required. Release builds are signed with Developer ID and notarized by Apple.
 
-To try a development build, look for a Harbor pre-release in [GitHub Releases](https://github.com/chroline/harbor/releases). Look for the **PREVIEW** badge on its icon. It keeps its own settings and sessions. To keep both builds, put the preview in a separate folder because both are named **Harbor.app**.
+To try a preview build, look for a Harbor pre-release in [GitHub Releases](https://github.com/chroline/harbor/releases). Its icon has a purple wave. It keeps its own settings and sessions. To keep both builds, put the preview in a separate folder because both are named **Harbor.app**.
 
 To build from source instead, install Node 22+, Rust, and the Xcode command-line tools, then run from the project folder:
 
