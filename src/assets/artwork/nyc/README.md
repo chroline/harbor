@@ -1,5 +1,9 @@
 # New York City skyline backgrounds
 
+The current silver skyline collection uses the [December 2026 artwork prompts](../PROMPTS.md).
+
+## October 2026 artwork history
+
 Generated with the built-in imagegen tool on October 21, 2026. Original artwork matching the SF collection. Day is the master composition; dawn, sunset, and night preserve its architecture and viewpoint while changing lighting. Assets are saved locally as optimized WebP files. Select this skyline in Settings → Appearance → Background city. Lighting follows the user’s local clock: dawn 05:00–07:59, day 08:00–16:59, sunset 17:00–19:59, night 20:00–04:59.
 
 ## Assets
