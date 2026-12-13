@@ -41,6 +41,12 @@ The `macOS release` GitHub Actions workflow builds an Apple silicon DMG, signs i
 
 See [Tauri's macOS signing guide](https://v2.tauri.app/distribute/sign/macos/) for certificate export and notarization setup. Keep the certificate and credentials private. Set the same stable version in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, and `src-tauri/Cargo.lock`, then push a matching tag such as `v0.1.2`. The workflow can also be manually dispatched against an existing version tag. It mounts the DMG and checks the app's signature, notarization ticket, and Gatekeeper assessment. Review and test the draft release and its DMG, then publish it for users on [GitHub Releases](https://github.com/chroline/harbor/releases).
 
+### preview builds
+
+The same workflow builds once per push to `main`, using the final commit in the push. To build a preview on demand, run **macOS release** from `main` in GitHub Actions. After the installer passes the signing, notarization, and Worktrunk checks, the workflow publishes it as a GitHub pre-release.
+
+The workflow uses the next patch as a provisional version. If `main` lists `0.3.0`, workflow run 42 produces `0.3.1-preview.42.1` on its first attempt and `0.3.1-preview.42.2` on its second. Stable releases still get their version from the matching tag. The preview is named **Harbor** with a **PREVIEW** badge on its icon and uses a separate app data directory.
+
 ## background rendering
 
 Woven light is implemented in the new-task UI at **40% intensity** and **0.5× motion speed**, over aligned blurred artwork at **20% opacity**. The dots remain at full opacity, with a size range of 20–70% of full size at that intensity. The renderer and accepted defaults are in `src/lib/woven-light.ts`.

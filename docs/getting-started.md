@@ -4,7 +4,7 @@
 
 ## open Harbor
 
-on an Apple silicon Mac with macOS 12 or later, download the latest published DMG from [GitHub Releases](https://github.com/chroline/harbor/releases), open it, and drag **Harbor.app** to Applications. open Harbor from Applications. release builds are signed and notarized; building locally is also supported through the [development guide](development.md#run-from-source). Harbor bundles Worktrunk for worktree management. agent CLIs, their ACP adapters, and authentication are separate dependencies. Harbor does not install global tools or manage provider credentials.
+on an Apple silicon Mac with macOS 12 or later, download the latest stable DMG from [GitHub Releases](https://github.com/chroline/harbor/releases/latest), open it, and drag **Harbor.app** to Applications. open Harbor from Applications. release builds are signed and notarized; building locally is also supported through the [development guide](development.md#run-from-source). Harbor bundles Worktrunk for worktree management. agent CLIs, their ACP adapters, and authentication are separate dependencies. Harbor does not install global tools or manage provider credentials.
 
 ## workspaces and conversations
 
