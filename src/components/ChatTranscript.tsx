@@ -1,6 +1,5 @@
 import { WakeupTool } from "./WakeupTool";
 import { Fragment, useRef, useState, type ReactNode } from "react";
-import { Brain } from "@/lib/icons";
 import { Message, MessageContent } from "./ui/message";
 import { Bubble, BubbleContent } from "./ui/bubble";
 import { MessageAttachments } from "./MessageAttachments";
@@ -159,9 +158,7 @@ function Activity({
                 icon={
                   active && entry === entries.at(-1) ? (
                     <ThinkingIndicatorGlyph size={16} state="reasoning" />
-                  ) : (
-                    <Brain />
-                  )
+                  ) : undefined
                 }
                 status={
                   active && entry === entries.at(-1) ? "running" : undefined

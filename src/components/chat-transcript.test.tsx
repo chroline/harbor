@@ -599,3 +599,28 @@ it("keeps streaming markdown with inline formatting and new paragraphs in docume
     "First part with bold and code\nSecond paragraph already here.",
   );
 });
+
+it("removes the icon from a thought step once thinking finishes", () => {
+  const thought = message(1, "thought");
+  const view = render(
+    <ChatTranscript entries={[thought]} renderTool={renderTool} working />,
+  );
+  const activeStep = screen
+    .getByRole("button", { name: "View reasoning" })
+    .querySelector('[data-slot="trace-line"]');
+  expect(
+    activeStep?.querySelector('[data-slot="trace-icon"] [data-slot="thinking-indicator-glyph"]'),
+  ).toBeTruthy();
+
+  view.rerender(
+    <ChatTranscript
+      entries={[thought, tool(2)]}
+      renderTool={renderTool}
+      working
+    />,
+  );
+  const finishedStep = screen
+    .getByRole("button", { name: "View reasoning" })
+    .querySelector('[data-slot="trace-line"]');
+  expect(finishedStep?.querySelector('[data-slot="trace-icon"]')).toBeNull();
+});
