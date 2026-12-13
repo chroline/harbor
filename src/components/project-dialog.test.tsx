@@ -62,8 +62,7 @@ beforeEach(() => {
     id: "created",
     name: "Launch",
     workspaceId: "recent",
-    icon: "rocket",
-    color: "purple",
+    icon: "🚀",
   });
 });
 afterEach(cleanup);
@@ -72,7 +71,6 @@ function mount(project?: {
   name: string;
   workspaceId: string;
   icon: string;
-  color: string;
 }) {
   return render(
     <ProjectDialog
@@ -136,88 +134,80 @@ it("keeps search hover separate from the folder rows", async () => {
     layoutMocks.forEach((mock) => mock.mockRestore());
   }
 });
-it("requires name and folder, searches paths, and saves chosen appearance", async () => {
-  const user = userEvent.setup();
-  mount();
-  expect(document.activeElement).toBe(
-    screen.getByRole("textbox", { name: "Project name" }),
-  );
-  expect(
-    screen
-      .getByRole("button", { name: "Create project" })
-      .hasAttribute("disabled"),
-  ).toBe(true);
-  await user.type(
-    screen.getByRole("textbox", { name: "Project name" }),
-    "Launch",
-  );
-  const workspace = screen.getByRole("button", { name: "Choose workspace" });
-  await user.click(workspace);
-  expect(
-    screen.getAllByRole("menuitemradio").map((e) => e.textContent),
-  ).toEqual([
-    expect.stringContaining("/new/platform"),
-    expect.stringContaining("/old/platform"),
-  ]);
-  await user.type(
-    screen.getByRole("searchbox", { name: "Search local folders" }),
-    "/new/",
-  );
-  expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
-  await user.click(screen.getByRole("menuitemradio"));
-  await waitFor(() => expect(document.activeElement).toBe(workspace));
-
-  // Use keyboard navigation so the submenu does not depend on pointer
-  // movement between popup surfaces that have no layout in JSDOM.
-  const appearance = screen.getByRole("button", {
-    name: "Choose project icon and color",
-  });
-  await user.click(appearance);
-  const iconMenu = screen.getByRole("menuitem", { name: /^Icon/ });
-  await waitFor(() => expect(document.activeElement).toBe(iconMenu));
-  await user.keyboard("{ArrowRight}");
-  const rocket = await screen.findByRole("menuitemradio", { name: "Rocket" });
-  await waitFor(() =>
+it("requires name and folder, searches paths, and saves chosen emoji", async () => {
+  const heightMock = vi
+    .spyOn(HTMLElement.prototype, "clientHeight", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("frimousse-viewport")) return 240;
+      if (this.hasAttribute("frimousse-row-sizer")) return 32;
+      if (this.hasAttribute("frimousse-category-header-sizer")) return 24;
+      return 32;
+    });
+  try {
+    const user = userEvent.setup();
+    mount();
     expect(document.activeElement).toBe(
-      screen.getByRole("menuitemradio", { name: "Folder" }),
-    ),
-  );
-  await user.keyboard("r");
-  await waitFor(() => expect(document.activeElement).toBe(rocket));
-  await user.keyboard("{Enter}");
-  expect(rocket.getAttribute("aria-checked")).toBe("true");
+      screen.getByRole("textbox", { name: "Project name" }),
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Create project" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    await user.type(
+      screen.getByRole("textbox", { name: "Project name" }),
+      "Launch",
+    );
+    const workspace = screen.getByRole("button", { name: "Choose workspace" });
+    await user.click(workspace);
+    expect(
+      screen.getAllByRole("menuitemradio").map((e) => e.textContent),
+    ).toEqual([
+      expect.stringContaining("/new/platform"),
+      expect.stringContaining("/old/platform"),
+    ]);
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search local folders" }),
+      "/new/",
+    );
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
+    await user.click(screen.getByRole("menuitemradio"));
+    await waitFor(() => expect(document.activeElement).toBe(workspace));
 
-  await user.keyboard("{ArrowLeft}");
-  await user.keyboard("{ArrowDown}");
-  const colorMenu = screen.getByRole("menuitem", { name: /^Color/ });
-  await waitFor(() => expect(document.activeElement).toBe(colorMenu));
-  await user.keyboard("{ArrowRight}");
-  const purple = await screen.findByRole("menuitemradio", { name: "Purple" });
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("menuitemradio", { name: "Gray" }),
-    ),
-  );
-  await user.keyboard("p");
-  await waitFor(() => expect(document.activeElement).toBe(purple));
-  await user.keyboard("{Enter}");
-  expect(purple.getAttribute("aria-checked")).toBe("true");
+    const emojiTrigger = screen.getByRole("button", {
+      name: "Choose project emoji",
+    });
+    expect(emojiTrigger.textContent).toBe("📁");
+    await user.click(emojiTrigger);
 
-  await user.keyboard("{ArrowLeft}");
-  await user.click(await screen.findByRole("menuitem", { name: "Done" }));
-  await waitFor(() => expect(document.activeElement).toBe(appearance));
-  await user.click(
-    await screen.findByRole("button", { name: "Create project" }),
-  );
-  await waitFor(() => expect(mock.close).toHaveBeenCalledOnce());
-  expect(mock.call).toHaveBeenCalledWith("save_project", {
-    projectId: null,
-    name: "Launch",
-    icon: "rocket",
-    color: "purple",
-    workspacePath: "/new/platform",
-    instructions: "",
-  });
+    const emojiSearch = await screen.findByRole("searchbox", {
+      name: "Search emojis",
+    });
+    await user.type(emojiSearch, "rocket");
+    const rocket = await screen.findByRole(
+      "gridcell",
+      { name: "Rocket" },
+      { timeout: 5000 },
+    );
+    await user.click(rocket);
+
+    await waitFor(() => expect(document.activeElement).toBe(emojiTrigger));
+    expect(emojiTrigger.textContent).toBe("🚀");
+
+    await user.click(
+      await screen.findByRole("button", { name: "Create project" }),
+    );
+    await waitFor(() => expect(mock.close).toHaveBeenCalledOnce());
+    expect(mock.call).toHaveBeenCalledWith("save_project", {
+      projectId: null,
+      name: "Launch",
+      icon: "🚀",
+      workspacePath: "/new/platform",
+      instructions: "",
+    });
+  } finally {
+    heightMock.mockRestore();
+  }
 });
 it("retains the selected workspace when the native chooser is cancelled", async () => {
   const user = userEvent.setup();
@@ -225,8 +215,7 @@ it("retains the selected workspace when the native chooser is cancelled", async 
   mount({
     id: "p",
     name: "Keep",
-    icon: "folder",
-    color: "gray",
+    icon: "📁",
     workspaceId: "recent",
   });
   await user.click(screen.getByRole("button", { name: "Choose workspace" }));
@@ -255,8 +244,7 @@ it("retains edits on failure and submits once while saving", async () => {
   mount({
     id: "p",
     name: "Before",
-    icon: "heart",
-    color: "pink",
+    icon: "❤️",
     workspaceId: "recent",
   });
   const name = screen.getByRole("textbox", { name: "Project name" });
@@ -284,8 +272,7 @@ it("accepts a browsed ordinary folder and saves edits to the existing ID", async
   mount({
     id: "p",
     name: "Notes",
-    icon: "book-open",
-    color: "teal",
+    icon: "📖",
     workspaceId: "older",
   });
   await user.click(screen.getByRole("button", { name: "Choose workspace" }));
@@ -299,8 +286,7 @@ it("accepts a browsed ordinary folder and saves edits to the existing ID", async
   expect(mock.call).toHaveBeenCalledWith("save_project", {
     projectId: "p",
     name: "Notes",
-    icon: "book-open",
-    color: "teal",
+    icon: "📖",
     workspacePath: "/local/notes",
     instructions: "",
   });

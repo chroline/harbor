@@ -46,7 +46,7 @@ impl Database {
         let version: u32 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 5 {
+        if version > 6 {
             return Err(
                 "This database was created by a newer Harbor version. Update Harbor to open it."
                     .into(),
@@ -77,6 +77,9 @@ impl Database {
             tx.pragma_update(None,"user_version",5).map_err(|e|e.to_string())?;
             tx.commit().map_err(|e|e.to_string())?;
         }
+        if version < 6 {
+            migrate_project_emojis(&mut c)?;
+        }
         Ok(Self(Mutex::new(c)))
     }
     pub fn save_project(
@@ -84,7 +87,6 @@ impl Database {
         project_id: Option<&str>,
         name: &str,
         icon: &str,
-        color: &str,
         path: &str,
     ) -> Result<Project, String> {
         use crate::workspaces::*;
@@ -92,9 +94,7 @@ impl Database {
         if name.is_empty() {
             return Err("Enter a project name".into());
         }
-        if !ICONS.contains(&icon) || !COLORS.contains(&color) {
-            return Err("Choose a supported project icon and color".into());
-        }
+        let icon = normalize_project_icon(icon)?;
         let path = canonical_folder(path)?;
         let mut c = self.0.lock().map_err(|e| e.to_string())?;
         let tx = c.transaction().map_err(|e| e.to_string())?;
@@ -138,8 +138,7 @@ impl Database {
             id: project_id,
             name: name.into(),
             workspace_id: workspace.id.clone(),
-            icon: icon.into(),
-            color: color.into(),
+            icon,
         };
         write_record(&tx, "workspace", &workspace.id, &workspace)?;
         write_record(&tx, "project", &project.id, &project)?;
@@ -505,6 +504,31 @@ fn migrate_workspaces(c: &mut Connection) -> Result<(), String> {
     tx.commit().map_err(|e| e.to_string())
 }
 
+fn migrate_project_emojis(c: &mut Connection) -> Result<(), String> {
+    use crate::workspaces::*;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    for mut p in read_values(&tx, "project")? {
+        let project_id = p["id"]
+            .as_str()
+            .ok_or("Project has no ID")?
+            .to_string();
+        if let Some(obj) = p.as_object_mut() {
+            obj.remove("color");
+        }
+        let icon = p["icon"].as_str().unwrap_or("");
+        let next = if let Some(emoji) = legacy_icon_to_emoji(icon) {
+            emoji.to_string()
+        } else {
+            normalize_project_icon(icon).unwrap_or_else(|_| DEFAULT_PROJECT_ICON.into())
+        };
+        p["icon"] = serde_json::json!(next);
+        write_record(&tx, "project", &project_id, &p)?;
+    }
+    tx.pragma_update(None, "user_version", 6)
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod workspace_tests {
     use super::*;
@@ -592,8 +616,7 @@ mod workspace_tests {
         let projects = db.list::<Project>("project").unwrap();
         assert_eq!(projects[0].id, "p1");
         assert_eq!(projects[0].name, "Legacy");
-        assert_eq!(projects[0].icon, "folder");
-        assert_eq!(projects[0].color, "gray");
+        assert_eq!(projects[0].icon, "📁");
         assert_eq!(projects[0].workspace_id, projects[1].workspace_id);
         assert_eq!(db.list::<Workspace>("workspace").unwrap().len(), 1);
         let saved: Value = db.get("session", "s").unwrap();
@@ -650,10 +673,10 @@ mod workspace_tests {
         let db = Database::open(&tmp.path().join("db.sqlite")).unwrap();
         let folder = tmp.path().to_str().unwrap();
         let one = db
-            .save_project(None, "One", "rocket", "purple", folder)
+            .save_project(None, "One", "🚀", folder)
             .unwrap();
         let two = db
-            .save_project(None, "One", "code", "blue", &format!("{folder}/."))
+            .save_project(None, "One", "💻", &format!("{folder}/."))
             .unwrap();
         assert_ne!(one.id, two.id);
         assert_eq!(one.workspace_id, two.workspace_id);
@@ -666,30 +689,59 @@ mod workspace_tests {
             .save_project(
                 Some(&one.id),
                 " Edited ",
-                "heart",
-                "pink",
+                "❤️",
                 other.to_str().unwrap(),
             )
             .unwrap();
         assert_eq!(edited.id, one.id);
         assert_eq!(edited.name, "Edited");
-        assert_eq!(edited.icon, "heart");
-        assert_eq!(edited.color, "pink");
+        assert_eq!(edited.icon, "❤️");
         assert_ne!(edited.workspace_id, one.workspace_id);
         assert_eq!(db.get::<Value>("session", "s").unwrap(), chat);
         assert!(db
-            .save_project(None, " ", "folder", "gray", folder)
+            .save_project(None, " ", "📁", folder)
             .is_err());
         assert!(db
-            .save_project(None, "Name", "invalid", "gray", folder)
+            .save_project(None, "Name", "invalid", folder)
             .is_err());
         assert!(db
-            .save_project(None, "Name", "folder", "gray", "/missing")
+            .save_project(None, "Name", "📁", "/missing")
             .is_err());
         assert!(db
-            .save_project(Some("unknown"), "Name", "folder", "gray", folder)
+            .save_project(Some("unknown"), "Name", "📁", folder)
             .is_err());
         assert_eq!(db.list::<Project>("project").unwrap().len(), 2);
+    }
+    #[test]
+    fn migration_v6_converts_legacy_icons_to_emojis_and_removes_colors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("v5.sqlite");
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("CREATE TABLE records(kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id)); PRAGMA user_version=5;").unwrap();
+        write_record(
+            &c,
+            "project",
+            "legacy",
+            &json!({"id":"legacy","name":"Launch","workspaceId":"w1","icon":"rocket","color":"purple","activeOrchestratorSessionId":null}),
+        )
+        .unwrap();
+        write_record(
+            &c,
+            "project",
+            "emoji",
+            &json!({"id":"emoji","name":"Notes","workspaceId":"w1","icon":"🧭","color":"teal","activeOrchestratorSessionId":null}),
+        )
+        .unwrap();
+        drop(c);
+        let db = Database::open(&path).unwrap();
+        let legacy: Project = db.get("project", "legacy").unwrap();
+        assert_eq!(legacy.icon, "🚀");
+        let legacy_raw: Value = db.get("project", "legacy").unwrap();
+        assert!(legacy_raw.get("color").is_none());
+        let emoji: Project = db.get("project", "emoji").unwrap();
+        assert_eq!(emoji.icon, "🧭");
+        let emoji_raw: Value = db.get("project", "emoji").unwrap();
+        assert!(emoji_raw.get("color").is_none());
     }
 }
 

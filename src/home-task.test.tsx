@@ -78,8 +78,7 @@ vi.mock("./lib/store", () => ({
         name: "Harbor",
         workspaceId: "workspace",
         activeOrchestratorSessionId: mocks.projectActiveId,
-        icon: "folder",
-        color: "gray",
+        icon: "📁",
       },
       ...mocks.extraProjects,
     ]);
@@ -279,8 +278,7 @@ it("keeps projects in their own sidebar group with their workspace association",
       name: "Release",
       workspaceId: "workspace",
       activeOrchestratorSessionId: null,
-      icon: "code",
-      color: "blue",
+      icon: "💻",
     },
   ];
   mocks.call.mockResolvedValue(session);
@@ -331,16 +329,14 @@ it("groups chats once by their saved workspace, independent of their project", (
       name: "Shared project",
       workspaceId: "workspace",
       activeOrchestratorSessionId: null,
-      icon: "folder",
-      color: "gray",
+      icon: "📁",
     },
     {
       id: "moved",
       name: "Moved project",
       workspaceId: "workspace",
       activeOrchestratorSessionId: null,
-      icon: "folder",
-      color: "gray",
+      icon: "📁",
     },
   ];
   mocks.extraWorkspaces = [
@@ -992,8 +988,7 @@ it("starts a newly created project using its saved instructions", async () => {
         instructions: "Oversee the release process",
         workspaceId: "workspace",
         activeOrchestratorSessionId: null,
-        icon: "folder",
-        color: "gray",
+        icon: "📁",
       };
       return mocks.addedProject;
     }
@@ -1052,8 +1047,7 @@ it("defaults projects and workspace chats to latest activity and lets chats be r
       name: "Second project",
       workspaceId: "workspace",
       activeOrchestratorSessionId: null,
-      icon: "folder",
-      color: "gray",
+      icon: "📁",
     },
   ];
   mocks.initialSessions = [
@@ -1445,7 +1439,7 @@ it("leaves a working project agent off the sidebar", () => {
 
 it("lists a shared workspace once regardless of its associated projects", () => {
   mocks.extraProjects = [{
-    id: "release", name: "Release", workspaceId: "workspace", icon: "code", color: "blue",
+    id: "release", name: "Release", workspaceId: "workspace", icon: "💻",
     activeOrchestratorSessionId: null,
   }];
   render(<App />);

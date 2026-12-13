@@ -1,6 +1,8 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import * as Popover from "@radix-ui/react-popover";
+import { motion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Folder, ChevronDown, Plus, Circle } from "@/lib/icons";
+import { Folder, ChevronDown, Plus } from "@/lib/icons";
 import {
   Dialog,
   DialogContent,
@@ -17,40 +19,25 @@ import {
   DropdownLabel,
   DropdownSeparator,
   DropdownEmpty,
-  DropdownSub,
-  DropdownSubTrigger,
-  DropdownSubContent,
 } from "./ui/dropdown";
+import {
+  EmojiPicker,
+  EmojiPickerContent,
+  EmojiPickerSearch,
+} from "./ui/emoji-picker";
 import { MenuItem } from "./ui/menu-item";
 import { InputGroup, InputField } from "./ui/input-group";
 import { Button } from "./ui/button";
 import { Banner, BannerDescription } from "./ui/banner";
-import { projectIcons, projectColors } from "./ProjectIcon";
+import { ProjectIcon, resolveProjectEmoji } from "./ProjectIcon";
+import { Elevated } from "@/lib/elevated";
+import { popupMotionClass } from "@/lib/popup";
+import { spring } from "@/lib/springs";
 import { SizeProvider } from "../lib/size-context";
-import type { IconComponent } from "../lib/icon-context";
 import type { Project } from "../lib/bindings/Project";
 import type { Workspace } from "../lib/bindings/Workspace";
 import { call, desktop } from "../lib/api";
 
-const label = (value: string) =>
-  value
-    .split("-")
-    .map((word) => word[0].toUpperCase() + word.slice(1))
-    .join(" ");
-const iconChoices = Object.entries(projectIcons).map(([value, icon]) => ({
-  value,
-  label: label(value),
-  icon,
-}));
-const colorChoices = projectColors.map((value) => {
-  const icon: IconComponent = (props) => (
-    <Circle
-      {...props}
-      className={`project-color-glyph project-color-${value} ${props.className ?? ""}`}
-    />
-  );
-  return { value, label: label(value), icon };
-});
 const modalType = {
   "--fs-title-compact": "1rem",
   "--lh-title-compact": "1.375rem",
@@ -78,20 +65,19 @@ export function ProjectDialog({
   );
   const [name, setName] = useState(project?.name ?? "");
   const [instructions, setInstructions] = useState(project?.instructions ?? "");
-  const [icon, setIcon] = useState(project?.icon ?? "folder");
-  const [color, setColor] = useState(project?.color ?? "gray");
+  const [icon, setIcon] = useState(() => resolveProjectEmoji(project?.icon));
   const [path, setPath] = useState(initialWorkspace?.path ?? "");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const workspaceTrigger = useRef<HTMLButtonElement>(null);
+  const emojiTrigger = useRef<HTMLButtonElement>(null);
   const nameField = useRef<HTMLDivElement>(null);
   const saving = useRef(false);
   const savedId = useRef(project?.id ?? null);
   const [error, setError] = useState("");
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const Icon = projectIcons[icon as keyof typeof projectIcons];
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const selected = workspaces.find((w) => w.path === path);
   const workspaceName =
     selected?.name ?? path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
@@ -132,7 +118,6 @@ export function ProjectDialog({
         projectId: savedId.current,
         name: name.trim(),
         icon,
-        color,
         workspacePath: path,
         instructions,
       });
@@ -180,92 +165,71 @@ export function ProjectDialog({
             </DialogHeader>
             <div className="flex flex-col gap-3">
               <div className="flex flex-col items-center gap-3 py-3">
-                <DropdownMenu
-                  open={appearanceOpen}
-                  onOpenChange={setAppearanceOpen}
+                <Popover.Root
+                  modal
+                  open={emojiOpen}
+                  onOpenChange={setEmojiOpen}
                 >
-                  <DropdownTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-10 w-10"
-                        aria-label="Choose project icon and color"
-                        disabled={busy}
+                  <Popover.Trigger asChild>
+                    <Button
+                      ref={emojiTrigger}
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-10 w-10"
+                      aria-label="Choose project emoji"
+                      disabled={busy}
+                    >
+                      <ProjectIcon project={{ icon }} size={28} />
+                    </Button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content
+                      asChild
+                      align="center"
+                      sideOffset={6}
+                      collisionPadding={12}
+                      aria-label="Project emoji picker"
+                      onCloseAutoFocus={(event) => {
+                        event.preventDefault();
+                        emojiTrigger.current?.focus();
+                      }}
+                    >
+                      <motion.div
+                        className={`z-50 outline-none ${popupMotionClass}`}
+                        initial={{
+                          opacity: 0,
+                          scale: 0.96,
+                          y: "var(--popup-enter-y)",
+                        }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        transition={spring.fast}
                       >
-                        <Icon
-                          className={`!h-7 !w-7 project-color-glyph project-color-${color}`}
-                        />
-                      </Button>
-                    }
-                  />
-                  <DropdownContent
-                    align="center"
-                    className="w-48 [--fs-body-compact:0.8125rem] [--lh-body-compact:1.125rem]"
-                  >
-                    <DropdownLabel>Project appearance</DropdownLabel>
-                    <DropdownSub>
-                      <DropdownSubTrigger
-                        index={0}
-                        label={`Icon · ${label(icon)}`}
-                        icon={Icon}
-                      />
-                      <DropdownSubContent
-                        className="w-48 [--fs-body-compact:0.8125rem] [--lh-body-compact:1.125rem]"
-                        checkedIndex={iconChoices.findIndex(
-                          (choice) => choice.value === icon,
-                        )}
-                      >
-                        {iconChoices.map((choice, index) => (
-                          <MenuItem
-                            key={choice.value}
-                            index={index}
-                            label={choice.label}
-                            icon={choice.icon}
-                            checked={icon === choice.value}
-                            closeOnClick={false}
-                            onSelect={() => setIcon(choice.value)}
-                          />
-                        ))}
-                      </DropdownSubContent>
-                    </DropdownSub>
-                    <DropdownSub>
-                      <DropdownSubTrigger
-                        index={1}
-                        label={`Color · ${label(color)}`}
-                        icon={
-                          colorChoices.find((choice) => choice.value === color)
-                            ?.icon
-                        }
-                      />
-                      <DropdownSubContent
-                        className="w-48 [--fs-body-compact:0.8125rem] [--lh-body-compact:1.125rem]"
-                        checkedIndex={colorChoices.findIndex(
-                          (choice) => choice.value === color,
-                        )}
-                      >
-                        {colorChoices.map((choice, index) => (
-                          <MenuItem
-                            key={choice.value}
-                            index={index}
-                            label={choice.label}
-                            icon={choice.icon}
-                            checked={color === choice.value}
-                            closeOnClick={false}
-                            onSelect={() => setColor(choice.value)}
-                          />
-                        ))}
-                      </DropdownSubContent>
-                    </DropdownSub>
-                    <DropdownSeparator />
-                    <MenuItem
-                      index={2}
-                      label="Done"
-                      onSelect={() => setAppearanceOpen(false)}
-                    />
-                  </DropdownContent>
-                </DropdownMenu>
+                        <Elevated
+                          offset={2}
+                          shadowLevel={3}
+                          className="overflow-hidden rounded-xl"
+                        >
+                          <EmojiPicker
+                            className="h-[20.5rem]"
+                            columns={8}
+                            onEmojiSelect={({ emoji }) => {
+                              setIcon(emoji);
+                              setEmojiOpen(false);
+                            }}
+                          >
+                            <EmojiPickerSearch
+                              autoFocus
+                              placeholder="Search emojis…"
+                              aria-label="Search emojis"
+                            />
+                            <EmojiPickerContent />
+                          </EmojiPicker>
+                        </Elevated>
+                      </motion.div>
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
                 <InputGroup
                   ref={nameField}
                   className="w-full max-w-[15rem]"

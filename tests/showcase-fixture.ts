@@ -8,15 +8,15 @@ export function populateShowcase(data: Bootstrap) {
       id: "navigation",
       name: "Workspace navigation",
       workspaceId: "harbor",
-      icon: "code",
-      color: "purple",
+      activeOrchestratorSessionId: null,
+      icon: "💻",
     },
     {
       id: "portfolio",
       name: "Portfolio refresh",
       workspaceId: "website",
-      icon: "globe",
-      color: "blue",
+      activeOrchestratorSessionId: null,
+      icon: "🌐",
     },
   ];
   data.workspaces = [

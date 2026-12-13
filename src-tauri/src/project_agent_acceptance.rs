@@ -181,8 +181,7 @@ async fn run(state: &Arc<AppState>, phase: &str) -> Result<Value, String> {
     let project = state.db.save_project(
         None,
         "Harbor-owned acceptance",
-        "folder",
-        "gray",
+        "📁",
         workspace.to_str().ok_or("Invalid workspace")?,
     )?;
     let root = crate::projects::create_project_orchestrator(
@@ -520,8 +519,7 @@ async fn image_forwarding(state: &Arc<AppState>) -> Result<Value, String> {
     let project = state.db.save_project(
         None,
         "Image forwarding acceptance",
-        "folder",
-        "gray",
+        "📁",
         workspace.to_str().unwrap(),
     )?;
     let root = crate::projects::create_project_orchestrator(

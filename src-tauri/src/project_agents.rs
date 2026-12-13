@@ -359,12 +359,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::Database::open(&dir.path().join("test.sqlite")).unwrap();
         let mut a = db
-            .save_project(None, "A", "folder", "gray", dir.path().to_str().unwrap())
+            .save_project(None, "A", "📁", dir.path().to_str().unwrap())
             .unwrap();
         a.active_orchestrator_session_id = Some("root".into());
         db.put("project", &a.id, &a).unwrap();
         let b = db
-            .save_project(None, "B", "folder", "gray", dir.path().to_str().unwrap())
+            .save_project(None, "B", "📁", dir.path().to_str().unwrap())
             .unwrap();
         for s in [
             session(&a, "root", None),

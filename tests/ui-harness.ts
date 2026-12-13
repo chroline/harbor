@@ -29,8 +29,7 @@ const data: Bootstrap = {
       id: "fixture-project",
       name: "UI test repository",
       workspaceId: "fixture-workspace",
-      icon: "rocket",
-      color: "purple",
+      icon: "🚀",
     },
   ],
   workspaces: [
@@ -288,7 +287,6 @@ mockIPC(
             (w) => w.path === args.workspacePath,
           )!.id,
           icon: args.icon,
-          color: args.color,
         };
         data.projects = [
           ...data.projects.filter((p) => p.id !== project.id),

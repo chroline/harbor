@@ -484,8 +484,7 @@ mod tests {
             .save_project(
                 None,
                 "Billing",
-                "folder",
-                "gray",
+                "📁",
                 folder.path().to_str().unwrap(),
             )
             .unwrap();
@@ -496,7 +495,7 @@ mod tests {
         let (folder, db, project) = setup();
         let cwd = folder.path().to_str().unwrap();
         let other = db
-            .save_project(None, "Onboarding", "folder", "gray", cwd)
+            .save_project(None, "Onboarding", "📁", cwd)
             .unwrap();
         assert_eq!(project.workspace_id, other.workspace_id);
         let first = initialize(cwd, &project).unwrap();
@@ -597,12 +596,12 @@ mod tests {
         session.status = "working".into();
         db.put("session", &session.id, &session).unwrap();
         assert!(db
-            .save_project(Some(&project.id), "Billing", "folder", "gray", path)
+            .save_project(Some(&project.id), "Billing", "📁", path)
             .is_err());
         session.status = "idle".into();
         db.put("session", &session.id, &session).unwrap();
         let moved = db
-            .save_project(Some(&project.id), "Billing", "folder", "gray", path)
+            .save_project(Some(&project.id), "Billing", "📁", path)
             .unwrap();
         assert!(moved.active_orchestrator_session_id.is_none());
         assert_eq!(
@@ -650,7 +649,7 @@ mod tests {
         assert!(ensure_idle(&db, &session).is_err());
         let mut project=project;project.active_orchestrator_session_id=Some(session.id.clone());db.put("project",&project.id,&project).unwrap();
         let destination=tempfile::tempdir().unwrap();
-        assert!(db.save_project(Some(&project.id), "Billing", "folder", "gray", destination.path().to_str().unwrap()).is_err());
+        assert!(db.save_project(Some(&project.id), "Billing", "📁", destination.path().to_str().unwrap()).is_err());
     }
     #[test]
     fn migration_preserves_history_and_is_repeatable() {
@@ -794,8 +793,7 @@ mod startup_tests {
             .save_project(
                 None,
                 "Billing",
-                "folder",
-                "gray",
+                "📁",
                 temp.path().to_str().unwrap(),
             )
             .unwrap();
@@ -805,8 +803,7 @@ mod startup_tests {
             .save_project(
                 Some(&project.id),
                 "Billing team",
-                "folder",
-                "blue",
+                "📁",
                 temp.path().to_str().unwrap(),
             )
             .unwrap();

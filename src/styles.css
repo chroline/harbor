@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./fluid-theme.css";
+@import "./noto-color-emoji.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -11,6 +12,7 @@
   --font-sans: var(--font-text);
   --font-mono: "Katagami Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-code: var(--font-mono);
+  --font-emoji: "Noto Color Emoji", sans-serif;
   --radius-xs: 0.125rem;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
@@ -4614,59 +4616,16 @@ html:not(.desktop) body {
 .composer-configuration-error > span {
   flex: 1 1 12.5rem;
 }
-/* Project identity is a small accent; the surrounding app surfaces stay neutral. */
-.project-color-gray {
-  --project-color: var(--muted-foreground);
-}
-.project-color-blue {
-  --project-color: #3479cf;
-}
-.project-color-green {
-  --project-color: #268347;
-}
-.project-color-teal {
-  --project-color: #16837e;
-}
-.project-color-purple {
-  --project-color: #8650c6;
-}
-.project-color-pink {
-  --project-color: #bf4582;
-}
-.project-color-orange {
-  --project-color: #b86b1f;
-}
-.project-color-red {
-  --project-color: #c64e4e;
-}
-.dark .project-color-blue {
-  --project-color: #79b5ff;
-}
-.dark .project-color-green {
-  --project-color: #7ecb91;
-}
-.dark .project-color-teal {
-  --project-color: #6bccc3;
-}
-.dark .project-color-purple {
-  --project-color: #bb96f0;
-}
-.dark .project-color-pink {
-  --project-color: #ed94c0;
-}
-.dark .project-color-orange {
-  --project-color: #eeb17c;
-}
-.dark .project-color-red {
-  --project-color: #f19292;
-}
-.project-icon {
+.project-emoji {
   display: inline-flex;
-  color: var(--project-color);
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-}
-.project-color-glyph {
-  color: var(--project-color);
+  font-family: var(--font-emoji);
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1;
+  user-select: none;
 }
 .workspace-unavailable {
   color: var(--muted-foreground);
