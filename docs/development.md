@@ -45,7 +45,9 @@ See [Tauri's macOS signing guide](https://v2.tauri.app/distribute/sign/macos/) f
 
 The same workflow builds once per push to `main`, using the final commit in the push. To build a preview on demand, run **macOS release** from `main` in GitHub Actions. After the installer passes the signing, notarization, and Worktrunk checks, the workflow publishes it as a GitHub pre-release.
 
-The workflow uses the next patch as a provisional version. If `main` lists `0.3.0`, workflow run 42 produces `0.3.1-preview.42.1` on its first attempt and `0.3.1-preview.42.2` on its second. Stable releases still get their version from the matching tag. The preview is named **Harbor** with a **PREVIEW** badge on its icon and uses a separate app data directory.
+The workflow uses the next patch as a provisional version. If `main` lists `0.3.0`, workflow run 42 produces `0.3.1-preview.42.1` on its first attempt and `0.3.1-preview.42.2` on its second. Stable releases still get their version from the matching tag. The preview is named **Harbor**, has a purple wave on its icon, and uses a separate app data directory.
+
+The packaged development build has a yellow wave. Run `node scripts/generate-build-icons.mjs` on macOS after changing the shared icon to refresh the production, preview and development icons.
 
 ## background rendering
 

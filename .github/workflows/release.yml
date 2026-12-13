@@ -98,6 +98,9 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain"
           rm "$certificate"
       - name: Build and notarize DMG
+        env:
+          # Run Finder layout on the macOS runner so the installer retains its background.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         shell: bash
         run: |
           set -euo pipefail
@@ -131,7 +134,7 @@ jobs:
             mv "${dmgs[0]}" "$asset"
             gh release create "$RELEASE_TAG" "$asset" --target "$GITHUB_SHA" \
               --prerelease --latest=false --title "Harbor ${RELEASE_TAG#v}" \
-              --notes "Apple silicon preview from commit $GITHUB_SHA. Look for the PREVIEW badge on the Harbor icon. The preview keeps its own app data."
+              --notes "Apple silicon preview from commit $GITHUB_SHA. The Harbor icon has a purple wave. The preview keeps its own app data."
           else
             gh release create "$RELEASE_TAG" "${dmgs[0]}" --draft --title "Harbor $RELEASE_TAG" --generate-notes --verify-tag
           fi

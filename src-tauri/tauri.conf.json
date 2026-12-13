@@ -47,6 +47,12 @@
       "icons/icon.icns"
     ],
     "macOS": {
+      "dmg": {
+        "background": "installer/delivery.png",
+        "windowSize": { "width": 768, "height": 544 },
+        "appPosition": { "x": 201, "y": 232 },
+        "applicationFolderPosition": { "x": 556, "y": 386 }
+      },
       "minimumSystemVersion": "12.0",
       "signingIdentity": "Harbor Local Development"
     }
