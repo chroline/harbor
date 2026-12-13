@@ -1068,8 +1068,8 @@ export default function App() {
             className="main-content"
             city={skylineCity(record(data.settings).skylineCity)}
             timeOfDay={skylineTimeOfDay(record(data.settings).skylineTimeOfDay)}
-            variant={view === "home" ? "home" : "chat"}
-            active={view === "home" || !!active}
+            variant={view === "home" || hiddenProjectView ? "home" : "chat"}
+            active={view === "home" || hiddenProjectView || !!active}
           >
             {projectsEnabled && startingProject ? (
               <div className="large-empty"><ThinkingIndicator label={`Starting ${startingProject.name}…`} /></div>
