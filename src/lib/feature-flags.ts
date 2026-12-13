@@ -4,3 +4,4 @@ const developmentFeaturesEnabled =
 
 export const chatSidebarEnabled = developmentFeaturesEnabled;
 export const sidebarPullRequestIconsEnabled = developmentFeaturesEnabled;
+export const projectsEnabled = developmentFeaturesEnabled;

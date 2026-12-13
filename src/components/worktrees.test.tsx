@@ -8,6 +8,15 @@ const mock = vi.hoisted(() => ({
   call: vi.fn(),
   refresh: vi.fn(),
   setError: vi.fn(),
+  projectsEnabled: true,
+  projects: [] as unknown[],
+  sessions: [] as unknown[],
+  archives: [] as unknown[],
+}));
+vi.mock("../lib/feature-flags", () => ({
+  get projectsEnabled() {
+    return mock.projectsEnabled;
+  },
 }));
 vi.mock("../lib/api", () => ({ call: mock.call }));
 vi.mock("../lib/store", () => ({
@@ -22,9 +31,9 @@ vi.mock("../lib/store", () => ({
           isGitRoot: true,
         },
       ],
-      projects: [],
-      sessions: [],
-      archives: [],
+      projects: mock.projects,
+      sessions: mock.sessions,
+      archives: mock.archives,
       worktrees: [],
     },
     refresh: mock.refresh,
@@ -49,7 +58,13 @@ beforeAll(() => {
   );
   Element.prototype.scrollIntoView = vi.fn();
 });
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mock.projectsEnabled = true;
+  mock.projects = [];
+  mock.sessions = [];
+  mock.archives = [];
+});
 afterEach(cleanup);
 
 it("distinguishes pending and failed loads from an empty workspace, and allows retry", async () => {
@@ -102,4 +117,103 @@ it("keeps previously loaded rows visible when refresh fails", async () => {
     "Previously loaded worktrees",
   );
   expect(screen.getByText("Main checkout")).toBeTruthy();
+});
+
+it("hides project worktree archives when projectsEnabled is false", async () => {
+  mock.projectsEnabled = false;
+  mock.call.mockResolvedValue([]);
+  mock.projects = [{ id: "proj-1", name: "Secret Project" }];
+  mock.sessions = [
+    {
+      id: "task-1",
+      title: "Regular archived task",
+      projectId: null,
+      cwd: "/repo",
+      archived: true,
+      isOrchestrator: false,
+      parentSessionId: null,
+    },
+    {
+      id: "orch-1",
+      title: "Secret Project Orchestrator",
+      projectId: "proj-1",
+      cwd: "/repo",
+      archived: true,
+      isOrchestrator: true,
+      parentSessionId: null,
+    },
+    {
+      id: "worker-1",
+      title: "Secret Project Worker",
+      projectId: null,
+      cwd: "/repo",
+      archived: true,
+      isOrchestrator: false,
+      parentSessionId: "orch-1",
+    },
+  ];
+  mock.archives = [
+    {
+      id: "arch-task",
+      sessionId: "task-1",
+      restored: false,
+      createdAt: Date.now(),
+      worktree: {
+        id: "wt-task",
+        projectId: null,
+        repo: "/repo",
+        path: "/repo/wt-task",
+        branch: "harbor/task-1",
+        owned: true,
+        state: "archived",
+      },
+    },
+    {
+      id: "arch-orch",
+      sessionId: "orch-1",
+      restored: false,
+      createdAt: Date.now(),
+      worktree: {
+        id: "wt-orch",
+        projectId: "proj-1",
+        repo: "/repo",
+        path: "/repo/wt-orch",
+        branch: "harbor/orch-1",
+        owned: true,
+        state: "archived",
+      },
+    },
+    {
+      id: "arch-worker",
+      sessionId: "worker-1",
+      restored: false,
+      createdAt: Date.now(),
+      worktree: {
+        id: "wt-worker",
+        projectId: null,
+        repo: "/repo",
+        path: "/repo/wt-worker",
+        branch: "harbor/worker-1",
+        owned: true,
+        state: "archived",
+      },
+    },
+  ];
+
+  const user = userEvent.setup();
+  render(<Worktrees onSession={vi.fn()} onNew={vi.fn()} />);
+  await user.click(screen.getByRole("tab", { name: "Archives" }));
+
+  expect(screen.getByText("Regular archived task")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Restore worktree harbor/task-1" }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Secret Project Orchestrator")).toBeNull();
+  expect(screen.queryByText("Secret Project Worker")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Restore worktree harbor/orch-1" }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Restore worktree harbor/worker-1" }),
+  ).toBeNull();
 });

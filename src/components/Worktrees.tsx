@@ -28,6 +28,7 @@ import {
 import { Button } from "./ui/button";
 import { useStore } from "../lib/store";
 import { call } from "../lib/api";
+import { projectsEnabled } from "../lib/feature-flags";
 import { array, record, str, elapsed } from "../lib/protocol";
 export function Worktrees({
   onSession,
@@ -92,12 +93,21 @@ export function Worktrees({
   const archivedChats = data.sessions.filter(
     (s) =>
       s.archived &&
+      (projectsEnabled || (!s.isOrchestrator && !s.parentSessionId)) &&
       !data.archives.some((a) => a.sessionId === s.id && !a.restored),
   );
-  const archives = data.archives.filter((a) => !a.restored);
+  const archives = data.archives.filter((a) => {
+    if (a.restored) return false;
+    if (projectsEnabled) return true;
+    if (a.worktree.projectId) return false;
+    const session = a.sessionId
+      ? data.sessions.find((s) => s.id === a.sessionId)
+      : undefined;
+    return !session || (!session.isOrchestrator && !session.parentSessionId);
+  });
   const archiveCount = archives.length + archivedChats.length;
   const projectLabel = (projectId: string | null, path: string) =>
-    data.projects.find((p) => p.id === projectId)?.name ??
+    (projectsEnabled ? data.projects.find((p) => p.id === projectId)?.name : undefined) ??
     path.split(/[\\/]/).filter(Boolean).at(-1) ??
     "Existing checkout";
   return (
@@ -165,7 +175,10 @@ export function Worktrees({
                     (t) => t.path === row.path && t.state === "active",
                   );
                   const chat = data.sessions.find(
-                    (s) => s.worktreeId === tree?.id && !s.archived,
+                    (s) =>
+                      s.worktreeId === tree?.id &&
+                      !s.archived &&
+                      (projectsEnabled || (!s.isOrchestrator && !s.parentSessionId)),
                   );
                   return (
                     <TableRow
