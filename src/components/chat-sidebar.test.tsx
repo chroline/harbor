@@ -247,6 +247,30 @@ it("names the section panel after its tab and walks Tab from the strip into the 
   fireEvent.keyDown(close, { key: "Tab" });
   expect(document.activeElement).toBe(agents);
 
+  // Focusing an unselected tab keeps reverse Tab through the add button on that tab.
+  const agentsTab = within(strip).getByRole("tab", { name: "Agents" });
+  changes.focus();
+  fireEvent.keyDown(changes, { key: "Tab" });
+  expect(document.activeElement).toBe(closeChanges);
+  fireEvent.keyDown(closeChanges, { key: "Tab" });
+  expect(document.activeElement).toBe(addTab);
+  fireEvent.keyDown(addTab, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(closeChanges);
+  fireEvent.keyDown(closeChanges, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(changes);
+  // Stepping forward past the add button to Close and reversing returns to the same tab.
+  fireEvent.keyDown(changes, { key: "Tab" });
+  fireEvent.keyDown(closeChanges, { key: "Tab" });
+  fireEvent.keyDown(addTab, { key: "Tab" });
+  expect(document.activeElement).toBe(close);
+  fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(addTab);
+  fireEvent.keyDown(addTab, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(closeChanges);
+  // Re-entering through the guard resets to the selected tab.
+  guard.focus();
+  expect(document.activeElement).toBe(agentsTab);
+
   // Closing a focused tab restores focus to the next remaining tab, and then
   // to the add button when the last tab closes.
   const closeAgents = within(strip).getByRole("button", { name: "Close Agents" });

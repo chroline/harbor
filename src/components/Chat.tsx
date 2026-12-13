@@ -300,19 +300,35 @@ export function Chat({
   const sidebarPanel = useRef<HTMLDivElement>(null);
   const sidebarToggleButton = useRef<HTMLButtonElement>(null);
   const leavingSidebar = useRef(false);
+  const sidebarStripTab = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    sidebarStripTab.current = null;
+  }, [section]);
+  const sidebarTabFor = (node: HTMLElement | null | undefined): HTMLElement | null => {
+    const chrome = sidebarChrome.current;
+    if (!chrome || !node || !chrome.contains(node)) return null;
+    return (
+      node.closest<HTMLElement>('[role="tab"]') ??
+      node.closest(".task-tab-item")?.querySelector<HTMLElement>('[role="tab"]') ??
+      null
+    );
+  };
   const sidebarStripStops = (focused?: HTMLElement | null): HTMLElement[] => {
     const chrome = sidebarChrome.current;
     if (!chrome) return [];
     const stops: HTMLElement[] = [];
-    const focusedTab =
-      focused && chrome.contains(focused)
-        ? focused.closest<HTMLElement>('[role="tab"]') ??
-          focused
-            .closest(".task-tab-item")
-            ?.querySelector<HTMLElement>('[role="tab"]')
+    const focusedTab = sidebarTabFor(focused);
+    if (focusedTab) sidebarStripTab.current = focusedTab;
+    const rememberedTab =
+      focused &&
+      chrome.contains(focused) &&
+      sidebarStripTab.current &&
+      chrome.contains(sidebarStripTab.current)
+        ? sidebarStripTab.current
         : null;
     const activeTabEl =
       focusedTab ??
+      rememberedTab ??
       chrome.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     if (activeTabEl) {
       stops.push(activeTabEl);
@@ -326,6 +342,7 @@ export function Chat({
     return stops;
   };
   const focusSidebarTab = () => {
+    sidebarStripTab.current = null;
     sidebarStripStops()[0]?.focus();
   };
   const focusSidebarStripEnd = () => {
@@ -361,6 +378,7 @@ export function Chat({
   // Transcript rows are memoized; cards call the latest opener through this.
   const openWorkerTabRef = useRef<(id: string) => void>(() => {});
   const openSectionTab = (next: SidebarSection) => {
+    sidebarStripTab.current = null;
     setOpenSections((tabs) => (tabs.includes(next) ? tabs : [...tabs, next]));
     setSection(next);
   };
@@ -1384,6 +1402,14 @@ export function Chat({
       className="sidebar-chrome"
       inert={review ? undefined : true}
       aria-hidden={review ? undefined : true}
+      onFocus={
+        sidebarStripped
+          ? (event) => {
+              const tab = sidebarTabFor(event.target as HTMLElement | null);
+              if (tab) sidebarStripTab.current = tab;
+            }
+          : undefined
+      }
       onKeyDown={
         sidebarStripped
           ? (event) => {
