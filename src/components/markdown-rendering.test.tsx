@@ -117,7 +117,11 @@ it("opens relative working-directory file, image, and line-number links without 
 });
 
 it("keeps unsafe link protocols stripped", () => {
-  render(<RichText text="[Bad](javascript:alert(1))" />);
-  const link = screen.getByText("Bad").closest("a");
-  expect(link?.getAttribute("href")).toBe("");
+  render(
+    <RichText text="[Bad](javascript:alert(1)) and [Remote](file://evil.com/share/doc.txt)" />,
+  );
+  expect(screen.getByText("Bad").closest("a")?.getAttribute("href")).toBe("");
+  expect(screen.getByText("Remote").closest("a")?.getAttribute("href")).toBe(
+    "",
+  );
 });

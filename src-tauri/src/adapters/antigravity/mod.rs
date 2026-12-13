@@ -161,6 +161,38 @@ mod tests {
                     message_images::resolve(&workspace, Some(&brain), escape.to_str().unwrap())
                         .is_err()
                 );
+                // A symlinked parent directory (e.g. ~/.gemini -> external drive) still works.
+                let linked_home = home.join("linked-home");
+                std::fs::create_dir_all(&linked_home).unwrap();
+                std::os::unix::fs::symlink(home.join(".gemini"), linked_home.join(".gemini"))
+                    .unwrap();
+                let linked_brain = brain_dir(&linked_home, sid).unwrap();
+                assert_eq!(
+                    message_images::resolve(&workspace, Some(&linked_brain), shot.to_str().unwrap())
+                        .unwrap(),
+                    shot
+                );
+                // A symlinked session leaf directory is skipped without blocking temp screenshots.
+                let temp = tempfile::tempdir().unwrap();
+                let temp_shot = temp.path().join("temp.png");
+                std::fs::write(&temp_shot, b"\x89PNG\r\n\x1a\n").unwrap();
+                let linked_session = home.join("symlinked-session");
+                std::os::unix::fs::symlink(&other, &linked_session).unwrap();
+                assert!(message_images::resolve(
+                    &workspace,
+                    Some(&linked_session),
+                    other_shot.to_str().unwrap()
+                )
+                .is_err());
+                assert_eq!(
+                    message_images::resolve(
+                        &workspace,
+                        Some(&linked_session),
+                        temp_shot.to_str().unwrap()
+                    )
+                    .unwrap(),
+                    temp_shot.canonicalize().unwrap()
+                );
             }
         });
         std::fs::remove_dir_all(&root_dir).ok();

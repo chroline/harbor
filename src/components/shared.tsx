@@ -34,7 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from "./ui/table";
-import { MessageImage, MessageImageContext, localFilePath } from "./MessageImage";
+import { MessageImage, MessageImageContext, fileUrlToPath, localFilePath } from "./MessageImage";
 import type { RootContent } from "hast";
 import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
@@ -218,7 +218,7 @@ function streamed(
 
 function markdownUrlTransform(url: string): string {
   if (
-    /^file:/i.test(url) ||
+    fileUrlToPath(url) ||
     /^[^/:?#]+\.[a-z0-9]+:\d+(?:[:-]\d+)?$/i.test(url)
   )
     return url;
@@ -231,9 +231,9 @@ export function ChatLink({ href, children }: { href?: string; children: ReactNod
   const localPath = href ? localFilePath(href) : undefined;
   const link = (
     <a href={href} target="_blank" rel="noreferrer" onClick={(event) => {
-      if (href && localPath) {
+      if (href && (localPath || /^file:/i.test(href))) {
         event.preventDefault();
-        if (!imageContext) return;
+        if (!imageContext || !localPath) return;
         void call("open_message_file", {
           ...imageContext,
           source: localPath,

@@ -1874,9 +1874,34 @@ fn open_system_file(path: &Path) -> bool {
         .is_some_and(|ext| {
             matches!(
                 ext.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "pdf" | "mp4" | "mov" | "webm"
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "pdf" | "mp4" | "mov" | "webm"
             )
         })
+}
+
+fn resolve_openable_file(
+    cwd: &Path,
+    session_dir: Option<&Path>,
+    source: &str,
+) -> Result<(PathBuf, bool), String> {
+    let in_conversation = |candidate: &str| {
+        message_images::resolve_in_conversation(cwd, session_dir, candidate)
+            .filter(|path| path.is_file())
+            .map(|path| (path, false))
+    };
+    if let Some(found) = in_conversation(source)
+        .or_else(|| strip_line_suffix(source).and_then(in_conversation))
+    {
+        return Ok(found);
+    }
+    // Outside the workspace and session folder, only verified raster screenshots
+    // under temp directories may be opened — never arbitrary temp files or scripts.
+    if let Some(path) = message_images::resolve_temp_file(source)
+        .filter(|path| message_images::is_supported_image(path))
+    {
+        return Ok((path, true));
+    }
+    Err("File is missing or outside this conversation".into())
 }
 
 fn strip_line_suffix(source: &str) -> Option<&str> {
@@ -1928,25 +1953,14 @@ async fn open_message_file(
     let settings: Value = state.db.get("settings", "app").unwrap_or(json!({}));
     let editor = settings["editor"].as_str().unwrap_or("code").to_owned();
     tokio::task::spawn_blocking(move || {
-        let cwd = Path::new(&session.cwd);
-        let path = message_images::resolve(cwd, session_dir.as_deref(), &source)
-            .or_else(|err| match strip_line_suffix(&source) {
-                Some(stripped) => message_images::resolve(cwd, session_dir.as_deref(), stripped),
-                None => Err(err),
-            })
-            .map_err(|_| "File is missing or outside this conversation".to_string())?;
-        if !path.is_file() {
-            return Err("File is missing or outside this conversation".into());
-        }
-        let open_default = || {
+        let (path, is_temp_image) =
+            resolve_openable_file(Path::new(&session.cwd), session_dir.as_deref(), &source)?;
+        if is_temp_image || open_system_file(&path) {
             app.opener()
                 .open_path(path.to_string_lossy().as_ref(), None::<&str>)
                 .map_err(|e| e.to_string())
-        };
-        if open_system_file(&path) {
-            open_default()
         } else {
-            editors::open(&editor, &path).or_else(|_| open_default())
+            editors::open(&editor, &path)
         }
     })
     .await
@@ -2676,5 +2690,43 @@ mod freeform_tests {
         assert_eq!(strip_line_suffix("src/Chat.tsx:10-20"), Some("src/Chat.tsx"));
         assert_eq!(strip_line_suffix("image.png"), None);
         assert_eq!(strip_line_suffix("dir/file-1.png"), None);
+    }
+
+    #[test]
+    fn openable_files_restrict_temp_paths_to_verified_images() {
+        let root_dir = std::env::current_dir()
+            .unwrap()
+            .join(format!(".harbor-openable-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root_dir).unwrap();
+        let workspace = root_dir.canonicalize().unwrap();
+        let code = workspace.join("notes.md");
+        std::fs::write(&code, "# Notes\n").unwrap();
+
+        let temp = tempfile::tempdir().unwrap();
+        let temp_png = temp.path().join("shot.png");
+        let temp_script = temp.path().join("run.sh");
+        let temp_fake_png = temp.path().join("fake.png");
+        std::fs::write(&temp_png, b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(&temp_script, b"#!/bin/sh\necho hi\n").unwrap();
+        std::fs::write(&temp_fake_png, b"#!/bin/sh\necho nope\n").unwrap();
+
+        let result = std::panic::catch_unwind(|| {
+            assert_eq!(
+                resolve_openable_file(&workspace, None, "notes.md:10").unwrap(),
+                (code.clone(), false)
+            );
+            assert_eq!(
+                resolve_openable_file(&workspace, None, temp_png.to_str().unwrap()).unwrap(),
+                (temp_png.canonicalize().unwrap(), true)
+            );
+            assert!(
+                resolve_openable_file(&workspace, None, temp_script.to_str().unwrap()).is_err()
+            );
+            assert!(
+                resolve_openable_file(&workspace, None, temp_fake_png.to_str().unwrap()).is_err()
+            );
+        });
+        std::fs::remove_dir_all(&root_dir).ok();
+        result.unwrap();
     }
 }
