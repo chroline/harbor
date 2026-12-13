@@ -1828,6 +1828,23 @@ async fn get_review(
         .await
         .map_err(|e| e.to_string())?
 }
+fn session_file_dir(session: &SessionRecord, child_id: Option<&str>) -> Option<PathBuf> {
+    let native_id = child_id
+        .or(session.native_session_id.as_deref())
+        .or(session.acp_session_id.as_deref());
+    let home = std::env::var_os("HOME")?;
+    if session.provider_id == "grok" {
+        native_id.and_then(|id| {
+            adapters::grok_build::plan::plan_path(Path::new(&home), Path::new(&session.cwd), id)
+                .and_then(|plan| plan.parent().map(|p| p.join("images")))
+        })
+    } else if session.provider_id == "antigravity" {
+        native_id.and_then(|id| adapters::antigravity::brain_dir(Path::new(&home), id))
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 async fn read_message_image(
     state: tauri::State<'_, Arc<AppState>>,
@@ -1839,12 +1856,7 @@ async fn read_message_image(
     if let Some(child) = &child_id {
         let _: SubagentRecord = state.db.get("subagent", &worker_key(&session_id, child))?;
     }
-    let native_id = child_id.as_deref().or(session.native_session_id.as_deref()).or(session.acp_session_id.as_deref());
-    let images = if session.provider_id == "grok" {
-        std::env::var_os("HOME").and_then(|home| native_id.and_then(|id|
-            adapters::grok_build::plan::plan_path(Path::new(&home), Path::new(&session.cwd), id)
-                .and_then(|plan| plan.parent().map(|p| p.join("images")))))
-    } else { None };
+    let images = session_file_dir(&session, child_id.as_deref());
     let attachment_root = state.data.join("attachments");
     tokio::task::spawn_blocking(move || {
         let path = if let Some(relative) = source.strip_prefix("harbor-attachment:") {
@@ -1854,6 +1866,105 @@ async fn read_message_image(
         };
         message_images::read(&path)
     }).await.map_err(|e| e.to_string())?
+}
+
+fn open_system_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "pdf" | "mp4" | "mov" | "webm"
+            )
+        })
+}
+
+fn resolve_openable_file(
+    cwd: &Path,
+    session_dir: Option<&Path>,
+    source: &str,
+) -> Result<(PathBuf, bool), String> {
+    let in_conversation = |candidate: &str| {
+        message_images::resolve_in_conversation(cwd, session_dir, candidate)
+            .filter(|path| path.is_file())
+            .map(|path| (path, false))
+    };
+    if let Some(found) = in_conversation(source)
+        .or_else(|| strip_line_suffix(source).and_then(in_conversation))
+    {
+        return Ok(found);
+    }
+    // Outside the workspace and session folder, only verified raster screenshots
+    // under temp directories may be opened — never arbitrary temp files or scripts.
+    if let Some(path) = message_images::resolve_temp_file(source)
+        .filter(|path| message_images::is_supported_image(path))
+    {
+        return Ok((path, true));
+    }
+    Err("File is missing or outside this conversation".into())
+}
+
+fn strip_line_suffix(source: &str) -> Option<&str> {
+    let bytes = source.as_bytes();
+    let mut end = bytes.len();
+    for _ in 0..2 {
+        let sep = bytes[..end].iter().rposition(|&b| b == b':' || b == b'-')?;
+        let tail = &bytes[sep + 1..end];
+        if tail.is_empty() || !tail.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        if bytes[sep] == b':' {
+            let prefix = &source[..sep];
+            if prefix.is_empty() {
+                return None;
+            }
+            // Check for another `:line` before `:col` (e.g. `file.ts:10:5`).
+            if let Some(earlier) = strip_single_colon_line(prefix) {
+                return Some(earlier);
+            }
+            return Some(prefix);
+        }
+        // Found `-end`, keep scanning backwards for `:start`.
+        end = sep;
+    }
+    None
+}
+
+fn strip_single_colon_line(source: &str) -> Option<&str> {
+    let sep = source.rfind(':')?;
+    let tail = &source.as_bytes()[sep + 1..];
+    (!tail.is_empty() && tail.iter().all(u8::is_ascii_digit) && sep > 0).then_some(&source[..sep])
+}
+
+#[tauri::command]
+async fn open_message_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    session_id: String,
+    child_id: Option<String>,
+    source: String,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let session: SessionRecord = state.db.get("session", &session_id)?;
+    if let Some(child) = &child_id {
+        let _: SubagentRecord = state.db.get("subagent", &worker_key(&session_id, child))?;
+    }
+    let session_dir = session_file_dir(&session, child_id.as_deref());
+    let settings: Value = state.db.get("settings", "app").unwrap_or(json!({}));
+    let editor = settings["editor"].as_str().unwrap_or("code").to_owned();
+    tokio::task::spawn_blocking(move || {
+        let (path, is_temp_image) =
+            resolve_openable_file(Path::new(&session.cwd), session_dir.as_deref(), &source)?;
+        if is_temp_image || open_system_file(&path) {
+            app.opener()
+                .open_path(path.to_string_lossy().as_ref(), None::<&str>)
+                .map_err(|e| e.to_string())
+        } else {
+            editors::open(&editor, &path)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn read_file(
@@ -2382,6 +2493,7 @@ pub fn run() {
             get_review,
             read_file,
             read_message_image,
+            open_message_file,
             open_in_editor,
             enter_terminal,
             tab_windows::list_detached_tabs,
@@ -2570,5 +2682,51 @@ mod freeform_tests {
         .await
         .unwrap();
         assert_ne!(cwd, other);
+    }
+    #[test]
+    fn strips_colon_line_and_range_suffixes_without_touching_plain_paths() {
+        assert_eq!(strip_line_suffix("notes.md:10"), Some("notes.md"));
+        assert_eq!(strip_line_suffix("src/Chat.tsx:42:5"), Some("src/Chat.tsx"));
+        assert_eq!(strip_line_suffix("src/Chat.tsx:10-20"), Some("src/Chat.tsx"));
+        assert_eq!(strip_line_suffix("image.png"), None);
+        assert_eq!(strip_line_suffix("dir/file-1.png"), None);
+    }
+
+    #[test]
+    fn openable_files_restrict_temp_paths_to_verified_images() {
+        let root_dir = std::env::current_dir()
+            .unwrap()
+            .join(format!(".harbor-openable-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root_dir).unwrap();
+        let workspace = root_dir.canonicalize().unwrap();
+        let code = workspace.join("notes.md");
+        std::fs::write(&code, "# Notes\n").unwrap();
+
+        let temp = tempfile::tempdir().unwrap();
+        let temp_png = temp.path().join("shot.png");
+        let temp_script = temp.path().join("run.sh");
+        let temp_fake_png = temp.path().join("fake.png");
+        std::fs::write(&temp_png, b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(&temp_script, b"#!/bin/sh\necho hi\n").unwrap();
+        std::fs::write(&temp_fake_png, b"#!/bin/sh\necho nope\n").unwrap();
+
+        let result = std::panic::catch_unwind(|| {
+            assert_eq!(
+                resolve_openable_file(&workspace, None, "notes.md:10").unwrap(),
+                (code.clone(), false)
+            );
+            assert_eq!(
+                resolve_openable_file(&workspace, None, temp_png.to_str().unwrap()).unwrap(),
+                (temp_png.canonicalize().unwrap(), true)
+            );
+            assert!(
+                resolve_openable_file(&workspace, None, temp_script.to_str().unwrap()).is_err()
+            );
+            assert!(
+                resolve_openable_file(&workspace, None, temp_fake_png.to_str().unwrap()).is_err()
+            );
+        });
+        std::fs::remove_dir_all(&root_dir).ok();
+        result.unwrap();
     }
 }

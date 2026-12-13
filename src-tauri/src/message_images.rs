@@ -13,54 +13,71 @@ pub fn resolve(
     session_images: Option<&Path>,
     source: &str,
 ) -> Result<PathBuf, String> {
+    if let Some(path) = resolve_in_conversation(workspace, session_images, source) {
+        return Ok(path);
+    }
+    if let Some(path) = resolve_temp_file(source) {
+        return Ok(path);
+    }
+    Err("Image is missing or outside this conversation".into())
+}
+
+/// Resolve a file strictly within the workspace or this session's artifact directory.
+pub fn resolve_in_conversation(
+    workspace: &Path,
+    session_images: Option<&Path>,
+    source: &str,
+) -> Option<PathBuf> {
     let requested = Path::new(source);
-    let workspace = workspace.canonicalize().map_err(|e| e.to_string())?;
+    let workspace = workspace.canonicalize().ok()?;
     if let Ok(path) = workspace.join(requested).canonicalize() {
         if path.starts_with(&workspace) {
-            return Ok(path);
+            return Some(path);
         }
     }
-    if let Some(images) = session_images {
-        if let Some(path) = resolve_session_image(images, requested)? {
-            return Ok(path);
-        }
-    }
+    session_images.and_then(|images| resolve_session_image(images, &workspace, requested))
+}
+
+/// Resolve an absolute file under the OS temporary directories.
+pub fn resolve_temp_file(source: &str) -> Option<PathBuf> {
+    let requested = Path::new(source);
     // Agents capture screenshots to /tmp instead of the project. Canonicalize
     // first so a temp symlink cannot point at a file outside that directory.
     if requested.is_absolute() {
         if let Ok(path) = requested.canonicalize() {
             if path.is_file() && temporary_roots().iter().any(|root| path.starts_with(root)) {
-                return Ok(path);
+                return Some(path);
             }
         }
     }
-    Err("Image is missing or outside this conversation".into())
+    None
 }
 
-fn resolve_session_image(images: &Path, requested: &Path) -> Result<Option<PathBuf>, String> {
-    // Relative provider references are explicitly namespaced as images/.
+fn resolve_session_image(
+    images: &Path,
+    workspace: &Path,
+    requested: &Path,
+) -> Option<PathBuf> {
+    // Do not follow a provider's images-directory symlink outside its session.
+    if std::fs::symlink_metadata(images)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(true)
+    {
+        return None;
+    }
+    // Relative provider references are explicitly namespaced as images/,
+    // or may traverse from workspace to this session's artifact directory.
     let relative = requested.strip_prefix("images").ok();
     let candidate = if requested.is_absolute() {
         requested.to_path_buf()
+    } else if let Some(relative) = relative {
+        images.join(relative)
     } else {
-        match relative {
-            Some(relative) => images.join(relative),
-            None => return Ok(None),
-        }
+        workspace.join(requested)
     };
-    let root = match images.canonicalize() {
-        Ok(root) => root,
-        Err(_) => return Ok(None),
-    };
-    // Do not follow a provider's images-directory symlink outside its session.
-    if root != images {
-        return Err("Image directory is outside this conversation".into());
-    }
-    let path = match candidate.canonicalize() {
-        Ok(path) => path,
-        Err(_) => return Ok(None),
-    };
-    Ok(path.starts_with(&root).then_some(path))
+    let root = images.canonicalize().ok()?;
+    let path = candidate.canonicalize().ok()?;
+    (path.is_file() && path.starts_with(&root)).then_some(path)
 }
 
 fn temporary_roots() -> Vec<PathBuf> {
@@ -81,6 +98,29 @@ fn temporary_roots() -> Vec<PathBuf> {
     roots
 }
 
+fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Check file header bytes to verify a file is one of Harbor's supported raster image formats.
+pub fn is_supported_image(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = Vec::with_capacity(12);
+    file.take(12).read_to_end(&mut header).is_ok() && image_mime(&header).is_some()
+}
+
 pub fn read(path: &Path) -> Result<String, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
@@ -90,17 +130,7 @@ pub fn read(path: &Path) -> Result<String, String> {
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err("Image preview is limited to 10 MiB".into());
     }
-    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        "image/webp"
-    } else {
-        return Err("Unsupported image format".into());
-    };
+    let mime = image_mime(&bytes).ok_or("Unsupported image format")?;
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 

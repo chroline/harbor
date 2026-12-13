@@ -3,6 +3,7 @@ import {
   resultText,
   toolActivityKind,
   toolActivityLabel,
+  toolFileChanges,
   toolPresentation,
 } from "./tool-presentation";
 import type { Tool } from "./protocol";
@@ -378,4 +379,131 @@ it("normalizes Google Antigravity tool inputs and write_file activity kinds", ()
       }),
     ),
   ).toBe("Ran echo hello");
+});
+
+it("formats Google Antigravity file reads, writes, edits, and image reads like Codex", () => {
+  const textRead = tool({
+    name: "read_file",
+    kind: "read",
+    status: "completed",
+    title: "File ../../../repo/src/hello.ts",
+    locations: [{ path: "/repo/src/hello.ts" }],
+    rawInput: { Path: "/repo/src/hello.ts", StartLine: 2, EndLine: 3 },
+    content: [content("Showing lines 2-3 of 4\n2: line two\n3: line three")],
+  });
+  expect(toolPresentation(textRead)).toMatchObject({
+    title: "Read hello.ts",
+    path: "/repo/src/hello.ts",
+    start: 2,
+    location: "/repo/src/hello.ts:2–3",
+    parameters: {},
+    imageSource: undefined,
+  });
+  expect(toolActivityLabel({ ...textRead, status: "in_progress" })).toBe(
+    "Reading hello.ts",
+  );
+  expect(toolActivityLabel(textRead)).toBe("Read hello.ts");
+
+  const skillRead = tool({
+    name: "read_file",
+    kind: "read",
+    status: "completed",
+    title: "File ../../../.agents/skills/github-cli/SKILL.md",
+    locations: [{ path: "/home/example/.agents/skills/github-cli/SKILL.md" }],
+    rawInput: { Path: "/home/example/.agents/skills/github-cli/SKILL.md" },
+  });
+  expect(toolActivityKind(skillRead)).toBe("skill");
+  expect(toolActivityLabel(skillRead)).toBe("Read github-cli/SKILL.md");
+
+  const imageRead = tool({
+    name: "read_file",
+    kind: "read",
+    status: "completed",
+    title:
+      "File ../../../.gemini/antigravity-cli/brain/session-1/scratch/shots/before-dark-01-changes.png",
+    locations: [
+      {
+        path: "/Users/example/.gemini/antigravity-cli/brain/session-1/scratch/shots/before-dark-01-changes.png",
+      },
+    ],
+    rawInput: {
+      Path: "/Users/example/.gemini/antigravity-cli/brain/session-1/scratch/shots/before-dark-01-changes.png",
+    },
+    rawOutput: "Showing binary file of type image/png",
+    content: [content("Showing binary file of type image/png")],
+  });
+  expect(toolPresentation(imageRead)).toMatchObject({
+    title: "Read before-dark-01-changes.png",
+    imageSource:
+      "/Users/example/.gemini/antigravity-cli/brain/session-1/scratch/shots/before-dark-01-changes.png",
+    output: [],
+    parameters: {},
+  });
+  expect(toolActivityLabel(imageRead)).toBe("Read before-dark-01-changes.png");
+
+  const pdfRead = tool({
+    name: "read_file",
+    kind: "read",
+    status: "completed",
+    title: "File ../../../docs/spec.pdf",
+    rawInput: { Path: "/repo/docs/spec.pdf" },
+    content: [content("Showing binary file of type application/pdf")],
+  });
+  expect(toolPresentation(pdfRead).imageSource).toBeUndefined();
+  expect(toolPresentation(pdfRead).output).toEqual([
+    "Showing binary file of type application/pdf",
+  ]);
+
+  const created = tool({
+    name: "write_file",
+    kind: "edit",
+    status: "completed",
+    title: "File ../../../repo/created.txt",
+    locations: [{ path: "/repo/created.txt" }],
+    rawInput: { Path: "/repo/created.txt", Content: "alpha\nbeta\n" },
+    rawOutput: {},
+    content: [
+      { type: "diff", path: "/repo/created.txt", newText: "alpha\nbeta\n" },
+    ],
+  });
+  expect(toolActivityKind(created)).toBe("write");
+  expect(toolActivityLabel({ ...created, status: "in_progress" })).toBe(
+    "Writing created.txt",
+  );
+  expect(toolActivityLabel(created)).toBe("Wrote created.txt");
+  expect(toolFileChanges(created)).toEqual([
+    {
+      type: "diff",
+      path: "/repo/created.txt",
+      oldText: null,
+      newText: "alpha\nbeta\n",
+    },
+  ]);
+
+  const edited = tool({
+    name: "edit_file",
+    kind: "edit",
+    status: "completed",
+    title: "File ../../../repo/hello.txt",
+    locations: [{ path: "/repo/hello.txt" }],
+    rawInput: {
+      Path: "/repo/hello.txt",
+      Target: "line two",
+      Replacement: "line TWO",
+    },
+    rawOutput: {},
+    content: [
+      {
+        type: "diff",
+        path: "/repo/hello.txt",
+        oldText: "line one\nline two\n",
+        newText: "line one\nline TWO\n",
+      },
+    ],
+  });
+  expect(toolActivityKind(edited)).toBe("edit");
+  expect(toolActivityLabel({ ...edited, status: "in_progress" })).toBe(
+    "Editing hello.txt",
+  );
+  expect(toolActivityLabel(edited)).toBe("Edited hello.txt");
 });

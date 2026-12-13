@@ -10,6 +10,7 @@ vi.mock("react-markdown", () => ({
     parse(children);
     return <p>{children}</p>;
   },
+  defaultUrlTransform: (url: string) => url,
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
