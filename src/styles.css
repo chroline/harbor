@@ -1443,24 +1443,55 @@ a {
   padding: 0.375rem 0.25rem;
   min-width: 0;
   flex: 0 1 auto;
-}
-.task-tab-list:is([style*="--task-tabs-overflow"]):not(
-    [style*="--task-tabs-overflow: 0px"]
-  ) {
-  /* Ease the clipped edge away as the last tab scrolls fully into view. */
-  --task-tabs-fade-size: min(
+  --task-tabs-fade-start: min(
+    var(--task-tabs-fade-max, 3rem),
+    var(--task-tabs-overflow-start, 0px),
+    50%
+  );
+  --task-tabs-fade-end: min(
     var(--task-tabs-fade-max, 3rem),
     var(--task-tabs-overflow, 0px),
     50%
   );
+}
+/* Ease clipped tab edges away as either end scrolls into view. */
+.task-tab-list[data-overflow-start="true"]:not([data-overflow-end="true"]) {
   -webkit-mask-image: linear-gradient(
     to right,
-    #000 calc(100% - var(--task-tabs-fade-size)),
+    transparent 0,
+    #000 var(--task-tabs-fade-start)
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--task-tabs-fade-start)
+  );
+}
+.task-tab-list[data-overflow-end="true"]:not([data-overflow-start="true"]) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - var(--task-tabs-fade-end)),
     transparent 100%
   );
   mask-image: linear-gradient(
     to right,
-    #000 calc(100% - var(--task-tabs-fade-size)),
+    #000 calc(100% - var(--task-tabs-fade-end)),
+    transparent 100%
+  );
+}
+.task-tab-list[data-overflow-start="true"][data-overflow-end="true"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--task-tabs-fade-start),
+    #000 calc(100% - var(--task-tabs-fade-end)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--task-tabs-fade-start),
+    #000 calc(100% - var(--task-tabs-fade-end)),
     transparent 100%
   );
 }
@@ -2140,8 +2171,8 @@ html.standalone {
   --task-tabs-fade-max: 2rem;
   flex: 0 1 auto;
   min-width: 0;
-  /* Keep the active tab clear of the right-edge fade. */
-  scroll-padding-inline: 0.25rem calc(0.25rem + var(--task-tabs-fade-max));
+  /* Keep the active tab clear of both edge fades. */
+  scroll-padding-inline: calc(0.25rem + var(--task-tabs-fade-max));
 }
 /* Same fixed width as the conversation tabs in .topbar .task-tab. */
 .sidebar-chrome .task-tab-item,

@@ -987,11 +987,15 @@ export function Chat({
     const list = tabList.current;
     if (!list) return;
     const update = () => {
+      const leading = Math.max(0, list.scrollLeft);
       const remaining = Math.max(
         0,
         list.scrollWidth - list.clientWidth - list.scrollLeft,
       );
+      list.style.setProperty("--task-tabs-overflow-start", `${leading}px`);
       list.style.setProperty("--task-tabs-overflow", `${remaining}px`);
+      list.dataset.overflowStart = String(leading > 0.5);
+      list.dataset.overflowEnd = String(remaining > 0.5);
       onTabDividerChange?.(activeTab !== firstTabId || list.scrollLeft > 0.5);
     };
     update();
@@ -1065,8 +1069,12 @@ export function Chat({
     const list = sectionList.current;
     if (!list) return;
     const updateFade = () => {
+      const leading = Math.max(0, list.scrollLeft);
       const remaining = Math.max(0, list.scrollWidth - list.clientWidth - list.scrollLeft);
+      list.style.setProperty("--task-tabs-overflow-start", `${leading}px`);
       list.style.setProperty("--task-tabs-overflow", `${remaining}px`);
+      list.dataset.overflowStart = String(leading > 0.5);
+      list.dataset.overflowEnd = String(remaining > 0.5);
     };
     const revealSelected = () => {
       if (review) {
