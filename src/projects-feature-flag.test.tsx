@@ -146,7 +146,6 @@ beforeEach(() => {
       workspaceId: "ws-1",
       activeOrchestratorSessionId: "orch-1",
       icon: "folder",
-      color: "gray",
     },
   ];
   mocks.sessions = [
