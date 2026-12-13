@@ -375,7 +375,6 @@ async fn save_project(
     project_id: Option<String>,
     name: String,
     icon: String,
-    color: String,
     workspace_path: String,
     instructions: Option<String>,
 ) -> Result<Project, String> {
@@ -384,7 +383,7 @@ async fn save_project(
     let _session_guard = if let Some(id) = &active { Some(state.operations.session(id).await) } else { None };
     let db = state.inner().clone();
     tokio::task::spawn_blocking(move || {
-        let mut project = db.db.save_project(project_id.as_deref(), &name, &icon, &color, &workspace_path)?;
+        let mut project = db.db.save_project(project_id.as_deref(), &name, &icon, &workspace_path)?;
         if let Some(instructions) = instructions {
             project.instructions = Some(instructions.trim().to_owned());
             db.db.put("project", &project.id, &project)?;
@@ -2432,7 +2431,7 @@ mod freeform_tests {
         let folder = data.path().join("notes");
         std::fs::create_dir(&folder).unwrap();
         let project = db
-            .save_project(None, "Notes", "book-open", "teal", folder.to_str().unwrap())
+            .save_project(None, "Notes", "📖", folder.to_str().unwrap())
             .unwrap();
         let workspace = db.get::<Workspace>("workspace", &project.workspace_id).unwrap();
         let (cwd, tree) = task_workspace(
@@ -2472,8 +2471,7 @@ mod freeform_tests {
             .save_project(
                 Some(&project.id),
                 "Notes",
-                "book-open",
-                "teal",
+                "📖",
                 next.to_str().unwrap(),
             )
             .unwrap();

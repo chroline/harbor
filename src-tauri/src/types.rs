@@ -19,7 +19,6 @@ pub enum CommandRequest {
         project_id: Option<String>,
         name: String,
         icon: String,
-        color: String,
         #[ts(rename = "workspacePath")]
         workspace_path: String,
         #[ts(optional)] instructions: Option<String>,
@@ -398,7 +397,6 @@ pub struct Project {
     pub name: String,
     pub workspace_id: String,
     pub icon: String,
-    pub color: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -190,10 +190,10 @@ mod tests {
         let db = Database::open(&temp.path().join("db.sqlite")).unwrap();
         let cwd = temp.path().to_str().unwrap();
         let p = db
-            .save_project(None, "Billing", "folder", "blue", cwd)
+            .save_project(None, "Billing", "📁", cwd)
             .unwrap();
         let other = db
-            .save_project(None, "Other", "folder", "blue", cwd)
+            .save_project(None, "Other", "📁", cwd)
             .unwrap();
         for s in [
             session(&p, cwd, "root", false),

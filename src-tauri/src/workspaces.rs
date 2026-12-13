@@ -1,23 +1,37 @@
 use crate::{types::*, worktrees};
 use std::path::Path;
 
-pub const ICONS: &[&str] = &[
-    "folder",
-    "code",
-    "terminal",
-    "rocket",
-    "globe",
-    "book-open",
-    "lightbulb",
-    "flask-conical",
-    "layers",
-    "wrench",
-    "star",
-    "heart",
-];
-pub const COLORS: &[&str] = &[
-    "gray", "blue", "green", "teal", "purple", "pink", "orange", "red",
-];
+pub const DEFAULT_PROJECT_ICON: &str = "📁";
+
+pub fn legacy_icon_to_emoji(icon: &str) -> Option<&'static str> {
+    match icon {
+        "folder" => Some("📁"),
+        "code" => Some("💻"),
+        "terminal" => Some("⌨️"),
+        "rocket" => Some("🚀"),
+        "globe" => Some("🌐"),
+        "book-open" => Some("📖"),
+        "lightbulb" => Some("💡"),
+        "flask-conical" => Some("🧪"),
+        "layers" => Some("📚"),
+        "wrench" => Some("🔧"),
+        "star" => Some("⭐"),
+        "heart" => Some("❤️"),
+        _ => None,
+    }
+}
+
+pub fn normalize_project_icon(icon: &str) -> Result<String, String> {
+    let icon = icon.trim();
+    if icon.is_empty()
+        || icon.len() > 64
+        || icon.chars().any(|c| c.is_whitespace() || c.is_control())
+        || !icon.chars().any(|c| !c.is_ascii())
+    {
+        return Err("Choose a supported project emoji".into());
+    }
+    Ok(icon.into())
+}
 
 pub fn canonical_folder(path: &str) -> Result<String, String> {
     let path = Path::new(path).canonicalize().map_err(|_| {
