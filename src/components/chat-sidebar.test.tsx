@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Chat } from "./Chat";
 import { emptyTranscript } from "../lib/protocol";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
@@ -98,6 +99,7 @@ afterEach(() => {
   cleanup();
   call.mockClear();
   mock.children = {};
+  localStorage.clear();
   document.querySelectorAll(".test-chat-actions, .topbar-sidebar-tabs").forEach((el) => el.remove());
 });
 
@@ -115,34 +117,46 @@ const session = {
   error: null,
 } as SessionRecord;
 
-it("shows Changes, Pull request, Agents, and Processes as task tabs in one column", async () => {
+it("opens with a launcher and opens Changes, Pull request, Agents, and Processes as closable task tabs", async () => {
+  const user = userEvent.setup();
   render(<Chat session={session} />);
   expect(screen.queryByRole("complementary", { name: "Chat sidebar" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
   const panes = document.querySelectorAll(".review-pane");
   expect(panes).toHaveLength(1);
   const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  expect(within(sidebar).queryByRole("tablist", { name: "Sidebar sections" })).toBeNull();
+  const launcher = within(sidebar).getByRole("group", { name: "Open a sidebar view" });
+  expect(within(launcher).getByRole("button", { name: "Changes" })).toBeTruthy();
+  expect(within(launcher).getByRole("button", { name: "Pull request" })).toBeTruthy();
+  expect(within(launcher).getByRole("button", { name: "Agents" })).toBeTruthy();
+  expect(within(launcher).getByRole("button", { name: "Processes" })).toBeTruthy();
+
+  fireEvent.click(within(launcher).getByRole("button", { name: "Changes" }));
   const sections = within(sidebar).getByRole("tablist", { name: "Sidebar sections" });
   const changes = within(sections).getByRole("tab", { name: "Changes" });
   expect(changes.getAttribute("aria-selected")).toBe("true");
   expect(changes.classList.contains("task-tab")).toBe(true);
-  expect(within(sections).getByRole("tab", { name: "Pull request" }).classList.contains("task-tab")).toBe(true);
-  expect(within(sections).getByRole("tab", { name: "Agents" }).classList.contains("task-tab")).toBe(true);
-  expect(within(sections).getByRole("tab", { name: "Processes" }).classList.contains("task-tab")).toBe(true);
   expect(call).toHaveBeenCalledWith("get_review", { sessionId: "chat" });
 
-  const selectSection = (name: string) =>
-    fireEvent.mouseDown(within(sections).getByRole("tab", { name }), { button: 0, ctrlKey: false });
-  selectSection("Pull request");
+  const openFromMenu = async (name: string) => {
+    await user.click(within(sidebar).getByRole("button", { name: "Open sidebar tab" }));
+    await user.click(await screen.findByRole("menuitem", { name }));
+  };
+
+  await openFromMenu("Pull request");
+  expect(within(sections).getByRole("tab", { name: "Pull request" }).classList.contains("task-tab")).toBe(true);
   expect(within(sidebar).getByRole("heading", { name: "No pull request" })).toBeTruthy();
   expect(document.querySelectorAll(".review-pane")).toHaveLength(1);
 
-  selectSection("Agents");
+  await openFromMenu("Agents");
+  expect(within(sections).getByRole("tab", { name: "Agents" }).classList.contains("task-tab")).toBe(true);
   expect(within(sidebar).getByRole("heading", { name: "No agents yet" })).toBeTruthy();
   expect(within(sidebar).queryByRole("textbox")).toBeNull();
   expect(document.querySelectorAll(".review-pane")).toHaveLength(1);
 
-  selectSection("Processes");
+  await openFromMenu("Processes");
+  expect(within(sections).getByRole("tab", { name: "Processes" }).classList.contains("task-tab")).toBe(true);
   const row = await within(sidebar).findByRole("button", { name: "watch CI" });
   expect(within(sidebar).queryByRole("button", { name: "git status" })).toBeNull();
   fireEvent.click(row);
@@ -150,13 +164,21 @@ it("shows Changes, Pull request, Agents, and Processes as task tabs in one colum
   expect(screen.queryByRole("tab", { name: "watch CI" })).toBeNull();
   expect(document.querySelectorAll(".review-pane")).toHaveLength(1);
 
+  // Closing every open tab returns to the launcher screen.
+  for (const label of ["Processes", "Agents", "Pull request", "Changes"]) {
+    fireEvent.click(within(sidebar).getByRole("button", { name: `Close ${label}` }));
+  }
+  expect(within(sidebar).queryByRole("tablist", { name: "Sidebar sections" })).toBeNull();
+  expect(within(sidebar).getByRole("group", { name: "Open a sidebar view" })).toBeTruthy();
+
   fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
   expect(screen.queryByRole("complementary", { name: "Chat sidebar" })).toBeNull();
   // Closing hands focus back to the control that opens it again.
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Toggle sidebar" }));
 });
 
-it("renders section tabs in the top-bar strip and keeps the card for content", async () => {
+it("renders section tabs and the add menu in the top-bar strip and keeps the card for content", async () => {
+  const user = userEvent.setup();
   const strip = document.createElement("div");
   strip.className = "topbar-sidebar-tabs";
   document.body.appendChild(strip);
@@ -168,17 +190,17 @@ it("renders section tabs in the top-bar strip and keeps the card for content", a
   );
   const sections = within(strip).getByRole("tablist", { name: "Sidebar sections" });
   expect(within(sections).getByRole("tab", { name: "Changes" }).classList.contains("task-tab")).toBe(true);
-  expect(within(sections).getByRole("tab", { name: "Pull request" })).toBeTruthy();
-  expect(within(sections).getByRole("tab", { name: "Agents" })).toBeTruthy();
-  expect(within(sections).getByRole("tab", { name: "Processes" })).toBeTruthy();
+  expect(within(strip).getByRole("button", { name: "Open sidebar tab" })).toBeTruthy();
   expect(document.querySelector(".review-card [aria-label='Sidebar sections']")).toBeNull();
   const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
-  fireEvent.mouseDown(within(sections).getByRole("tab", { name: "Pull request" }), { button: 0, ctrlKey: false });
+  await user.click(within(strip).getByRole("button", { name: "Open sidebar tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Pull request" }));
   expect(within(sidebar).getByRole("heading", { name: "No pull request" })).toBeTruthy();
   expect(within(sidebar).queryByRole("tablist")).toBeNull();
 });
 
 it("names the section panel after its tab and walks Tab from the strip into the column", async () => {
+  const user = userEvent.setup();
   const strip = document.createElement("div");
   strip.className = "topbar-sidebar-tabs";
   document.body.appendChild(strip);
@@ -189,8 +211,6 @@ it("names the section panel after its tab and walks Tab from the strip into the 
   expect(within(strip).queryByRole("button", { name: "Close sidebar" })).toBeNull();
   const panel = within(sidebar).getByRole("tabpanel", { name: "Changes" });
   expect(changes.getAttribute("aria-controls")).toBe(panel.id);
-  // Only the selected tab has a panel to point at.
-  expect(within(strip).getByRole("tab", { name: "Agents" }).hasAttribute("aria-controls")).toBe(false);
 
   // The strip sits far from the column in document order, so its controls
   // are reached through the column's entry point instead.
@@ -208,8 +228,11 @@ it("names the section panel after its tab and walks Tab from the strip into the 
   fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
   expect(document.activeElement).toBe(changes);
 
-  // A section with nothing to focus still receives focus on its panel.
-  fireEvent.mouseDown(within(strip).getByRole("tab", { name: "Agents" }), { button: 0, ctrlKey: false });
+  // Open Agents from the strip menu: only the selected tab points at the panel,
+  // and a section with nothing to focus still receives focus on its panel.
+  await user.click(within(strip).getByRole("button", { name: "Open sidebar tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Agents" }));
+  expect(changes.hasAttribute("aria-controls")).toBe(false);
   const agents = within(sidebar).getByRole("tabpanel", { name: "Agents" });
   fireEvent.keyDown(close, { key: "Tab" });
   expect(document.activeElement).toBe(agents);

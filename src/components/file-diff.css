@@ -22,7 +22,38 @@
 }
 .diff-view > .file-change,
 .file-preview > .file-change {
-  margin: 0.5rem;
+  margin: 0;
+}
+.diff-view > .file-change + .file-change,
+.file-preview > .file-change + .file-change,
+.diff-view .file-change > [data-slot="file-diff"] + [data-slot="file-diff"],
+.file-preview .file-change > [data-slot="file-diff"] + [data-slot="file-diff"],
+.diff-view .file-change .file-diff-split + .file-diff-split,
+.file-preview .file-change .file-diff-split + .file-diff-split {
+  margin-top: 0;
+}
+.diff-view [data-slot="file-diff"],
+.file-preview [data-slot="file-diff"] {
+  border-radius: 0;
+  border-inline: 0;
+  border-top: 0;
+  border-bottom: 0.0625rem solid var(--border);
+}
+.diff-view [data-slot="file-diff"] .file-diff-heading,
+.file-preview [data-slot="file-diff"] .file-diff-heading {
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+}
+.diff-view [data-slot="file-diff"] :is(.file-diff-rail, [data-slot="file-diff-gutter"], [data-slot="file-diff-marks"], pre),
+.file-preview [data-slot="file-diff"] :is(.file-diff-rail, [data-slot="file-diff-gutter"], [data-slot="file-diff-marks"], pre) {
+  padding-block: 0;
+}
+.diff-view .file-diff-split,
+.file-preview .file-diff-split {
+  gap: 0;
+}
+.diff-view .file-diff-split > [data-slot="file-diff"]:first-child,
+.file-preview .file-diff-split > [data-slot="file-diff"]:first-child {
+  border-right: 0.0625rem solid var(--border);
 }
 /* Two columns show less of each line; the side label must stay readable. */
 .file-diff-split [data-slot="file-diff"] {
