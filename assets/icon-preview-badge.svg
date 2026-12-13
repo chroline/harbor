@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="78 72 1098 1098">
+  <title>Harbor preview icon badge</title>
+  <g transform="translate(302 155)">
+    <rect width="816" height="176" rx="49" fill="#a6d9f2" stroke="#172f42" stroke-width="12"/>
+    <text x="403" y="138" text-anchor="middle" fill="#132a3f" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="142">PREVIEW</text>
+  </g>
+</svg>
