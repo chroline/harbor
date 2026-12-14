@@ -1893,33 +1893,55 @@ fn open_system_file(path: &Path) -> bool {
         })
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn is_macos_bundle_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "action"
+                    | "app"
+                    | "appex"
+                    | "bundle"
+                    | "colorpicker"
+                    | "component"
+                    | "dext"
+                    | "framework"
+                    | "kext"
+                    | "mdimporter"
+                    | "mpkg"
+                    | "osax"
+                    | "pkg"
+                    | "plugin"
+                    | "prefpane"
+                    | "qlgenerator"
+                    | "saver"
+                    | "scptd"
+                    | "service"
+                    | "slidesaver"
+                    | "sparsebundle"
+                    | "systemextension"
+                    | "wdgt"
+                    | "workflow"
+                    | "xcframework"
+                    | "xpc"
+            )
+        })
+}
+
 fn is_macos_package_dir(path: &Path) -> bool {
     #[cfg(target_os = "macos")]
     {
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| {
-                matches!(
-                    ext.to_ascii_lowercase().as_str(),
-                    "app"
-                        | "appex"
-                        | "action"
-                        | "bundle"
-                        | "framework"
-                        | "kext"
-                        | "mdimporter"
-                        | "mpkg"
-                        | "pkg"
-                        | "plugin"
-                        | "prefpane"
-                        | "qlgenerator"
-                        | "saver"
-                        | "scptd"
-                        | "wdgt"
-                        | "workflow"
-                        | "xpc"
-                )
+        if is_macos_bundle_extension(path) {
+            return true;
+        }
+        path.to_str().map_or(true, |path_str| {
+            objc2::rc::autoreleasepool(|_| {
+                let full_path = objc2_foundation::NSString::from_str(path_str);
+                objc2_app_kit::NSWorkspace::sharedWorkspace().isFilePackageAtPath(&full_path)
             })
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -2847,9 +2869,18 @@ mod freeform_tests {
             assert!(
                 resolve_openable_file(&workspace, None, temp_fake_png.to_str().unwrap()).is_err()
             );
+            assert!(is_macos_bundle_extension(Path::new("/Applications/Foo.app")));
+            assert!(is_macos_bundle_extension(Path::new("disk.sparsebundle")));
+            assert!(is_macos_bundle_extension(Path::new("net.systemextension")));
+            assert!(is_macos_bundle_extension(Path::new("driver.dext")));
+            assert!(is_macos_bundle_extension(Path::new("script.osax")));
+            assert!(is_macos_bundle_extension(Path::new("audio.component")));
+            assert!(is_macos_bundle_extension(Path::new("swatch.colorPicker")));
+            assert!(!is_macos_bundle_extension(&mockups));
             #[cfg(target_os = "macos")]
             {
                 assert!(is_macos_package_dir(Path::new("/Applications/Foo.app")));
+                assert!(is_macos_package_dir(Path::new("disk.sparsebundle")));
                 assert!(!is_macos_package_dir(&mockups));
             }
         });
