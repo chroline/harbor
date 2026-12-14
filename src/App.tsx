@@ -5,7 +5,14 @@ import { projectGlyph } from "./components/ProjectIcon";
 import { ProjectContext } from "./components/ProjectContext";
 import type { Project } from "./lib/bindings/Project";
 import { Tooltip } from "./components/ui/tooltip";
-import { supportedProviderId, defaultProvider, preferredAvailableProvider } from "./lib/providers";
+import {
+  supportedProviderId,
+  defaultProvider,
+  preferredAvailableProvider,
+  readDefaultAgent,
+  defaultModelSelections,
+} from "./lib/providers";
+import type { SupportedProviderId } from "./lib/bindings/SupportedProviderId";
 import {
   prepareAttachments,
   restoreDraftFiles,
@@ -287,12 +294,31 @@ export default function App() {
   const topbar = useRef<HTMLElement>(null);
   const [prompt, setPrompt] = useState("");
   const [files, setFiles] = useDraftFiles("home");
-  const [preferredProvider, setProvider] = useState(defaultProvider());
+  const configuredDefault = readDefaultAgent(record(data.settings));
+  const [selectedProvider, setProvider] = useState<SupportedProviderId | null>(null);
+  const defaultAgentKey = JSON.stringify([
+    configuredDefault.providerId,
+    configuredDefault.model?.optionId ?? "",
+    configuredDefault.model?.value ?? "",
+  ]);
+  const lastDefaultAgentKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    if (
+      lastDefaultAgentKey.current !== null &&
+      lastDefaultAgentKey.current !== defaultAgentKey
+    ) {
+      setProvider(null);
+    }
+    lastDefaultAgentKey.current = defaultAgentKey;
+  }, [ready, defaultAgentKey]);
+  const preferredProvider = selectedProvider ?? configuredDefault.providerId;
   const providerDefinition = preferredAvailableProvider(data, preferredProvider);
   const provider = providerDefinition?.id ?? "";
   const modelState = useProviderConfig(
     providerDefinition,
     ready,
+    defaultModelSelections(configuredDefault, providerDefinition?.id),
   );
   const [workspace, setWorkspace] = useState("");
   const [addingWorkspace, setAddingWorkspace] = useState(false);

@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "./Settings";
+import { invalidateProviderConfig } from "../lib/provider-config";
 import type { ProviderDefinition } from "../lib/bindings/ProviderDefinition";
 
 const mock = vi.hoisted(() => ({
@@ -75,6 +76,9 @@ beforeAll(() => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  for (const provider of supportedProviders) {
+    invalidateProviderConfig(provider.id);
+  }
   mock.settings = { editor: "/Applications/Zed.app" };
   mock.providers = [];
   mock.linearConnected = false;
@@ -97,8 +101,7 @@ it("configures a renamed Grok Build executable in Settings without changing its 
   mock.providers = [{ ...grok }];
   const user = userEvent.setup();
   render(<Settings />);
-  await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
-  await user.click(screen.getByRole("option", { name: "Grok Build" }));
+  await user.click(screen.getByRole("button", { name: /Grok Build/i }));
   expect(
     screen.queryByRole("textbox", { name: "Native CLI executable" }),
   ).toBeNull();
@@ -144,8 +147,7 @@ it("browses for an executable and checks the saved provider", async () => {
   );
   const user = userEvent.setup();
   render(<Settings />);
-  await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
-  await user.click(screen.getByRole("option", { name: "Grok Build" }));
+  await user.click(screen.getByRole("button", { name: /Grok Build/i }));
   await user.click(screen.getByRole("button", { name: "Browse…" }));
   expect(mock.open).toHaveBeenCalledWith({
     title: "Choose Grok Build executable",
@@ -171,8 +173,7 @@ it("preserves a separately configured native CLI when changing an ACP adapter", 
   mock.providers = [{ ...grok, command: "grok-acp" }];
   const user = userEvent.setup();
   render(<Settings />);
-  await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
-  await user.click(screen.getByRole("option", { name: "Grok Build" }));
+  await user.click(screen.getByRole("button", { name: /Grok Build/i }));
   const command = screen.getByRole("textbox", { name: "Executable" });
   await user.clear(command);
   await user.type(command, "custom-acp");
@@ -274,13 +275,126 @@ it.each([undefined, null, "invalid"])("shows Automatic for missing or invalid ti
   expect(screen.getByRole("combobox", { name: "Time of day" }).textContent).toContain("Automatic");
 });
 
-it("offers exactly the supported providers without custom-agent creation", async () => {
+it("offers exactly the supported providers in the connections list without an agent dropdown or custom-agent creation", async () => {
   mock.providers = supportedProviders;
-  const user = userEvent.setup();
   render(<Settings />);
   expect(screen.queryByRole("button", { name: "Custom agent" })).toBeNull();
-  await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
-  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["OpenAI Codex", "Claude Code", "Grok Build", "OpenCode", "Google Antigravity"]);
+  expect(screen.queryByRole("combobox", { name: "Agent connection" })).toBeNull();
+  const agentLabels = supportedProviders.map((provider) => provider.name);
+  for (const name of agentLabels) {
+    expect(screen.getByRole("button", { name: new RegExp(name, "i") })).toBeTruthy();
+  }
+});
+
+it("saves a default agent and model combo and resets model when switching agents", async () => {
+  mock.providers = supportedProviders;
+  mockSettingsCommands(undefined, false, (command, args) => {
+    if (command === "save_settings") {
+      mock.settings = (args as { settings: Record<string, unknown> }).settings;
+      return;
+    }
+    if (command === "discover_provider_config") {
+      const { providerId } = args as { providerId: string };
+      if (providerId === "claude") {
+        return {
+          agentInfo: null,
+          configOptions: [
+            {
+              id: "model",
+              name: "Model",
+              category: "model",
+              type: "select",
+              currentValue: "claude-sonnet-4-6",
+              options: [
+                { value: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+                { value: "claude-opus-4-6", name: "Claude Opus 4.6" },
+              ],
+            },
+          ],
+          models: null,
+          modes: null,
+        };
+      }
+      return {
+        agentInfo: null,
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "gpt-5.3-codex",
+            options: [
+              { value: "gpt-5.3-codex", name: "GPT-5.3 Codex" },
+            ],
+          },
+        ],
+        models: null,
+        modes: null,
+      };
+    }
+  });
+  const user = userEvent.setup();
+  const { rerender } = render(<Settings />);
+
+  await user.click(screen.getByRole("combobox", { name: "Default agent" }));
+  await user.click(screen.getByRole("option", { name: "Claude Code" }));
+  await waitFor(() =>
+    expect(mock.call).toHaveBeenCalledWith("save_settings", {
+      settings: {
+        ...mock.settings,
+        defaultProvider: "claude",
+        defaultModel: null,
+      },
+    }),
+  );
+
+  rerender(<Settings />);
+  await waitFor(() =>
+    expect(mock.call).toHaveBeenCalledWith("discover_provider_config", {
+      providerId: "claude",
+      selections: {},
+    }),
+  );
+
+  const modelPicker = await screen.findByRole("combobox", {
+    name: "Default model",
+  });
+  await waitFor(() => expect((modelPicker as HTMLButtonElement).disabled).toBe(false));
+  await user.click(modelPicker);
+  await user.click(screen.getByRole("option", { name: "Claude Opus 4.6" }));
+  await waitFor(() =>
+    expect(mock.call).toHaveBeenCalledWith("save_settings", {
+      settings: {
+        ...mock.settings,
+        defaultProvider: "claude",
+        defaultModel: {
+          optionId: "model",
+          value: "claude-opus-4-6",
+          name: "Claude Opus 4.6",
+        },
+      },
+    }),
+  );
+
+  rerender(<Settings />);
+  const updatedModelPicker = (await screen.findByRole("combobox", {
+    name: "Default model",
+  })) as HTMLInputElement;
+  expect(updatedModelPicker.value).toBe("Claude Opus 4.6");
+  await waitFor(() => expect(updatedModelPicker.disabled).toBe(false));
+
+  await user.click(updatedModelPicker);
+  await user.click(screen.getByRole("option", { name: "Agent default" }));
+  await waitFor(() =>
+    expect(mock.call).toHaveBeenCalledWith("save_settings", {
+      settings: {
+        ...mock.settings,
+        defaultProvider: "claude",
+        defaultModel: null,
+      },
+    }),
+  );
 });
 
 it("saves Antigravity auto-approval as a launch argument and can turn it back off", async () => {
@@ -296,8 +410,7 @@ it("saves Antigravity auto-approval as a launch argument and can turn it back of
   const user = userEvent.setup();
   render(<Settings />);
   const chooseAntigravity = async () => {
-    await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
-    await user.click(screen.getByRole("option", { name: "Google Antigravity" }));
+    await user.click(screen.getByRole("button", { name: /Google Antigravity/i }));
     return screen.getByRole("switch", { name: "Auto-approve tool requests" });
   };
 
@@ -315,10 +428,9 @@ it("saves Antigravity auto-approval as a launch argument and can turn it back of
   await user.click(disable);
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(disable.isConnected).toBe(false));
-  expect(mock.call).toHaveBeenLastCalledWith("save_provider", { provider: launch });
+  expect(mock.call).toHaveBeenCalledWith("save_provider", { provider: launch });
 
-  await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
-  await user.click(screen.getByRole("option", { name: "Grok Build" }));
+  await user.click(screen.getByRole("button", { name: /Grok Build/i }));
   expect(screen.queryByRole("switch", { name: "Auto-approve tool requests" })).toBeNull();
 });
 
@@ -326,8 +438,7 @@ it("keeps the provider draft and shows save failure in the form, then permits re
   const user = userEvent.setup();
   mock.providers = [grok];
   render(<Settings />);
-  await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
-  await user.click(screen.getByRole("option", { name: "Grok Build" }));
+  await user.click(screen.getByRole("button", { name: /Grok Build/i }));
   await user.clear(screen.getByRole("textbox", { name: "Executable" }));
   await user.type(
     screen.getByRole("textbox", { name: "Executable" }),

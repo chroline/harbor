@@ -142,7 +142,25 @@ if (archiveAlignment) {
 let branches = ["main", "develop", "fix/retry", "origin/main"];
 let sequence = 0;
 const events: SessionEvent[] = [];
-const config = (model = fastModel, provider = "codex") => [
+const showcaseModelNames = (provider: string): [string, string] => {
+  switch (provider) {
+    case "claude":
+      return ["Claude Sonnet 4.6", "Claude Opus 4.6"];
+    case "grok":
+      return ["Grok 4", "Grok 4 Heavy"];
+    case "antigravity":
+      return ["Gemini 3.1 Pro", "Gemini 3 Flash"];
+    case "opencode":
+      return ["Claude Sonnet 4.6", "GPT-5.3 Codex"];
+    default:
+      return ["GPT-6.1 Sol", "GPT-6 Astra"];
+  }
+};
+const config = (model = fastModel, provider = "codex") => {
+  const [fastName, deepName] = showcase
+    ? showcaseModelNames(provider)
+    : ["Fast fixture", "Deep fixture"];
+  return [
   {
     id: "model",
     name: "Model",
@@ -150,8 +168,8 @@ const config = (model = fastModel, provider = "codex") => [
     type: "select",
     currentValue: model,
     options: [
-      { value: fastModel, name: showcase ? "GPT-6.1 Sol" : "Fast fixture" },
-      { value: deepModel, name: showcase ? "GPT-6 Astra" : "Deep fixture" },
+      { value: fastModel, name: fastName },
+      { value: deepModel, name: deepName },
     ],
   },
   {
@@ -180,6 +198,7 @@ const config = (model = fastModel, provider = "codex") => [
 ].filter((o) => provider !== "grok" || o.category === "model").map((o) => o.id === modeId && provider === "claude" ? {
   ...o, id:"mode", category:"mode", options:[{value:"default",name:"Manual"},{value:"acceptEdits",name:"Accept edits"},{value:"plan",name:"Plan"}],
 } : o);
+};
 const grokModes = (currentModeId = "default") => ({currentModeId, availableModes:[{id:"default",name:"Default"},{id:"plan",name:"Plan"}]});
 async function changed(s: SessionRecord) {
   s.updatedAt = Date.now();
