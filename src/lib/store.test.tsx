@@ -100,6 +100,25 @@ it("does not reconnect saved chats or read their histories on startup", async ()
   ]);
 });
 
+it("keeps a newer installation scan when an older full refresh finishes", async () => {
+  const { result } = await setup();
+  const olderBootstrap = { ...result.current.data, installedProviderIds: [] };
+  let finishRefresh!: (snapshot: typeof olderBootstrap) => void;
+  mock.call
+    .mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }))
+    .mockResolvedValueOnce(["claude"]);
+
+  const refreshing = result.current.refresh();
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(result.current.data.installedProviderIds).toEqual(["claude"]);
+
+  await act(async () => {
+    finishRefresh(olderBootstrap);
+    await refreshing;
+  });
+  expect(result.current.data.installedProviderIds).toEqual(["claude"]);
+});
+
 it("reconnects only the open chat and stops recovery when it closes", async () => {
   sessions = ["a", "b", "c"].map(
     (id) =>

@@ -14,6 +14,7 @@ use ts_rs::TS;
 )]
 pub enum CommandRequest {
     Bootstrap,
+    ListInstalledProviders,
     SaveProject {
         #[ts(rename = "projectId")]
         project_id: Option<String>,
@@ -534,6 +535,9 @@ pub struct Bootstrap {
     pub projects: Vec<Project>,
     pub workspaces: Vec<Workspace>,
     pub providers: Vec<ProviderDefinition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub installed_provider_ids: Option<Vec<String>>,
     pub sessions: Vec<SessionRecord>,
     pub worktrees: Vec<WorktreeRecord>,
     pub archives: Vec<ArchiveRecord>,

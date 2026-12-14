@@ -10,6 +10,7 @@ import {
 } from "react";
 import { AutoReconnect } from "./auto-reconnect";
 import { SessionConfiguration } from "./session-configuration";
+import { invalidateProviderConfig } from "./provider-config";
 import { listen } from "@tauri-apps/api/event";
 import { call, desktop, browserBootstrap } from "./api";
 import { emptyTranscript, reduceEvent, type Transcript } from "./protocol";
@@ -50,6 +51,8 @@ export function StoreProvider({
 }) {
   const [ready, setReady] = useState(!desktop);
   const [data, setData] = useState<Bootstrap>(browserBootstrap);
+  const installationScan = useRef({ started: 0, applied: 0 });
+  const previousInstalledProviders = useRef<string[] | undefined>(undefined);
   const [transcripts, setTranscripts] = useState<Record<string, Transcript>>(
     {},
   );
@@ -105,14 +108,26 @@ export function StoreProvider({
       hold: desktop ? (sessionId, blocked) => call<void>("hold_prompt_queue", {sessionId, blocked}) : undefined,
     });
   const configuration = configurationRef.current;
+  const acceptInstallationScan = (request: number) => {
+    // A refresh and a focus scan can finish in either order.
+    if (request < installationScan.current.applied) return false;
+    installationScan.current.applied = request;
+    return true;
+  };
   const refresh = async () => {
     if (desktop) {
+      const request = ++installationScan.current.started;
       const next = await call<Bootstrap>("bootstrap");
       const ids = new Set(next.sessions.map((s) => s.id));
       try { reconcileStorage(localStorage, ids); } catch { /* Storage may be unavailable. */ }
       pruneDraftFiles(ids);
       void pruneTranscriptCache(ids);
-      setData(next);
+      const installScanIsCurrent =
+        next.installedProviderIds !== undefined && acceptInstallationScan(request);
+      setData((current) => installScanIsCurrent
+        ? next
+        : { ...next, installedProviderIds: current.installedProviderIds }
+      );
     }
     setReady(true);
   };
@@ -252,6 +267,43 @@ export function StoreProvider({
       clearInterval(timer);
     };
   }, []);
+  useEffect(() => {
+    if (!desktop || !ready) return;
+    let active = true;
+    const onFocus = () => {
+      const request = ++installationScan.current.started;
+      void call<string[]>("list_installed_providers").then(
+        (installedProviderIds) => {
+          if (!active || !acceptInstallationScan(request)) return;
+          setData((current) => {
+            const previous = current.installedProviderIds;
+            if (
+              previous?.length === installedProviderIds.length &&
+              previous.every((id, index) => id === installedProviderIds[index])
+            ) {
+              return current;
+            }
+            return { ...current, installedProviderIds };
+          });
+        },
+        () => { /* Keep the last verified availability if the scan fails. */ },
+      );
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [ready]);
+  useEffect(() => {
+    const installed = data.installedProviderIds;
+    const previous = previousInstalledProviders.current;
+    previousInstalledProviders.current = installed;
+    if (!installed || !previous) return;
+    for (const id of previous) {
+      if (!installed.includes(id)) invalidateProviderConfig(id);
+    }
+  }, [data.installedProviderIds]);
   useEffect(() => {
     for (const session of data.sessions) configuration.observe(session);
   }, [data.sessions, configuration]);
