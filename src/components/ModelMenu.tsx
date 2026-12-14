@@ -757,9 +757,9 @@ export function DiscoveryModelMenu({
         : workspaceRecentModels(
             data.sessions,
             workspaceId,
-            data.providers.map((p) => p.id),
+            availableProviders(data).map((p) => p.id),
           ),
-    [data.sessions, data.providers, workspaceId],
+    [data.sessions, data.providers, data.installedProviderIds, workspaceId],
   );
   const selectRecent = (recent: RecentModel) => {
     if (recent.providerId === provider) {
