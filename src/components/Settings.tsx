@@ -1,12 +1,22 @@
 import { ThinkingIndicatorGlyph } from "./ui/thinking-indicator";
 import { rem } from "@/lib/units";
-import { RadioGroup, RadioItem } from "./ui/radio-group";
+import { Tabs, TabsList, TabItem } from "./ui/tabs";
+import { Badge } from "./ui/badge";
+import { SurfaceProvider } from "@/lib/surface-context";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   isPermissionGranted,
   requestPermission,
 } from "@tauri-apps/plugin-notification";
-import { PlugZap } from "@/lib/icons";
+import {
+  ChevronDown,
+  GitBranch,
+  Layers,
+  Monitor,
+  Moon,
+  PlugZap,
+  Sun,
+} from "@/lib/icons";
 import { Button } from "./ui/button";
 import { Field, Picker } from "./fluid";
 import { Switch } from "./ui/switch";
@@ -139,59 +149,98 @@ function Connections() {
 
   return (
     <section className="settings-section">
-      <h2>Connections</h2>
-      <div className="setting-row">
-        <div>
-          <strong>GitHub</strong>
-          <p>{githubDetail}</p>
-        </div>
+      <div className="settings-section-head">
+        <h2>Connections</h2>
       </div>
-      <div className="setting-row">
-        <div>
-          <strong>Linear</strong>
-          <p>{linearDetail}</p>
-          {linearError && (
-            <div id={linearErrorId} role="alert">
-              {linearError}
+      <SurfaceProvider value={2}>
+        <div className="settings-card">
+          <div className="setting-row">
+            <div className="setting-row-lead">
+              <span className="setting-icon-badge" aria-hidden="true">
+                <GitBranch size={rem(15)} />
+              </span>
+              <div className="setting-row-copy">
+                <div className="setting-row-heading">
+                  <strong>GitHub</strong>
+                  {desktop && github && (
+                    <Badge
+                      variant="dot"
+                      size="compact"
+                      color={github.connected ? "green" : "gray"}
+                    >
+                      {github.connected ? "Connected" : "Not signed in"}
+                    </Badge>
+                  )}
+                </div>
+                <p>{githubDetail}</p>
+              </div>
             </div>
-          )}
+          </div>
+          <div className="setting-row">
+            <div className="setting-row-lead">
+              <span className="setting-icon-badge" aria-hidden="true">
+                <Layers size={rem(15)} />
+              </span>
+              <div className="setting-row-copy">
+                <div className="setting-row-heading">
+                  <strong>Linear</strong>
+                  {desktop && linearConnected !== null && (
+                    <Badge
+                      variant="dot"
+                      size="compact"
+                      color={linearConnected ? "green" : "gray"}
+                    >
+                      {linearConnected ? "Connected" : "Not connected"}
+                    </Badge>
+                  )}
+                </div>
+                <p>{linearDetail}</p>
+                {linearError && (
+                  <div id={linearErrorId} role="alert">
+                    {linearError}
+                  </div>
+                )}
+              </div>
+            </div>
+            {desktop && linearConnected === false && (
+              <form
+                className="settings-connection-actions"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void runLinear("save");
+                }}
+              >
+                <Field
+                  aria-label="Linear API key"
+                  aria-invalid={linearError ? true : undefined}
+                  aria-describedby={linearError ? linearErrorId : undefined}
+                  className="settings-text-field"
+                  type="password"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  placeholder="Personal API key"
+                  value={linearKey}
+                  disabled={busy}
+                  onValueChange={setLinearKey}
+                />
+                <Button type="submit" disabled={busy}>
+                  Save
+                </Button>
+              </form>
+            )}
+            {desktop && linearConnected === true && (
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void runLinear("disconnect")}
+              >
+                Disconnect
+              </Button>
+            )}
+          </div>
         </div>
-        {desktop && linearConnected === false && (
-          <form
-            className="settings-connection-actions"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void runLinear("save");
-            }}
-          >
-            <Field
-              aria-label="Linear API key"
-              aria-invalid={linearError ? true : undefined}
-              aria-describedby={linearError ? linearErrorId : undefined}
-              type="password"
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              placeholder="Personal API key"
-              value={linearKey}
-              disabled={busy}
-              onValueChange={setLinearKey}
-            />
-            <Button type="submit" disabled={busy}>
-              Save
-            </Button>
-          </form>
-        )}
-        {desktop && linearConnected === true && (
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() => void runLinear("disconnect")}
-          >
-            Disconnect
-          </Button>
-        )}
-      </div>
+      </SurfaceProvider>
     </section>
   );
 }
@@ -256,177 +305,231 @@ export function Settings() {
   };
   return (
     <div className="settings-page page-width">
+      <header className="settings-header">
+        <h1>Settings</h1>
+      </header>
       <section className="settings-section">
-        <div className="section-title">
+        <div className="settings-section-head settings-section-head-split">
           <h2>Agent connections</h2>
-
-        </div>
-        <p className="section-description">
-          Connect Claude Code, OpenAI Codex, Grok Build, OpenCode, and Google Antigravity. Your
-          existing logins stay with each provider.
-        </p>
-        <Picker
-          label="Agent connection"
-          className="settings-agent-picker"
-          searchable
-          placeholder="Select agent"
-          value={selected ?? ""}
-          icon={selected ? providerGlyph(selected) : undefined}
-          items={data.providers.map((p) => ({
-            value: p.id,
-            label: p.name,
-            icon: providerGlyph(p.id),
-          }))}
-          onValueChange={(id) => {
-            setSelected(id);
-          }}
-        />
-        {selected && (
-          <ProviderEditor
-            key={selected}
-            provider={data.providers.find((p) => p.id === selected)!}
-            onSaved={refresh}
-            onDone={() => {
-              setSelected(null);
-              }}
+          <Picker
+            label="Agent connection"
+            className="settings-agent-picker"
+            searchable
+            placeholder="Select agent"
+            value={selected ?? ""}
+            icon={selected ? providerGlyph(selected) : undefined}
+            items={data.providers.map((p) => ({
+              value: p.id,
+              label: p.name,
+              icon: providerGlyph(p.id),
+            }))}
+            onValueChange={(id) => {
+              setSelected(id);
+            }}
           />
+        </div>
+        {data.providers.length > 0 && (
+          <SurfaceProvider value={2}>
+            <div className="settings-card">
+              <div className="settings-agent-list">
+                {data.providers.map((provider) => {
+                  const Icon = providerGlyph(provider.id);
+                  const isOpen = selected === provider.id;
+                  return (
+                    <div
+                      key={provider.id}
+                      className="settings-agent-item"
+                      data-open={isOpen ? "true" : undefined}
+                    >
+                      <button
+                        type="button"
+                        className="settings-agent-trigger"
+                        aria-expanded={isOpen}
+                        onClick={() =>
+                          setSelected((current) =>
+                            current === provider.id ? null : provider.id,
+                          )
+                        }
+                      >
+                        <span className="setting-icon-badge" aria-hidden="true">
+                          <Icon size={rem(16)} />
+                        </span>
+                        <span className="settings-agent-meta">
+                          <strong>{provider.name}</strong>
+                          <code>{provider.command}</code>
+                        </span>
+                        <span className="settings-agent-action" aria-hidden="true">
+                          <span>{isOpen ? "Editing" : "Configure"}</span>
+                          <ChevronDown
+                            size={rem(14)}
+                            className="settings-agent-chevron"
+                          />
+                        </span>
+                      </button>
+                      {isOpen && (
+                        <div className="settings-agent-editor-wrap">
+                          <ProviderEditor
+                            key={provider.id}
+                            provider={provider}
+                            embedded
+                            onSaved={refresh}
+                            onDone={() => {
+                              setSelected(null);
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </SurfaceProvider>
         )}
       </section>
       <Connections />
       <section className="settings-section">
-        <h2>Appearance</h2>
-        <div className="setting-row">
-          <div>
-            <strong>Theme</strong>
-          </div>
-          <RadioGroup
-            className="theme-choices"
-            aria-orientation="horizontal"
-            value={str(settings.theme, "dark")}
-            onValueChange={(value) => void save("theme", value)}
-            aria-label="Theme"
-          >
-            {["dark", "light", "system"].map((theme, index) => (
-              <RadioItem
-                key={theme}
-                index={index}
-                value={theme}
-                label={theme[0].toUpperCase() + theme.slice(1)}
+        <div className="settings-section-head">
+          <h2>Appearance</h2>
+        </div>
+        <SurfaceProvider value={2}>
+          <div className="settings-card">
+            <div className="setting-row">
+              <div className="setting-row-copy">
+                <strong>Theme</strong>
+              </div>
+              <Tabs
+                size="compact"
+                className="theme-segmented"
+                value={str(settings.theme, "dark")}
+                onValueChange={(value) => void save("theme", value)}
+              >
+                <TabsList aria-label="Theme" className="w-full">
+                  <TabItem value="dark" icon={Moon} label="Dark" className="flex-1 justify-center" />
+                  <TabItem value="light" icon={Sun} label="Light" className="flex-1 justify-center" />
+                  <TabItem value="system" icon={Monitor} label="System" className="flex-1 justify-center" />
+                </TabsList>
+              </Tabs>
+            </div>
+            <div className="setting-row">
+              <div className="setting-row-copy">
+                <strong>Background city</strong>
+              </div>
+              <Picker
+                label="Background city"
+                className="editor-setting"
+                value={skylineCity(settings.skylineCity)}
+                items={skylineCities}
+                disabled={saving}
+                onValueChange={(value) => {
+                  if (value !== skylineCity(settings.skylineCity))
+                    void save("skylineCity", value);
+                }}
               />
-            ))}
-          </RadioGroup>
-        </div>
-        <div className="setting-row">
-          <div>
-            <strong>Background city</strong>
-            <p>Choose the city shown in the skyline background.</p>
+            </div>
+            <div className="setting-row">
+              <div className="setting-row-copy">
+                <strong>Time of day</strong>
+              </div>
+              <Picker
+                label="Time of day"
+                className="editor-setting"
+                value={timeForTheme(
+                  skylineTimeOfDay(settings.skylineTimeOfDay),
+                  theme,
+                )}
+                items={skylineTimesOfDay.filter(
+                  ({ value }) =>
+                    value === "automatic" ||
+                    timeForTheme(value, theme) === value,
+                )}
+                disabled={saving}
+                onValueChange={(value) => {
+                  if (value !== skylineTimeOfDay(settings.skylineTimeOfDay))
+                    void save("skylineTimeOfDay", value);
+                }}
+              />
+            </div>
           </div>
-          <Picker
-            label="Background city"
-            className="editor-setting"
-            value={skylineCity(settings.skylineCity)}
-            items={skylineCities}
-            disabled={saving}
-            onValueChange={(value) => {
-              if (value !== skylineCity(settings.skylineCity))
-                void save("skylineCity", value);
-            }}
-          />
-        </div>
-        <div className="setting-row">
-          <div>
-            <strong>Time of day</strong>
-            <p>Follow your local time or choose a fixed appearance.</p>
-          </div>
-          <Picker
-            label="Time of day"
-            className="editor-setting"
-            value={timeForTheme(
-              skylineTimeOfDay(settings.skylineTimeOfDay),
-              theme,
-            )}
-            items={skylineTimesOfDay.filter(
-              ({ value }) =>
-                value === "automatic" || timeForTheme(value, theme) === value,
-            )}
-            disabled={saving}
-            onValueChange={(value) => {
-              if (value !== skylineTimeOfDay(settings.skylineTimeOfDay))
-                void save("skylineTimeOfDay", value);
-            }}
-          />
-        </div>
+        </SurfaceProvider>
       </section>
       <section className="settings-section">
-        <h2>Workspace</h2>
-        <div className="setting-row">
-          <div>
-            <strong>Desktop notifications</strong>
-            <p>Know when an agent finishes or needs your attention.</p>
-          </div>
-          <Switch
-            disabled={saving}
-            checked={settings.notifications === true}
-            label="Desktop notifications"
-            labelHidden
-            onToggle={() =>
-              void save("notifications", settings.notifications !== true)
-            }
-          />
+        <div className="settings-section-head">
+          <h2>Workspace</h2>
         </div>
-        <div className="setting-row">
-          <div>
-            <strong>External editor</strong>
-            <p>Editor used to open files from the review panel.</p>
+        <SurfaceProvider value={2}>
+          <div className="settings-card">
+            <div className="setting-row">
+              <div className="setting-row-copy">
+                <strong>Desktop notifications</strong>
+              </div>
+              <Switch
+                disabled={saving}
+                checked={settings.notifications === true}
+                label="Desktop notifications"
+                labelHidden
+                onToggle={() =>
+                  void save("notifications", settings.notifications !== true)
+                }
+              />
+            </div>
+            <div className="setting-row">
+              <div className="setting-row-copy">
+                <strong>External editor</strong>
+              </div>
+              <Picker
+                label="External editor"
+                className="editor-setting"
+                value={selectedEditor}
+                items={editors}
+                icon={loadingEditors ? ThinkingIndicatorGlyph : undefined}
+                placeholder={
+                  !desktop
+                    ? "Open desktop app"
+                    : loadingEditors
+                      ? "Finding editors…"
+                      : editors.length
+                        ? "Select editor"
+                        : "No editors found"
+                }
+                disabled={saving || loadingEditors || !editors.length}
+                onValueChange={(value) => {
+                  if (value !== editor) void save("editor", value);
+                }}
+              />
+            </div>
+            <div className="setting-row">
+              <div className="setting-row-copy">
+                <strong>Keep working in the background</strong>
+                <p>
+                  {settings.keepInBackground !== false
+                    ? "Closing the window keeps agents running in the menu bar."
+                    : "Closing the window stops agents and quits Harbor."}
+                </p>
+              </div>
+              <Switch
+                label="Keep working in the background"
+                labelHidden
+                checked={settings.keepInBackground !== false}
+                disabled={saving}
+                onToggle={() =>
+                  void save(
+                    "keepInBackground",
+                    settings.keepInBackground === false,
+                  )
+                }
+              />
+            </div>
           </div>
-          <Picker
-            label="External editor"
-            className="editor-setting"
-            value={selectedEditor}
-            items={editors}
-            icon={loadingEditors ? ThinkingIndicatorGlyph : undefined}
-            placeholder={
-              !desktop
-                ? "Open desktop app"
-                : loadingEditors
-                  ? "Finding editors…"
-                  : editors.length
-                    ? "Select editor"
-                    : "No editors found"
-            }
-            disabled={saving || loadingEditors || !editors.length}
-            onValueChange={(value) => {
-              if (value !== editor) void save("editor", value);
-            }}
-          />
-        </div>
-        <div className="setting-row">
-          <div>
-            <strong>Keep working in the background</strong>
-            <p>
-              {settings.keepInBackground !== false
-                ? "Closing the window keeps agents running in the menu bar."
-                : "Closing the window stops agents and quits Harbor."}
-            </p>
-          </div>
-          <Switch
-            label="Keep working in the background"
-            labelHidden
-            checked={settings.keepInBackground !== false}
-            disabled={saving}
-            onToggle={() =>
-              void save("keepInBackground", settings.keepInBackground === false)
-            }
-          />
-        </div>
+        </SurfaceProvider>
       </section>
       <div className="settings-footnote">
-        <PlugZap size={rem(15)} />
+        <PlugZap size={rem(14)} />
         <span>
           Harbor 0.3.0
           <span className="separator-dot">·</span> ACP v1
         </span>
-        {!desktop && <span>Browser preview</span>}
+        {!desktop && <span className="settings-preview-pill">Browser preview</span>}
       </div>
     </div>
   );

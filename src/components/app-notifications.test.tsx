@@ -91,8 +91,10 @@ it("does not replay existing statuses and opens a newly finished chat", () => {
     />,
   );
   expect(cards()).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+  expect(screen.queryByRole("button", { name: "Open chat" })).toBeNull();
+  fireEvent.click(screen.getByText("Task finished"));
   expect(open).toHaveBeenCalledWith("task");
+  expect(cards()).toHaveLength(0);
 });
 
 it("updates attention in place and dismisses it when the agent resumes", () => {

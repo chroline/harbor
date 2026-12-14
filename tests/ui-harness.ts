@@ -234,6 +234,26 @@ mockIPC(
           { value: "/Applications/Zed.app", label: "Zed" },
           { value: "/Applications/Visual Studio Code.app", label: "Visual Studio Code" },
         ];
+      case "github_account":
+        return { connected: true, login: "colegawin", hint: null };
+      case "linear_account":
+        return { connected: Boolean(data.linearConnected) };
+      case "save_linear_key":
+        data.linearConnected = true;
+        return;
+      case "disconnect_linear":
+        data.linearConnected = false;
+        return;
+      case "probe_provider":
+        return {
+          status: "ready",
+          message: "Connected and authenticated",
+          path: "/usr/local/bin/agy",
+          version: "1.4.2",
+          worktrunk: true,
+          authMethods: [],
+          agentInfo: { name: args.providerId, version: "1.4.2" },
+        };
       case "save_provider": {
         const index = data.providers.findIndex((p) => p.id === args.provider.id);
         if (index < 0) data.providers.push(structuredClone(args.provider));

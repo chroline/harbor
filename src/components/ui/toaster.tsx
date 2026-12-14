@@ -7,7 +7,7 @@ import { Button } from "./button";
 import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import toasterStyles from "./toaster.css?inline";
-import { Bell, CheckCircle, CircleAlert, Info, X } from "@/lib/icons";
+import { AlertTriangle, Bell, CheckCircle, CircleAlert, Info, X } from "@/lib/icons";
 /* empty css             */ var toasts = [],
   listeners = new Set(),
   serverToasts = [],
@@ -151,11 +151,13 @@ function StatusIcon({ type }: { type: string }) {
       ? ThinkingIndicatorGlyph
       : type === "success"
         ? CheckCircle
-        : type === "error" || type === "warning"
-          ? CircleAlert
-          : type === "info"
-            ? Info
-            : Bell;
+        : type === "warning"
+          ? AlertTriangle
+          : type === "error"
+            ? CircleAlert
+            : type === "info"
+              ? Info
+              : Bell;
   return <Icon className="ui-tsc__status" />;
 }
 var toastKey = (e) => String(e.id),
@@ -331,6 +333,7 @@ function ToastCard({
     "data-behind": t.behind || void 0,
     "data-removing": k || void 0,
     "data-swiping": f || void 0,
+    "data-clickable": e.onClick ? `true` : void 0,
     tabIndex: 0,
     inert: t.hidden || k,
     style: {
@@ -343,9 +346,25 @@ function ToastCard({
     onPointerMove: I,
     onPointerUp: L,
     onPointerCancel: L,
-    onClickCapture: (e) => {
-      O.current && ((O.current = !1), e.stopPropagation(), e.preventDefault());
+    onClickCapture: (t) => {
+      O.current && ((O.current = !1), t.stopPropagation(), t.preventDefault());
     },
+    onClick: e.onClick
+      ? (t) => {
+          if (k || t.target.closest(`button, a, input, textarea, select`)) return;
+          e.onClick(t);
+          t.defaultPrevented || dismissToast(e.id);
+        }
+      : void 0,
+    onKeyDown: e.onClick
+      ? (t) => {
+          if (k || t.target !== t.currentTarget) return;
+          if (t.key !== `Enter` && t.key !== ` `) return;
+          t.preventDefault();
+          e.onClick(t);
+          dismissToast(e.id);
+        }
+      : void 0,
     children: (0, jsxRuntime.jsxs)(`div`, {
       ref: v,
       className: `ui-tsc__swipe`,
@@ -729,6 +748,7 @@ export type ToastOptions = {
     label: React.ReactNode;
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   };
+  onClick?: (event: React.MouseEvent | React.KeyboardEvent) => void;
   duration?: number;
   icon?: React.ReactNode;
   toaster?: string;
