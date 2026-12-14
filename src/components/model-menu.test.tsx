@@ -33,10 +33,12 @@ const configuration = vi.hoisted(() => ({
   blocked: () => true,
   select: vi.fn(),
 }));
+const availability = vi.hoisted(() => ({ ids: undefined as string[] | undefined }));
 vi.mock("../lib/store", () => ({
   useStore: () => ({
     configuration,
     data: {
+      installedProviderIds: availability.ids,
       providers: [
         { id: "codex", name: "Codex" },
         { id: "claude", name: "Claude" },
@@ -67,7 +69,10 @@ beforeAll(() => {
   Element.prototype.releasePointerCapture = vi.fn();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  availability.ids = undefined;
+});
 const controls: ConfigOption[] = [
   {
     id: "provider-model",
@@ -116,6 +121,28 @@ it.each(["grok", "claude"])("allows switching away from %s inside the create-pro
   await user.click(screen.getByRole("button", { name: "Codex" }));
   expect(providerChange).toHaveBeenCalledExactlyOnceWith("codex");
   expect(screen.getByRole("dialog", { name: "Create project" })).toBeTruthy();
+});
+it("omits agents with missing executables from the picker and shortcuts", async () => {
+  availability.ids = ["claude"];
+  const user = userEvent.setup();
+  render(
+    <ModelMenu
+      provider="claude"
+      controls={controls}
+      onChange={vi.fn()}
+      onProviderChange={vi.fn()}
+      recents={[
+        { providerId: "codex", optionId: "model", value: "codex-model", name: "Codex model" },
+      ]}
+      onRecentSelect={vi.fn()}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "Choose model and reasoning" }));
+  expect(screen.queryByText("Codex model")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Choose model" }));
+  await user.click(screen.getByRole("button", { name: "Choose agent" }));
+  expect(screen.queryByRole("button", { name: "Codex" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Claude" })).toBeTruthy();
 });
 it("offers workspace recents as one-click shortcuts, hiding the current pair", async () => {
   const user = userEvent.setup();

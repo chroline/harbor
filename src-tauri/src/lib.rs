@@ -335,32 +335,43 @@ impl AppState {
 #[tauri::command]
 async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Bootstrap, String> {
     let state = state.inner().clone();
-    tokio::task::spawn_blocking(move || Ok(Bootstrap {
-        projects: state.db.list("project")?,
-        workspaces: state
-            .db
-            .list::<Workspace>("workspace")?
-            .into_iter()
-            .map(workspaces::inspect)
-            .collect(),
-        providers: state.db.list("provider")?,
-        sessions: state
-            .db
-            .list::<SessionRecord>("session")?
-            .into_iter()
-            .map(|mut s| {
-                s.is_git = workspaces::git_directory(&s.cwd);
-                s
-            })
-            .collect(),
-        worktrees: state.db.list("worktree")?,
-        archives: state.db.list("archive")?,
-        settings: state
-            .db
-            .get("settings", "app")
-            .unwrap_or(json!({"theme":"dark","notifications":false})),
-        linear_connected: pull_requests::linear_connected(&state.db),
-    })).await.map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let providers = state.db.list::<ProviderDefinition>("provider")?;
+        let installed_provider_ids = providers
+            .iter()
+            .filter(|provider| acp::resolve_executable(&provider.command).is_some())
+            .map(|provider| provider.id.clone())
+            .collect();
+        Ok(Bootstrap {
+            projects: state.db.list("project")?,
+            workspaces: state
+                .db
+                .list::<Workspace>("workspace")?
+                .into_iter()
+                .map(workspaces::inspect)
+                .collect(),
+            providers,
+            installed_provider_ids: Some(installed_provider_ids),
+            sessions: state
+                .db
+                .list::<SessionRecord>("session")?
+                .into_iter()
+                .map(|mut s| {
+                    s.is_git = workspaces::git_directory(&s.cwd);
+                    s
+                })
+                .collect(),
+            worktrees: state.db.list("worktree")?,
+            archives: state.db.list("archive")?,
+            settings: state
+                .db
+                .get("settings", "app")
+                .unwrap_or(json!({"theme":"dark","notifications":false})),
+            linear_connected: pull_requests::linear_connected(&state.db),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn save_project(

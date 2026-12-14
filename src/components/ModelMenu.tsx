@@ -37,6 +37,7 @@ import { Field, Picker, ActionList } from "./fluid";
 import { ProviderIcon, providerGlyph, SpinnerIcon } from "./shared";
 import { useStore } from "../lib/store";
 import { chatMode } from "../lib/chat-mode";
+import { availableProviders } from "../lib/providers";
 import {
   options,
   values,
@@ -171,7 +172,7 @@ export function ModelMenu({
   );
   const legacyModes = duplicateLegacy ? [] : availableModes;
   const providerName =
-    data.providers.find((p) => p.id === provider)?.name ?? provider;
+    data.providers.find((p) => p.id === provider)?.name ?? (provider || "No agents available");
   const change = (id: string, value: string | boolean) => {
     if (
       // Effort lives beside the model popup and is independent of its pane.
@@ -184,15 +185,20 @@ export function ModelMenu({
   const changeSetting = (id: string, value: string | boolean) => {
     if (!disabled && !busy) onChange(id, value);
   };
+  const providers = availableProviders(data);
   const favorites = useFavoriteModels();
   const isCurrent = (m: RecentModel) =>
     m.providerId === provider && m.value === selected;
   // Favorites follow you across workspaces; recents fill in what isn't starred.
   const favoriteShortcuts = onRecentSelect
-    ? favorites.filter((f) => data.providers.some((p) => p.id === f.providerId))
+    ? favorites.filter((f) => providers.some((p) => p.id === f.providerId))
     : [];
   const shortcuts = onRecentSelect
-    ? recents.filter((r) => !isCurrent(r) && !isFavoriteModel(favorites, r))
+    ? recents.filter((r) =>
+        providers.some((p) => p.id === r.providerId) &&
+        !isCurrent(r) &&
+        !isFavoriteModel(favorites, r),
+      )
     : [];
   const agentName = (id: string) =>
     data.providers.find((p) => p.id === id)?.name ?? id;
@@ -284,7 +290,7 @@ export function ModelMenu({
           trailingIcon={busy ? SpinnerIcon : undefined}
           className="model-menu-trigger"
           aria-label="Choose model and reasoning"
-          disabled={disabled}
+          disabled={disabled || (!!onProviderChange && providers.length === 0)}
         >
           <span className="model-trigger-content flex items-center gap-1.5">
             <span className="model-trigger-name">
@@ -448,7 +454,7 @@ export function ModelMenu({
                             onKeyDown={navigateMenuList}
                           >
                             <ActionList
-                              items={data.providers.map((p) => ({
+                              items={providers.map((p) => ({
                                 id: p.id,
                                 selected: p.id === provider,
                                 onClick: () => chooseAgent(p.id),
@@ -465,7 +471,7 @@ export function ModelMenu({
                                 ),
                               }))}
                             />
-                            {!data.providers.length && (
+                            {!providers.length && (
                               <p className="model-menu-empty">
                                 No agents available
                               </p>

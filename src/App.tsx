@@ -5,7 +5,7 @@ import { projectGlyph } from "./components/ProjectIcon";
 import { ProjectContext } from "./components/ProjectContext";
 import type { Project } from "./lib/bindings/Project";
 import { Tooltip } from "./components/ui/tooltip";
-import { supportedProviderId, defaultProvider } from "./lib/providers";
+import { supportedProviderId, defaultProvider, preferredAvailableProvider } from "./lib/providers";
 import {
   prepareAttachments,
   restoreDraftFiles,
@@ -287,9 +287,11 @@ export default function App() {
   const topbar = useRef<HTMLElement>(null);
   const [prompt, setPrompt] = useState("");
   const [files, setFiles] = useDraftFiles("home");
-  const [provider, setProvider] = useState(defaultProvider());
+  const [preferredProvider, setProvider] = useState(defaultProvider());
+  const providerDefinition = preferredAvailableProvider(data, preferredProvider);
+  const provider = providerDefinition?.id ?? "";
   const modelState = useProviderConfig(
-    data.providers.find((p) => p.id === provider),
+    providerDefinition,
     ready,
   );
   const [workspace, setWorkspace] = useState("");
@@ -300,7 +302,7 @@ export default function App() {
   const selectedWorkspace = data.workspaces.find((w) => w.id === workspace);
   const canWorktree = !!selectedWorkspace?.isGitRoot;
   const catalog = useCommandCatalog(
-    data.providers.find((p) => p.id === provider),
+    providerDefinition,
     selectedWorkspace?.path ?? null,
     ready && view === "home",
   );
@@ -414,6 +416,7 @@ export default function App() {
       if (session && !fresh) { updateSession(session); go({ session: session.id }); return; }
       if (fresh && session && ["working", "connecting", "needs_input"].includes(session.status)) throw new Error("Finish or stop the orchestrator and its workers before starting fresh.");
       if (creatingRef.current) return;
+      if (!provider) throw new Error("No agents available.");
       creatingRef.current = true;
       setCreating(true);
       setStartingProject(project);
@@ -439,6 +442,7 @@ export default function App() {
   const contextProject = projectsEnabled && active && isProjectSession(active) ? data.projects.find((p) => p.id === active.projectId) : undefined;
   const canCreate =
     ready &&
+    !!provider &&
     (!workspace || !!selectedWorkspace?.available) &&
     !creating &&
     !addingWorkspace &&
@@ -1186,7 +1190,7 @@ export default function App() {
         </div>
         {contextOpen && contextProject && <ProjectContext key={contextProject.id} projectId={contextProject.id} sessionId={active?.isOrchestrator || active?.parentSessionId ? active.id : undefined} onClose={() => setContextOpen(false)} />}
       </div>
-      {projectsEnabled && projectDialog && <ProjectDialog project={projectDialog === "new" ? undefined : projectDialog} workspaces={data.workspaces} modelMenu={projectDialog === "new" ? <DiscoveryModelMenu state={modelState} provider={provider} onProviderChange={(id) => setProvider(defaultProvider(id))} disabled={creating} /> : undefined} startDisabled={projectDialog === "new" && (modelState.busy || creating)} onClose={() => setProjectDialog(null)} onSaved={async (project) => { await refresh(); await openProject(project, false, true); }} />}
+      {projectsEnabled && projectDialog && <ProjectDialog project={projectDialog === "new" ? undefined : projectDialog} workspaces={data.workspaces} modelMenu={projectDialog === "new" ? <DiscoveryModelMenu state={modelState} provider={provider} onProviderChange={(id) => setProvider(defaultProvider(id))} disabled={creating} /> : undefined} startDisabled={projectDialog === "new" && (!provider || modelState.busy || creating)} onClose={() => setProjectDialog(null)} onSaved={async (project) => { await refresh(); await openProject(project, false, true); }} />}
       {projectsEnabled && (
       <CommandMenuDialog
         open={!!projectHistory}

@@ -1,4 +1,4 @@
-import { supportedProviderId, defaultProvider } from "../lib/providers";
+import { supportedProviderId, defaultProvider, preferredAvailableProvider } from "../lib/providers";
 import { prepareAttachments, restoreDraftFiles } from "../lib/attachments";
 import {
   normalizeCommandAliases,
@@ -56,9 +56,11 @@ export function LaunchDialog({
   const [workspaceId, setWorkspace] = useState(initialWorkspace);
   const workspace = data.workspaces.find((w) => w.id === workspaceId);
   const canWorktree = !!workspace?.isGitRoot;
-  const [provider, setProvider] = useState(defaultProvider(initialProvider));
+  const [preferredProvider, setProvider] = useState(defaultProvider(initialProvider));
+  const providerDefinition = preferredAvailableProvider(data, preferredProvider);
+  const provider = providerDefinition?.id ?? "";
   const modelState = useProviderConfig(
-    data.providers.find((p) => p.id === provider),
+    providerDefinition,
     open && ready,
   );
   const [prompt, setPrompt] = useState(initialPrompt);
@@ -73,7 +75,7 @@ export function LaunchDialog({
   const session = data.sessions.find((s) => s.id === sessionId);
   const sessionMode = useSessionMode(session, busy, true);
   const discoveredCatalog = useCommandCatalog(
-    data.providers.find((p) => p.id === provider),
+    providerDefinition,
     session?.cwd ?? workspace?.path ?? null,
     open && ready && !session,
   );
@@ -191,6 +193,7 @@ export function LaunchDialog({
     }
   };
   const canSubmit =
+    (!!session || !!provider) &&
     !busy &&
     !modelState.busy &&
     !(modelState.error && modelState.pending) &&
