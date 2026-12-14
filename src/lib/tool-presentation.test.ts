@@ -1,3 +1,4 @@
+import { getAdapter } from "@/adapters";
 import { expect, it } from "vitest";
 import {
   resultText,
@@ -5,6 +6,7 @@ import {
   toolActivityLabel,
   toolFileChanges,
   toolPresentation,
+  wakeupPresentation,
 } from "./tool-presentation";
 import type { Tool } from "./protocol";
 const tool = (patch: Partial<Tool> = {}): Tool => ({
@@ -80,13 +82,11 @@ it("uses worker response metadata without transport details", () => {
   const result = toolPresentation(
     tool({
       name: "Agent",
-      claudeCode: {
-        toolResponse: {
-          description: "Map validator flows",
-          prompt: "Investigate confirmation",
-          isAsync: true,
-          agentId: "hidden",
-        },
+      providerResponse: {
+        description: "Map validator flows",
+        prompt: "Investigate confirmation",
+        isAsync: true,
+        agentId: "hidden",
       },
       rawOutput: "agentId: hidden",
     }),
@@ -255,43 +255,50 @@ it("includes the actual filename in generic read titles without inventing a tool
 });
 
 it("special-cases wakeups without inventing a time or hiding failures", () => {
+  const claude = getAdapter("claude").descriptor.scheduledWait;
+  const withoutContract = tool({ name: "ScheduleWakeup" });
+  expect(wakeupPresentation(withoutContract)).toBeUndefined();
   expect(
-    toolPresentation(
+    wakeupPresentation(withoutContract, getAdapter("codex").descriptor.scheduledWait),
+  ).toBeUndefined();
+  expect(
+    wakeupPresentation(
       tool({
         name: "ScheduleWakeup",
         rawInput: { delaySeconds: 1200 },
         rawOutput:
           "Next wakeup scheduled for 12:06:00 (in 1233s). Internal instructions.",
       }),
-    ).wakeup,
+      claude,
+    ),
   ).toEqual({ title: "Wakeup scheduled for 12:06:00", delay: "20 min delay" });
   expect(
-    toolPresentation(
+    wakeupPresentation(
       tool({
         name: "ScheduleWakeup",
         rawInput: { delaySeconds: 90 },
         status: "in_progress",
       }),
-    ).wakeup,
+      claude,
+    ),
   ).toEqual({ title: "Scheduling wakeup", delay: "1 min 30 sec delay" });
   expect(
-    toolPresentation(
+    wakeupPresentation(
       tool({
         name: "ScheduleWakeup",
         rawInput: { delaySeconds: -1 },
         rawOutput: "Changed receipt format",
       }),
-    ).wakeup,
+      claude,
+    ),
   ).toEqual({ title: "Wakeup scheduled", delay: undefined });
-  const failed = toolPresentation(
-    tool({
-      name: "ScheduleWakeup",
-      status: "failed",
-      rawOutput: { error: "Scheduling unavailable" },
-    }),
-  );
-  expect(failed.wakeup).toBeUndefined();
-  expect(failed.output).toEqual(["Scheduling unavailable"]);
+  const failed = tool({
+    name: "ScheduleWakeup",
+    status: "failed",
+    rawOutput: { error: "Scheduling unavailable" },
+  });
+  expect(wakeupPresentation(failed, claude)).toBeUndefined();
+  expect(toolPresentation(failed).output).toEqual(["Scheduling unavailable"]);
 });
 
 it("labels activity rows with a gerund while running and past tense after", () => {

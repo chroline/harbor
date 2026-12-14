@@ -53,12 +53,15 @@ interface StreamingTextProps {
   className?: string;
   /** Milliseconds between words that arrive after mount. */
   wordMs?: number;
+  /** Animate text that arrives as part of a newly mounted Markdown element. */
+  animateOnMount?: boolean;
 }
 
 const StreamingText = memo(function StreamingText({
   children,
   className,
   wordMs = 16,
+  animateOnMount = false,
 }: StreamingTextProps) {
   const parts = useMemo(() => splitWords(children), [children]);
   const count = countWords(parts);
@@ -67,7 +70,7 @@ const StreamingText = memo(function StreamingText({
     reducedMotionNow,
     () => false,
   );
-  const presentOnMount = useRef(count);
+  const presentOnMount = useRef(animateOnMount ? 0 : count);
   const countRef = useRef(count);
   countRef.current = count;
   const shownRef = useRef(count);
@@ -112,13 +115,14 @@ const StreamingText = memo(function StreamingText({
   let pending = "";
   let caughtUp = false;
   const visible: ReactNode[] = [];
+  const visibleCount = reduced || wordMs <= 0 ? count : shown;
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index]!;
     if (!isWord(part)) {
       pending += part;
       continue;
     }
-    if (wordIndex >= shown) {
+    if (wordIndex >= visibleCount) {
       caughtUp = true;
       break;
     }

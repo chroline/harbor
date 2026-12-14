@@ -1,3 +1,4 @@
+import { findAdapter } from "@/adapters";
 import { ThinkingIndicatorGlyph } from "./ui/thinking-indicator";
 import { supportedProviderId } from "../lib/providers";
 import { useId, useRef, useState } from "react";
@@ -20,8 +21,6 @@ import { array, record, str } from "../lib/protocol";
 import { invalidateProviderConfig } from "../lib/provider-config";
 import type { ProviderProbe } from "../lib/bindings/ProviderProbe";
 import type { ProviderDefinition } from "../lib/bindings/ProviderDefinition";
-
-const antigravityAutoApprovalArg = "--dangerously-skip-permissions";
 
 export function ProviderEditor({
   provider,
@@ -55,7 +54,8 @@ export function ProviderEditor({
     .split("\n")
     .map((arg) => arg.trim())
     .filter(Boolean);
-  const autoApprove = argumentList.includes(antigravityAutoApprovalArg);
+  const autoApproval = findAdapter(provider.id)?.behavior.autoApproval;
+  const autoApprove = autoApproval ? argumentList.includes(autoApproval.argument) : false;
   const setCommand = (command: string) => {
     setProbe(null);
     setValue((v) => ({
@@ -141,13 +141,13 @@ export function ProviderEditor({
           A command name or an absolute file path.
         </small>
       </div>
-      {provider.id === "antigravity" && (
+      {autoApproval && (
         <div className="provider-editor-toggle">
           <div>
             <strong>Auto-approve tool requests</strong>
             <p>
               Run commands, edit files, and use connected tools without asking.
-              Applies the next time Harbor starts Antigravity.
+              {autoApproval.restartHint}
             </p>
           </div>
           <Switch
@@ -159,8 +159,8 @@ export function ProviderEditor({
               setProbe(null);
               setArgs(
                 (autoApprove
-                  ? argumentList.filter((arg) => arg !== antigravityAutoApprovalArg)
-                  : [...argumentList, antigravityAutoApprovalArg]
+                  ? argumentList.filter((arg) => arg !== autoApproval.argument)
+                  : [...argumentList, autoApproval.argument]
                 ).join("\n"),
               );
             }}

@@ -6,6 +6,9 @@ pub(crate) mod plan;
 pub(crate) mod questions;
 mod workers;
 pub struct GrokBuild;
+fn session_files(home: &std::path::Path, cwd: &std::path::Path, id: &str) -> Option<std::path::PathBuf> {
+    plan::plan_path(home, cwd, id).and_then(|plan| plan.parent().map(|parent| parent.join("images")))
+}
 
 // Grok sends shell command text in `command` with no ACP args.
 pub(crate) fn terminal_command(command: &str) -> tokio::process::Command {
@@ -20,7 +23,26 @@ pub(crate) fn terminal_command(command: &str) -> tokio::process::Command {
     process
 }
 impl Adapter for GrokBuild {
-    fn project_orchestration(&self) -> ProjectOrchestration { crate::projects::communication(SupportedProviderId::Grok) }
+    fn project_orchestration(&self) -> ProjectOrchestration {
+        crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
+    }
+    fn runtime(&self) -> RuntimeContract {
+        RuntimeContract {
+            native_runtime: NativeRuntime::Direct,
+            project_server: ProjectServer::Session,
+            turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
+            turn_notifications: None,
+            normalize_initialize: Some(normalize_initialize),
+            async_questions: None,
+            native_questions: Some(NativeQuestions {
+                method: questions::METHOD,
+                request: questions::elicitation,
+                response: questions::response,
+            }),
+            terminal_without_args: Some(terminal_command),
+            session_files: Some(session_files),
+        }
+    }
     fn descriptor(&self) -> AdapterDescriptor {
         AdapterDescriptor {
             id: SupportedProviderId::Grok,
@@ -31,6 +53,9 @@ impl Adapter for GrokBuild {
             install_hint: "Install Grok Build: curl -fsSL https://x.ai/cli/install.sh | bash; then run grok login".into(),
             color: "sand".into(),
             transport: Transport::AcpV1,
+            scheduled_wait: ScheduledWaitContract::Unverified {
+                reason: "Scheduled waits have not been verified over Grok Build ACP.".into(),
+            },
             workers: WorkerStrategy::DirectAttachment,
             plan_approval: PlanApprovalContract::Implemented {
                 implement_option_id: "approved".into(),

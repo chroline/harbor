@@ -1,6 +1,6 @@
 //! ACP session identity must survive reconnects without creating replacement chats.
 use crate::{
-    adapters::claude_code::turns,
+    adapters::{self, contract::TurnStatusMetadata},
     types::{AgentCapabilities, SessionRecord},
 };
 use serde_json::{json, Value};
@@ -10,8 +10,10 @@ pub fn request(
     load: bool,
 ) -> Result<(&'static str, Value), String> {
     let mut params = json!({"cwd":session.cwd,"mcpServers":[]});
-    if session.provider_id == "claude" {
-        params["_meta"]["claudeCode"]["emitRawSDKMessages"] = json!(turns::sdk_message_filters());
+    if let Some(notifications) = adapters::resolve(&session.provider_id).ok()
+        .and_then(|adapter| adapter.runtime().turn_notifications)
+    {
+        (notifications.configure_session)(&mut params);
     }
     if !load {
         return Ok(("session/new", params));
@@ -68,12 +70,15 @@ pub enum ExternalTurn {
     End,
 }
 
-pub fn external_turn(update: &Value) -> Option<ExternalTurn> {
+pub fn external_turn(update: &Value, metadata: TurnStatusMetadata) -> Option<ExternalTurn> {
     let kind = update.get("sessionUpdate").and_then(|v| v.as_str())?;
     if kind == "session_info_update" {
         let meta = update.get("_meta").and_then(|v| v.as_object())?;
         for (key, value) in meta {
-            if key == "turn" || key.ends_with("/turn") {
+            let matches = match metadata {
+                TurnStatusMetadata::BareOrNamespaced => key == "turn" || key.ends_with("/turn"),
+            };
+            if matches {
                 return match value.as_str() {
                     Some("busy") => Some(ExternalTurn::Start),
                     Some("idle") => Some(ExternalTurn::End),
@@ -139,7 +144,7 @@ mod tests {
         let mut caps = AgentCapabilities::default();
         let (method, params) = request(&session, &caps, false).unwrap();
         assert_eq!(method, "session/new");
-        let filters = json!(turns::sdk_message_filters());
+        let filters = json!(crate::adapters::claude_code::turns::sdk_message_filters());
         assert_eq!(params["_meta"]["claudeCode"]["emitRawSDKMessages"], filters);
         assert!(request(&session, &caps, true).is_err());
         caps.resume_session = true;
@@ -160,27 +165,27 @@ mod tests {
     #[test]
     fn live_turn_content_is_work_and_a_turn_marker_ends_it() {
         assert_eq!(
-            external_turn(&json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}})),
+            external_turn(&json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}), TurnStatusMetadata::BareOrNamespaced),
             Some(ExternalTurn::Start)
         );
         assert_eq!(
-            external_turn(&json!({"sessionUpdate":"tool_call_update","status":"in_progress"})),
+            external_turn(&json!({"sessionUpdate":"tool_call_update","status":"in_progress"}), TurnStatusMetadata::BareOrNamespaced),
             Some(ExternalTurn::Start)
         );
         assert_eq!(
-            external_turn(&json!({"sessionUpdate":"tool_call_update","status":"completed"})),
+            external_turn(&json!({"sessionUpdate":"tool_call_update","status":"completed"}), TurnStatusMetadata::BareOrNamespaced),
             None
         );
         assert_eq!(
-            external_turn(&json!({"sessionUpdate":"session_info_update","_meta":{"opencode/turn":"idle"}})),
+            external_turn(&json!({"sessionUpdate":"session_info_update","_meta":{"opencode/turn":"idle"}}), TurnStatusMetadata::BareOrNamespaced),
             Some(ExternalTurn::End)
         );
         assert_eq!(
-            external_turn(&json!({"sessionUpdate":"session_info_update","title":"Rename"})),
+            external_turn(&json!({"sessionUpdate":"session_info_update","title":"Rename"}), TurnStatusMetadata::BareOrNamespaced),
             None
         );
         assert_eq!(
-            external_turn(&json!({"sessionUpdate":"usage_update","used":1,"size":2})),
+            external_turn(&json!({"sessionUpdate":"usage_update","used":1,"size":2}), TurnStatusMetadata::BareOrNamespaced),
             None
         );
         assert_eq!(external_turn_status("completed", ExternalTurn::Start, false), Some("working"));

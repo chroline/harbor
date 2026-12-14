@@ -1,9 +1,8 @@
 //! ACP v1 JSON-RPC transport. Unknown extension payloads are retained verbatim.
 use crate::types::ProviderDefinition;
 use crate::adapters::{self, Capability};
-use crate::adapters::claude_code::turns as claude_turns;
-use crate::adapters::contract::{PlanProtocol,PermissionResponse};
-use crate::adapters::{codex::questions as codex_questions, grok_build::questions as grok_questions, SupportedProviderId};
+use crate::adapters::contract::{PlanProtocol, PermissionResponse, ProjectServer, RuntimeContract};
+use crate::adapters::SupportedProviderId;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -74,6 +73,7 @@ pub struct Rpc {
     sink: Sink,
     discovery: bool,
     provider_id: SupportedProviderId,
+    pub(crate) runtime: RuntimeContract,
     async_question_bridge: AtomicBool,
     project: bool,
     answered_async_questions: Mutex<HashSet<String>>,
@@ -126,18 +126,6 @@ pub fn workspace_path(root: &Path, path: &str, write: bool) -> Result<PathBuf, S
         return Err("Path is outside this session's workspace".into());
     }
     Ok(canonical)
-}
-/// Process-local overrides: native blocking question responses, inherited by workers.
-fn project_codex_config(existing: Option<&str>) -> Result<Value, String> {
-    let mut config: Value = existing.map(serde_json::from_str).transpose().map_err(err)?.unwrap_or(json!({}));
-    let object = config.as_object_mut().ok_or("CODEX_CONFIG must be an object")?;
-    let features = object.entry("features").or_insert_with(|| json!({})).as_object_mut().ok_or("CODEX_CONFIG features must be an object")?;
-    features.insert("default_mode_request_user_input".into(), json!(false));
-    features.insert("multi_agent".into(),json!(false));
-    features.insert("multi_agent_v2".into(),json!(false));
-    features.insert("multi_agent_v2_dynamic_tools".into(),json!(false));
-    object.entry("suppress_unstable_features_warning").or_insert(json!(true));
-    Ok(config)
 }
 impl Rpc {
     pub async fn grant_attachment_reads(&self, paths: &[PathBuf]) {
@@ -200,13 +188,12 @@ impl Rpc {
             .kill_on_drop(true);
         #[cfg(unix)]
         cmd.process_group(0);
-        if project && provider.id == "codex" {
-            let mut config = project_codex_config(std::env::var("CODEX_CONFIG").ok().as_deref())?;
-            if let Some(server)=project_server {
-                let env=server["env"].as_array().into_iter().flatten().filter_map(|e|Some((e["name"].as_str()?.to_owned(),e["value"].clone()))).collect::<serde_json::Map<_,_>>();
-                config["mcp_servers"]["harbor_project"]=json!({"command":server["command"],"args":server["args"],"env":env,"tool_timeout_sec":86400});
+        let runtime = adapter.runtime();
+        if project {
+            if let ProjectServer::Environment(environment) = runtime.project_server {
+                let (key, value) = environment(project_server)?;
+                cmd.env(key, value);
             }
-            cmd.env("CODEX_CONFIG", config.to_string());
         }
         let mut child = cmd.spawn().map_err(err)?;
         let input = child.stdin.take().ok_or("Missing stdin")?;
@@ -223,6 +210,7 @@ impl Rpc {
         let rpc = Arc::new(Self {
             discovery,
             provider_id: adapter.descriptor().id,
+            runtime,
             async_question_bridge: AtomicBool::new(false),
             project,
             answered_async_questions: Mutex::new(HashSet::new()),
@@ -343,12 +331,13 @@ impl Rpc {
             }
         } else { wait.await? };
         if method == "initialize" {
-            if self.provider_id == SupportedProviderId::Grok {
-                adapters::grok_build::normalize_initialize(&mut result);
+            if let Some(normalize) = self.runtime.normalize_initialize {
+                normalize(&mut result);
             }
-            self.async_question_bridge.store(!self.project && self.provider_id == SupportedProviderId::Codex
-                && result["agentInfo"]["name"] == "@agentclientprotocol/codex-acp"
-                && matches!(result["agentInfo"]["version"].as_str(), Some("2.1.1" | "2.3.0")), Ordering::SeqCst);
+            self.async_question_bridge.store(
+                !self.project && self.runtime.async_questions.is_some_and(|questions| (questions.supports)(&result)),
+                Ordering::SeqCst,
+            );
         }
         if method == "session/prompt" && result["stopReason"] != "cancelled" {
             if let Some(thread) = params["sessionId"].as_str() { self.restore_async_questions(thread, &[]).await?; }
@@ -372,7 +361,8 @@ impl Rpc {
         drop(seen);
         let cwd = self.cwd.clone();
         let thread = thread.to_owned();
-        let requests = tokio::task::spawn_blocking(move || codex_questions::load(&thread, &cwd, &ignored)).await.map_err(err)??;
+        let Some(protocol) = self.runtime.async_questions else { return Ok(()); };
+        let requests = tokio::task::spawn_blocking(move || (protocol.load)(&thread, &cwd, &ignored)).await.map_err(err)??;
         let mut inbound = self.inbound.lock().await;
         // An answer can arrive while the native receipt is being read.
         let answered = self.answered_async_questions.lock().await;
@@ -387,19 +377,23 @@ impl Rpc {
     }
     pub async fn async_question_answer(&self, id: &Value, result: &Value) -> Result<Option<String>, String> {
         if self.project {
-            if self.inbound.lock().await.get(&id.to_string()).is_some_and(codex_questions::is_async) { return Err("Project questions require a native tool response; synthetic answer prompts are disabled".into()); }
+            if self.inbound.lock().await.get(&id.to_string()).is_some_and(adapters::is_recorded_async_question) { return Err("Project questions require a native tool response; synthetic answer prompts are disabled".into()); }
             return Ok(None);
         }
         let inbound = self.inbound.lock().await;
-        let Some(request) = inbound.get(&id.to_string()).filter(|r| codex_questions::is_async(r)) else { return Ok(None); };
+        let Some(request) = inbound.get(&id.to_string()).filter(|r| adapters::is_recorded_async_question(r)) else { return Ok(None); };
         if result["action"] != "accept" { return Ok(None); }
-        codex_questions::answer_text(request, result).map(Some)
+        let protocol = self.runtime.async_questions.ok_or("This agent cannot continue an asynchronous question")?;
+        (protocol.answer_text)(request, result).map(Some)
     }
     pub async fn record_async_answer(&self, id: Value, result: Value) -> Result<(), String> {
         let mut inbound = self.inbound.lock().await;
-        let request = inbound.get(&id.to_string()).filter(|r| codex_questions::is_async(r))
+        let request = inbound.get(&id.to_string()).filter(|r| adapters::is_recorded_async_question(r))
             .ok_or("This question has already been answered or cancelled")?;
-        if result["action"] == "accept" { codex_questions::answer_text(request, &result)?; }
+        if result["action"] == "accept" {
+            let protocol = self.runtime.async_questions.ok_or("This agent cannot continue an asynchronous question")?;
+            (protocol.answer_text)(request, &result)?;
+        }
         else if !matches!(result["action"].as_str(), Some("decline" | "cancel")) { return Err("Invalid question response".into()); }
         inbound.remove(&id.to_string());
         if let Some(id) = id.as_str() { self.answered_async_questions.lock().await.insert(id.to_owned()); }
@@ -437,7 +431,7 @@ impl Rpc {
     }
 
     pub async fn answer(&self, id: Value, result: Value) -> Result<(), String> {
-        let is_async = self.inbound.lock().await.get(&id.to_string()).is_some_and(codex_questions::is_async);
+        let is_async = self.inbound.lock().await.get(&id.to_string()).is_some_and(adapters::is_recorded_async_question);
         if is_async {
             if result["action"] == "accept" { return Err("Async question answers must be submitted as user input".into()); }
             return self.record_async_answer(id, result).await;
@@ -448,7 +442,7 @@ impl Rpc {
             .await
             .remove(&id.to_string())
             .ok_or("This request has already been answered or cancelled")?;
-        if (request["method"] == "elicitation/create" || self.is_native_question(&request)) && (!matches!(result["action"].as_str(), Some("accept" | "decline" | "cancel")) || (result["action"] == "accept" && !result["content"].is_object())) {
+        if (request["method"] == "elicitation/create" || self.native_question(&request).is_some()) && (!matches!(result["action"].as_str(), Some("accept" | "decline" | "cancel")) || (result["action"] == "accept" && !result["content"].is_object())) {
             self.inbound.lock().await.insert(id.to_string(), request);
             return Err("Invalid elicitation response".into());
         }
@@ -493,13 +487,11 @@ impl Rpc {
         }
         let method = msg["method"].as_str().unwrap_or("");
         let params = msg["params"].clone();
-        if self.provider_id == SupportedProviderId::Claude
-            && method == claude_turns::SDK_MESSAGE
-            && msg.get("id").is_none()
+        if let Some(notifications) = self.runtime.turn_notifications.as_ref()
+            .filter(|notifications| notifications.method == method && msg.get("id").is_none())
         {
-            // Keep only the lifecycle signal. The SDK payload can include
-            // transcript text and provider accounting details.
-            if let Some(update) = claude_turns::turn_end_update(&params) {
+            // Only retain lifecycle signals, since notifications may contain transcript text.
+            if let Some(update) = (notifications.update)(&params) {
                 (self.sink)("session/update", update);
             }
             return;
@@ -525,8 +517,8 @@ impl Rpc {
                 }
                 return;
             }
-            if self.is_native_question(&msg) {
-                match grok_questions::elicitation(&msg) {
+            if let Some(protocol) = self.native_question(&msg) {
+                match (protocol.request)(&msg) {
                     Ok(ui) => {
                         self.inbound.lock().await.insert(id.to_string(), msg.clone());
                         (self.sink)("request", ui);
@@ -564,14 +556,14 @@ impl Rpc {
         }
     }
     fn encode_response(&self,request:&Value,result:&Value)->Reply {
-        if self.is_native_question(request) { return grok_questions::response(request, result); }
+        if let Some(protocol) = self.native_question(request) { return (protocol.response)(request, result); }
         if let Some(protocol)=self.plan_protocol.supported().filter(|protocol|Some(protocol.method())==request["method"].as_str()) {
             let decision:PermissionResponse=serde_json::from_value(result.clone()).map_err(err)?;
             serde_json::to_value(protocol.response(&decision)?).map_err(err)
         } else {Ok(result.clone())}
     }
-    fn is_native_question(&self, request: &Value) -> bool {
-        self.provider_id == SupportedProviderId::Grok && request["method"] == grok_questions::METHOD
+    fn native_question(&self, request: &Value) -> Option<&crate::adapters::contract::NativeQuestions> {
+        self.runtime.native_questions.as_ref().filter(|protocol| request["method"] == protocol.method)
     }
     async fn session_plan_path(&self, p: &Value, write: bool) -> Option<PathBuf> {
         let protocol=self.plan_protocol.supported()?;
@@ -621,11 +613,9 @@ impl Rpc {
                     self.cwd.clone()
                 };
                 let has_args = p["args"].as_array().is_some_and(|args| !args.is_empty());
-                let mut cmd = if self.provider_id == SupportedProviderId::Grok && !has_args {
-                    adapters::grok_build::terminal_command(command)
-                } else {
-                    Command::new(command)
-                };
+                let mut cmd = self.runtime.terminal_without_args
+                    .filter(|_| !has_args)
+                    .map_or_else(|| Command::new(command), |shell| shell(command));
                 if let Some(args) = p["args"].as_array() {
                     for a in args {
                         cmd.arg(a.as_str().ok_or("Invalid argument")?);
@@ -792,16 +782,16 @@ impl Rpc {
     pub async fn cancel_finished_turn_requests(&self, thread: &str) { self.cancel_pending_requests(false,Some(thread)).await; }
     async fn cancel_pending_requests(&self, include_async: bool, thread: Option<&str>) {
         let mut inbound = self.inbound.lock().await;
-        let keys = inbound.iter().filter(|(_, request)| (include_async || !codex_questions::is_async(request)) && thread.is_none_or(|thread| request["params"]["sessionId"].as_str().is_none_or(|owner|owner==thread))).map(|(id, _)| id.clone()).collect::<Vec<_>>();
+        let keys = inbound.iter().filter(|(_, request)| (include_async || !adapters::is_recorded_async_question(request)) && thread.is_none_or(|thread| request["params"]["sessionId"].as_str().is_none_or(|owner|owner==thread))).map(|(id, _)| id.clone()).collect::<Vec<_>>();
         let pending = keys.into_iter().filter_map(|id| inbound.remove(&id)).collect::<Vec<_>>();
         drop(inbound);
         for req in pending {
-            if codex_questions::is_async(&req) {
+            if adapters::is_recorded_async_question(&req) {
                 if let Some(id) = req["id"].as_str() { self.answered_async_questions.lock().await.insert(id.to_owned()); }
                 (self.sink)("answered", json!({"id":req["id"],"result":{"action":"cancel"}}));
                 continue;
             }
-            let recorded_result = if req["method"] == "elicitation/create" || self.is_native_question(&req) { json!({"action":"cancel"}) } else { json!({"outcome":{"outcome":"cancelled"}}) };
+            let recorded_result = if req["method"] == "elicitation/create" || self.native_question(&req).is_some() { json!({"action":"cancel"}) } else { json!({"outcome":{"outcome":"cancelled"}}) };
             let reply=match self.encode_response(&req,&recorded_result) {
                 Ok(result)=>json!({"jsonrpc":"2.0","id":req["id"],"result":result}),
                 Err(message)=>json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32603,"message":message}}),
@@ -945,7 +935,7 @@ mod tests {
         let transitions = events.lock().unwrap().iter().filter_map(|(kind, payload)| {
             assert_ne!(kind, "_claude/sdkMessage");
             assert_eq!(payload["sessionId"], sid);
-            let turn = external_turn(&payload["update"])?;
+            let turn = external_turn(&payload["update"], rpc.runtime.turn_status_metadata)?;
             status = external_turn_status(status, turn, false)?;
             Some(status)
         }).collect::<Vec<_>>();
@@ -1146,13 +1136,13 @@ mod tests {
     }
     #[test]
     fn project_config_enables_native_questions_without_changing_other_settings() {
-        let config = project_codex_config(Some(r#"{"model":"kept","features":{"other":true},"sandbox_mode":"workspace-write"}"#)).unwrap();
+        let config = adapters::codex::project_codex_config(Some(r#"{"model":"kept","features":{"other":true},"sandbox_mode":"workspace-write"}"#)).unwrap();
         assert_eq!(config["features"]["default_mode_request_user_input"], false);
         for feature in ["multi_agent", "multi_agent_v2", "multi_agent_v2_dynamic_tools"] { assert_eq!(config["features"][feature], false); }
         assert_eq!(config["sandbox_mode"], "workspace-write");
         assert_eq!(config["model"], "kept");
         assert_eq!(config["features"]["other"], true);
-        assert!(project_codex_config(Some("[]")).is_err());
+        assert!(adapters::codex::project_codex_config(Some("[]")).is_err());
     }
     #[tokio::test]
     async fn projects_reject_synthetic_answer_prompts_but_accept_native_responses() {

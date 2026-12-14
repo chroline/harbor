@@ -1,5 +1,5 @@
 import type { SupportedProviderId } from "@/lib/bindings/SupportedProviderId";
-import type { AdapterRegistry, PlanReview } from "./contract";
+import type { AdapterRegistry, FrontendBehavior, PlanReview } from "./contract";
 import { antigravity } from "./antigravity";
 import { claudeCode } from "./claude-code";
 import { codex } from "./codex";
@@ -12,6 +12,19 @@ export const adapters = {
   grok: grokBuild,
   opencode,
 } satisfies AdapterRegistry;
+// Saved events can predate provider labels. Apply only recognized wire formats
+// when interpreting those events, using the same rules as live conversations.
+export const recordedBehaviors: readonly FrontendBehavior[] = Object.values(
+  adapters,
+).map((adapter) => adapter.behavior);
+
+export function isRecordedAsyncQuestion(meta: Record<string, unknown>) {
+  return recordedBehaviors.some(
+    ({ replay }) =>
+      replay.asyncQuestionMarker !== null &&
+      meta[replay.asyncQuestionMarker] === true,
+  );
+}
 export const DEFAULT_ADAPTER_ID = "codex" satisfies SupportedProviderId;
 export function isAdapterId(id: string): id is SupportedProviderId {
   return Object.hasOwn(adapters, id);

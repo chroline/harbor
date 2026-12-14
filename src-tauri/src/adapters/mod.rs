@@ -35,6 +35,11 @@ pub fn require_provider(id: &str) -> Result<SupportedProviderId, String> {
 pub fn resolve(id: &str) -> Result<&'static dyn Adapter, String> {
     Ok(get(require_provider(id)?))
 }
+pub fn is_recorded_async_question(request: &Value) -> bool {
+    IDS.iter().any(|id| {
+        get(*id).runtime().async_questions.is_some_and(|questions| (questions.is_request)(request))
+    })
+}
 pub fn descriptors() -> Vec<AdapterDescriptor> {
     IDS.iter().copied().map(|id| get(id).descriptor()).collect()
 }

@@ -229,11 +229,12 @@ const entries = timeline(transcript).map((entry) =>
           ...entry.tool,
           name: undefined,
           locations: undefined,
-          claudeCode: undefined,
+          providerResponse: undefined,
         },
       }
     : entry,
 );
+const providerProps = { providerId: codex ? "codex" : "claude" };
 const Transcript = before ? ChatTranscriptBefore : ChatTranscript;
 const Card = before ? ToolCardBefore : ToolCard;
 document.documentElement.classList.add("dark");
@@ -254,9 +255,15 @@ createRoot(document.getElementById("root")!).render(
       </nav>
     </header>
     <Transcript
+      {...providerProps}
       entries={entries}
       renderTool={(tool: Tool) => (
-        <Card detailsOnly tool={tool} terminals={transcript.terminals} />
+        <Card
+          {...providerProps}
+          detailsOnly
+          tool={tool}
+          terminals={transcript.terminals}
+        />
       )}
     />
   </main>,

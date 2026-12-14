@@ -1,11 +1,15 @@
 import { Clock } from "../lib/icons";
 import type { Tool } from "../lib/protocol";
-import { wakeupPresentation } from "../lib/tool-presentation";
+import type { wakeupPresentation } from "../lib/tool-presentation";
 import { TraceStep, traceStatus } from "./AgentTrace";
 
-export function WakeupTool({ tool }: { tool: Tool }) {
-  const wakeup = wakeupPresentation(tool);
-  if (!wakeup) return null;
+export function WakeupTool({
+  tool,
+  wakeup,
+}: {
+  tool: Tool;
+  wakeup: NonNullable<ReturnType<typeof wakeupPresentation>>;
+}) {
   return (
     <TraceStep
       label={wakeup.title}

@@ -1,5 +1,7 @@
 import { WakeupTool } from "./WakeupTool";
-import { Fragment, useRef, useState, type ReactNode } from "react";
+import { findAdapter } from "@/adapters";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Clock } from "@/lib/icons";
 import { Message, MessageContent } from "./ui/message";
 import { Bubble, BubbleContent } from "./ui/bubble";
 import { MessageAttachments } from "./MessageAttachments";
@@ -20,15 +22,22 @@ import {
   VirtualTranscriptTurn,
   useTranscriptScroller,
 } from "./ChatScroller";
-import type { TimelineEntry, Tool, RecordedInteraction } from "../lib/protocol";
+import {
+  record,
+  type TimelineEntry,
+  type Tool,
+  type RecordedInteraction,
+} from "../lib/protocol";
 import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
+import type { ScheduledWaitContract } from "../lib/bindings/ScheduledWaitContract";
 import "./chat-transcript.css";
 import { diffStats } from "../lib/file-diff";
 import {
   toolActivityKind,
   toolActivityLabel,
   toolFileChanges,
-  toolPresentation,
+  matchesScheduledTool,
+  wakeupPresentation,
 } from "../lib/tool-presentation";
 
 type ActivityEntry =
@@ -68,36 +77,49 @@ function Activity({
   entries,
   renderTool,
   active = false,
+  reasoning = false,
+  timer,
+  scheduledWait,
   endedBefore,
   streamingId,
+  animateFirstChunk,
   expanded: savedExpanded,
   onExpandedChange,
 }: {
   entries: ActivityEntry[];
   renderTool: (tool: Tool) => ReactNode;
   active?: boolean;
+  reasoning?: boolean;
+  timer?: Tool;
+  scheduledWait?: ScheduledWaitContract;
   endedBefore?: number;
   streamingId?: string;
+  animateFirstChunk?: boolean;
   expanded?: boolean;
   onExpandedChange?: (open: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState<boolean | null>(null);
+  const timeLeft = useScheduleCountdown(
+    timer?.timestamp,
+    scheduledWait?.kind === "blocking_timer"
+      ? record(timer?.rawInput)[scheduledWait.secondsField]
+      : undefined,
+  );
   const tools = entries.flatMap((entry) =>
     entry.type === "tool" ? [entry.tool] : [],
   );
-  const toolsRunning = tools.some(
-    (tool) =>
-      ["pending", "in_progress"].includes(tool.status) &&
-      tool.workCompletedAt === undefined,
-  );
+  const toolsRunning = tools.some(toolIsActive);
   const running = active || toolsRunning;
+  const thinking = reasoning ? entries.at(-1) : undefined;
   const open = savedExpanded ?? expanded ?? running;
   const duration = activityDuration(entries, endedBefore);
-  const heading = running
-    ? "Working..."
-    : duration === null
-      ? "Worked"
-      : `Worked for ${formatWorkDuration(duration)}`;
+  const heading = timer
+    ? "Waiting for timer"
+    : running
+      ? "Working..."
+      : duration === null
+        ? "Worked"
+        : `Worked for ${formatWorkDuration(duration)}`;
   return (
     <TraceCollapsible
       className="transcript-activity"
@@ -105,10 +127,10 @@ function Activity({
       onOpenChange={onExpandedChange ?? setExpanded}
     >
       <TraceCollapsibleTrigger aria-label={heading}>
-        <TraceLine status={running ? "running" : undefined}>
+        <TraceLine status={running && !timer ? "running" : undefined}>
           {running && (
             <TraceIcon>
-              <ThinkingIndicatorGlyph size={16} />
+              {timer ? <Clock /> : <ThinkingIndicatorGlyph size={16} />}
             </TraceIcon>
           )}
           <TraceTitle>{heading}</TraceTitle>
@@ -118,14 +140,20 @@ function Activity({
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
         <Trace>
-          {entries.map((entry, index) =>
-            entry.type === "tool" ? (
-              toolPresentation(entry.tool).wakeup ? (
-                <WakeupTool key={entry.tool.id} tool={entry.tool} />
-              ) : (
+          {entries.map((entry, index) => {
+            if (entry.type === "tool") {
+              const wakeup = wakeupPresentation(entry.tool, scheduledWait);
+              if (wakeup)
+                return (
+                  <WakeupTool key={entry.tool.id} tool={entry.tool} wakeup={wakeup} />
+                );
+              return (
                 <TraceStep
                   key={entry.tool.id}
-                  label={toolActivityLabel(entry.tool)}
+                  label={
+                    (entry.tool === timer && timeLeft) ||
+                    toolActivityLabel(entry.tool)
+                  }
                   icon={
                     <ToolGlyph
                       kind={toolActivityKind(entry.tool)}
@@ -146,40 +174,35 @@ function Activity({
                 >
                   {renderTool(entry.tool)}
                 </TraceStep>
-              )
-            ) : (
+              );
+            }
+            return (
               <TraceStep
                 key={entry.message.id}
                 label={
-                  active && entry === entries.at(-1)
+                  entry === thinking
                     ? "Thinking…"
                     : thoughtLabel(entry.message, entries[index + 1], endedBefore)
                 }
                 icon={
-                  active && entry === entries.at(-1) ? (
+                  entry === thinking ? (
                     <ThinkingIndicatorGlyph size={16} state="reasoning" />
                   ) : undefined
                 }
-                status={
-                  active && entry === entries.at(-1) ? "running" : undefined
-                }
+                status={entry === thinking ? "running" : undefined}
                 detailLabel="View reasoning"
-                defaultOpen={active && entry === entries.at(-1)}
+                defaultOpen={entry === thinking}
               >
                 <RichText
                   text={entry.message.text}
                   streaming={streamingId === entry.message.id}
+                  animateFirstChunk={
+                    animateFirstChunk && streamingId === entry.message.id
+                  }
                 />
               </TraceStep>
-            ),
-          )}
-          {active && !toolsRunning && entries.at(-1)?.type !== "message" && (
-            <TraceStep
-              label="Thinking…"
-              status="running"
-              icon={<ThinkingIndicatorGlyph size={16} state="reasoning" />}
-            />
-          )}
+            );
+          })}
         </Trace>
       </TraceCollapsibleContent>
     </TraceCollapsible>
@@ -280,18 +303,80 @@ function formatWorkDuration(milliseconds: number) {
   return `${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ""}`;
 }
 
-// Only the reply still arriving gets the word reveal. Settled history stays
-// plain markdown so reopening a chat does not replay it.
-function activeStreamId(entries: TimelineEntry[], working: boolean) {
+function activeStreamMessage(entries: TimelineEntry[], working: boolean) {
   if (!working) return undefined;
   const last = entries.at(-1);
   if (
     last?.type !== "message" ||
-    last.message.role === "user" ||
-    last.message.planReview
+    (last.message.role !== "assistant" && last.message.role !== "thought") ||
+    last.message.planReview ||
+    last.message.workCompletedAt !== undefined
   )
     return undefined;
-  return last.message.id;
+  return last.message;
+}
+
+function toolIsActive(tool: Tool) {
+  return (
+    tool.workCompletedAt === undefined &&
+    (tool.status === "pending" || tool.status === "in_progress")
+  );
+}
+
+function activeTool(entries: TimelineEntry[]): Tool | undefined {
+  // Prose can arrive while a tool is still running.
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry.type === "message" && entry.message.role === "user") break;
+    if (entry.type === "tool" && toolIsActive(entry.tool)) return entry.tool;
+  }
+}
+
+function useRecentOutput(message: ReturnType<typeof activeStreamMessage>) {
+  const lastChunk = message?.updatedAt ?? message?.timestamp;
+  // Providers can pause between chunks without sending an end marker.
+  const gracePeriod = message?.role === "thought" ? 5000 : 2000;
+  const deadline = lastChunk === undefined ? 0 : lastChunk + gracePeriod;
+  const [expired, setExpired] = useState(0);
+  useEffect(() => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return;
+    const timeout = window.setTimeout(() => setExpired(deadline), remaining);
+    return () => window.clearTimeout(timeout);
+  }, [deadline]);
+  return deadline !== expired && deadline > Date.now();
+}
+
+function useScheduleCountdown(startedAt: number | undefined, duration: unknown) {
+  const deadline =
+    startedAt !== undefined &&
+    Number.isFinite(startedAt) &&
+    typeof duration === "number" &&
+    Number.isFinite(duration) &&
+    duration >= 0
+      ? startedAt + duration * 1000
+      : undefined;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (deadline === undefined) return;
+    const tick = () => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= deadline) window.clearInterval(interval);
+    };
+    const interval = window.setInterval(tick, 1000);
+    tick();
+    return () => window.clearInterval(interval);
+  }, [deadline]);
+
+  if (deadline === undefined || startedAt === undefined) return;
+  const remaining = Math.max(
+    0,
+    Math.ceil((deadline - Math.max(startedAt, now)) / 1000),
+  );
+  const minutes = Math.floor(remaining / 60);
+  const seconds = String(remaining % 60).padStart(2, "0");
+  return `${minutes}:${seconds} left`;
 }
 
 function TranscriptTurn({
@@ -332,13 +417,11 @@ export function ChatTranscript({
   working?: boolean;
   children?: ReactNode;
 }) {
-  const visibleEntries =
-    providerId === "codex"
-      ? entries.filter(
-          (entry) =>
-            entry.type !== "tool" || entry.tool.title !== "Guardian Review",
-        )
-      : entries;
+  const adapter = providerId ? findAdapter(providerId) : undefined;
+  const hiddenToolTitles: readonly string[] = adapter?.behavior.hiddenToolTitles ?? [];
+  const visibleEntries = hiddenToolTitles.length
+    ? entries.filter((entry) => entry.type !== "tool" || !hiddenToolTitles.includes(entry.tool.title))
+    : entries;
   const groups = groupActivity(visibleEntries);
   const [expandedMessages, setExpandedMessages] = useState<Set<string>>(
     () => new Set(),
@@ -370,19 +453,45 @@ export function ChatTranscript({
   const latestUser = [...entries]
     .reverse()
     .find((entry) => entry.type === "message" && entry.message.role === "user");
-  const streamingId = activeStreamId(visibleEntries, working);
+  const streamingMessage = activeStreamMessage(visibleEntries, working);
+  const streamingId = streamingMessage?.id;
+  // Existing text on open should be readable immediately.
+  const initialStreamId = useRef(streamingId);
+  const animateFirstChunk = streamingId !== initialStreamId.current;
+  const receivingOutput = useRecentOutput(streamingMessage);
+  const reasoning = receivingOutput && streamingMessage?.role === "thought";
+  const responding = receivingOutput && streamingMessage?.role === "assistant";
+  const runningTool =
+    working && !reasoning ? activeTool(visibleEntries) : undefined;
+  const scheduledWait = adapter?.descriptor.scheduledWait;
+  const timer =
+    scheduledWait?.kind === "blocking_timer" &&
+    runningTool &&
+    matchesScheduledTool(runningTool, scheduledWait.toolName)
+      ? runningTool
+      : undefined;
+  const workingWithoutOutput = working && !receivingOutput && !runningTool;
   const inScroller = useTranscriptScroller();
   const Container = inScroller ? Fragment : "div";
   const rows = groups.map((group, index) => {
     const next = groups[index + 1];
-    if (group.type === "activity")
+    if (group.type === "activity") {
+      const last = index === groups.length - 1;
+      const ownsTimer =
+        timer && group.entries.some(
+          (entry) => entry.type === "tool" && entry.tool === timer,
+        );
       return (
         <TranscriptRow key={group.id} id={`activity:${group.id}`}>
           <Activity
             entries={group.entries}
             renderTool={renderTool}
-            active={working && index === groups.length - 1}
+            active={last && (reasoning || workingWithoutOutput)}
+            reasoning={last && reasoning}
+            timer={ownsTimer ? timer : undefined}
+            scheduledWait={scheduledWait}
             streamingId={streamingId}
+            animateFirstChunk={animateFirstChunk}
             expanded={expandedActivities[group.id]}
             onExpandedChange={(open) =>
               setExpandedActivities((previous) => ({
@@ -398,6 +507,7 @@ export function ChatTranscript({
           />
         </TranscriptRow>
       );
+    }
     if (group.type === "subagent") {
       const worker = group.entry.worker;
       return (
@@ -489,6 +599,9 @@ export function ChatTranscript({
                   message.role === "user" ? message.commandRanges : undefined
                 }
                 streaming={streamingId === message.id}
+                animateFirstChunk={
+                  animateFirstChunk && streamingId === message.id
+                }
               />
             </BubbleContent>
           </Bubble>}
@@ -525,9 +638,16 @@ export function ChatTranscript({
   });
   const trailing = (
     <>
-      {working && groups.at(-1)?.type !== "activity" && (
-        <TranscriptRow key="active-thinking" id="active-thinking">
-          <Activity entries={[]} renderTool={renderTool} active />
+      {(responding || (workingWithoutOutput && groups.at(-1)?.type !== "activity")) && (
+        <TranscriptRow key="active-output" id="active-output">
+          <div className="transcript-activity">
+            <TraceLine role="status" className="py-1">
+              <TraceIcon>
+                <ThinkingIndicatorGlyph size={16} />
+              </TraceIcon>
+              <TraceTitle>{responding ? "Responding…" : "Working..."}</TraceTitle>
+            </TraceLine>
+          </div>
         </TranscriptRow>
       )}
       {children}

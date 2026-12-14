@@ -189,7 +189,7 @@ impl AppState {
     /// executing after that response, and the updates are ordinary session
     /// traffic. Follow those for every provider.
     fn note_external_turn(&self, id: &str, payload: &Value, rpc: &Rpc) {
-        let Some(turn) = sessions::external_turn(&payload["update"]) else {
+        let Some(turn) = sessions::external_turn(&payload["update"], rpc.runtime.turn_status_metadata) else {
             return;
         };
         let Some(wire_id) = payload["sessionId"].as_str() else {
@@ -599,7 +599,9 @@ async fn connect(
     if !init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"].is_object() {return Err("This provider does not advertise the systemPrompt channel required for Harbor project roles".into());}
     params["systemPrompt"]=setup;
   }
-  if session.provider_id!="codex" {if let Some(server)=&agent_server {params["mcpServers"]=json!([server]);}}
+  if matches!(rpc.runtime.project_server, adapters::contract::ProjectServer::Session) {
+      if let Some(server) = &agent_server { params["mcpServers"] = json!([server]); }
+  }
   let mut response=rpc.request(method,params,Some(Duration::from_secs(90))).await?;
   let acp_id=sessions::identity(&response,session.acp_session_id.as_deref(),load)?;
   caps.config_options=response["configOptions"].is_array();
@@ -1528,11 +1530,12 @@ async fn cancel_turn_impl(state: &Arc<AppState>, session_id: String, child_id: O
 // ACP steering can race a completed turn and start a native background turn.
 // Observe its real completion instead of leaving Harbor permanently busy.
 async fn monitor_question_continuation(state: Arc<AppState>, session_id: String, rpc: Arc<Rpc>, thread: String, previous_turn: String, generation: u64) {
+    let Some(protocol) = rpc.runtime.async_questions else { return; };
     loop {
         if !rpc.alive.load(Ordering::SeqCst) || rpc.turn_generation.load(Ordering::SeqCst) != generation { return; }
         let Some(session) = state.db.get::<SessionRecord>("session", &session_id).ok() else { return; };
         let native_thread = thread.clone(); let cwd = std::path::PathBuf::from(&session.cwd);
-        let observed = tokio::task::spawn_blocking(move || adapters::codex::questions::latest_turn(&native_thread, &cwd)).await;
+        let observed = tokio::task::spawn_blocking(move || (protocol.latest_turn)(&native_thread, &cwd)).await;
         if let Ok(Ok(Some((turn, Some(reason))))) = observed {
             if turn != previous_turn {
                 let _ = rpc.restore_async_questions(&thread, &[]).await;
@@ -1562,23 +1565,24 @@ async fn answer_request(
     }
     let rpc = state.connection(&session_id).await?;
     if let Some(text) = rpc.async_question_answer(&request_id, &result).await? {
+        let protocol = rpc.runtime.async_questions.ok_or("This agent cannot continue an asynchronous question")?;
         if rpc.busy.load(Ordering::SeqCst) {
             let _guard = state.operations.session(&session_id).await;
             let session: SessionRecord = state.db.get("session", &session_id)?;
-            if session.capabilities.raw["_meta"]["steering"]["supported"] != true {
+            if !(protocol.supports_steering)(&session.capabilities.raw) {
                 return Err("Wait for this agent's current turn to finish before answering".into());
             }
             let thread = session.acp_session_id.clone().ok_or("Missing conversation ID")?;
             let native_thread = thread.clone(); let cwd = std::path::PathBuf::from(&session.cwd);
-            let previous_turn = tokio::task::spawn_blocking(move || adapters::codex::questions::latest_turn(&native_thread, &cwd)).await.map_err(|e|e.to_string())??
+            let previous_turn = tokio::task::spawn_blocking(move || (protocol.latest_turn)(&native_thread, &cwd)).await.map_err(|e|e.to_string())??
                 .map(|(id,_)| id).ok_or("Could not identify the agent's current turn")?;
             let mut content = vec![json!({"type":"text","text":text})];
             let project_instructions = projects::instruction(&state.db, &session)?;
             if let Some(instructions) = &project_instructions { content.push(json!({"type":"text","text":instructions})); }
             state.emit(&session_id, "user_message", json!({"text":text,"projectInstructionText":project_instructions,"projectInstructionVersion":if session.is_orchestrator {Some(projects::INSTRUCTION_VERSION)} else {None}}));
-            let steered = rpc.request("_session/steering", json!({"sessionId":thread,"prompt":content}), Some(Duration::from_secs(30))).await?;
+            let steered = rpc.request(protocol.steering_method, json!({"sessionId":thread,"prompt":content}), Some(Duration::from_secs(30))).await?;
             rpc.record_async_answer(request_id, result).await?;
-            if steered["outcome"] == "startedNewTurn" {
+            if (protocol.starts_new_turn)(&steered) {
                 let generation = rpc.turn_generation.fetch_add(1, Ordering::SeqCst) + 1;
                 rpc.busy.store(true, Ordering::SeqCst);
                 state.update(&session_id, |s| s.status = "working".into())?;
@@ -1852,18 +1856,10 @@ async fn get_review(
 fn session_file_dir(session: &SessionRecord, child_id: Option<&str>) -> Option<PathBuf> {
     let native_id = child_id
         .or(session.native_session_id.as_deref())
-        .or(session.acp_session_id.as_deref());
+        .or(session.acp_session_id.as_deref())?;
+    let files = adapters::resolve(&session.provider_id).ok()?.runtime().session_files?;
     let home = std::env::var_os("HOME")?;
-    if session.provider_id == "grok" {
-        native_id.and_then(|id| {
-            adapters::grok_build::plan::plan_path(Path::new(&home), Path::new(&session.cwd), id)
-                .and_then(|plan| plan.parent().map(|p| p.join("images")))
-        })
-    } else if session.provider_id == "antigravity" {
-        native_id.and_then(|id| adapters::antigravity::brain_dir(Path::new(&home), id))
-    } else {
-        None
-    }
+    files(Path::new(&home), Path::new(&session.cwd), native_id)
 }
 
 #[tauri::command]

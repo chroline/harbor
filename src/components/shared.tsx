@@ -170,7 +170,8 @@ export function CopyButton({ text }: { text: string | (() => string) }) {
   );
 }
 // Keep Markdown renderers stable across composer updates and streamed tokens.
-const MarkdownStreaming = createContext(false);
+type MarkdownStream = "existing" | "new";
+const MarkdownStreaming = createContext<MarkdownStream | undefined>(undefined);
 
 function markdownText(node: RootContent): string {
   return node.type === "text"
@@ -180,11 +181,13 @@ function markdownText(node: RootContent): string {
       : "";
 }
 
-function streamLeaves(children: ReactNode, streaming: boolean) {
+function streamLeaves(children: ReactNode, streaming?: MarkdownStream) {
   if (!streaming) return children;
   return Children.map(children, (child) =>
     typeof child === "string" && /\S/.test(child) ? (
-      <StreamingText wordMs={0}>{child}</StreamingText>
+      <StreamingText wordMs={0} animateOnMount={streaming === "new"}>
+        {child}
+      </StreamingText>
     ) : (
       child
     ),
@@ -350,14 +353,22 @@ export const RichText = memo(function RichText({
   text,
   commandRanges = [],
   streaming = false,
+  animateFirstChunk = false,
 }: {
   text: string;
   commandRanges?: CommandRange[];
   /** Reveal words that arrive while this reply is still streaming. */
   streaming?: boolean;
+  animateFirstChunk?: boolean;
 }) {
+  const previousText = useRef(text);
+  const newText = animateFirstChunk || text !== previousText.current;
+  useLayoutEffect(() => {
+    previousText.current = text;
+  }, [text]);
+  const stream = streaming ? (newText ? "new" : "existing") : undefined;
   return (
-    <MarkdownStreaming.Provider value={streaming}>
+    <MarkdownStreaming.Provider value={stream}>
       <div className="markdown typeset">
         <Markdown
           remarkPlugins={[

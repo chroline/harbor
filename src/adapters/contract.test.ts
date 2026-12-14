@@ -19,6 +19,13 @@ it("implements every generated adapter with correlated IDs, icons and explicit c
     if (approval.status === "implemented")
       expect(adapter.readPlan(planRequests[id])?.text).toBe(reviewText);
     else expect(approval.reason).toBeTruthy();
+    const scheduledWait = adapter.descriptor.scheduledWait;
+    if (scheduledWait.kind === "unverified") {
+      expect(scheduledWait.reason).toBeTruthy();
+    } else {
+      expect(scheduledWait.toolName).toBeTruthy();
+      expect(scheduledWait.secondsField).toBeTruthy();
+    }
     expect(
       adapter.controlLabel({
         id: "model",
@@ -40,6 +47,23 @@ it("implements every generated adapter with correlated IDs, icons and explicit c
     expect(isAdapterId(id)).toBe(false);
     expect(findAdapter(id)).toBeUndefined();
   }
+});
+
+it("declares each provider's scheduled wait behavior", () => {
+  expect(
+    Object.fromEntries(
+      Object.entries(adapters).map(([id, adapter]) => [
+        id,
+        adapter.descriptor.scheduledWait.kind,
+      ]),
+    ),
+  ).toEqual({
+    antigravity: "blocking_timer",
+    claude: "wakeup_receipt",
+    codex: "unverified",
+    grok: "unverified",
+    opencode: "unverified",
+  });
 });
 it("does not accept another adapter's plan contract or malformed wire data", () => {
   for (const [id, adapter] of Object.entries(adapters)) {

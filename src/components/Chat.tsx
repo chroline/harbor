@@ -6,12 +6,14 @@ import { usePromptQueue } from "../lib/prompt-queue";
 import type { QueueSnapshot } from "../lib/bindings/QueueSnapshot";
 import type { PromptAttachment } from "../lib/bindings/PromptAttachment";
 import { WakeupTool } from "./WakeupTool";
+import { findAdapter, isRecordedAsyncQuestion } from "@/adapters";
 import { ToolResult } from "./ToolResult";
 import { ToolCode, ToolJson } from "./ToolJson";
 import {
   toolActivityKind,
   toolFileChanges,
   toolPresentation,
+  wakeupPresentation,
 } from "../lib/tool-presentation";
 import type { SupportedProviderId } from "../lib/bindings/SupportedProviderId";
 import { PlanReview } from "./PlanReview";
@@ -226,17 +228,19 @@ export function Chat({
   };
   const savedTranscript = transcripts[session.id];
   const savedWorkers = savedTranscript?.children;
+  const workerPolicy = findAdapter(session.providerId)?.behavior.workers;
+  const titleFromDescription = workerPolicy?.titleFromDescription;
+  const refreshProjectWorkerHistory = workerPolicy?.refreshProjectHistory;
   const displayWorkers = useMemo(() => {
-    if (session.providerId !== "claude" || !savedWorkers) return savedWorkers;
+    if (!titleFromDescription || !savedWorkers) return savedWorkers;
     let workers = savedWorkers;
     for (const [id, worker] of Object.entries(savedWorkers)) {
-      // Claude puts the task name in the description for unnamed general-purpose workers.
-      if (worker.title !== "general-purpose" || !worker.description?.trim()) continue;
+      if (worker.title !== titleFromDescription || !worker.description?.trim()) continue;
       if (workers === savedWorkers) workers = { ...savedWorkers };
       workers[id] = { ...worker, title: worker.description, description: worker.title };
     }
     return workers;
-  }, [savedWorkers, session.providerId]);
+  }, [savedWorkers, titleFromDescription]);
   const transcript = useMemo(() => {
     if (!savedTranscript) return emptyTranscript();
     return displayWorkers && displayWorkers !== savedWorkers
@@ -668,9 +672,9 @@ export function Chat({
   useEffect(() => {
     // Connection events own readiness. Selecting an attached worker must not
     // start a redundant request or block its composer waiting for that request.
-    if (!child || !connected || (workerConnected && (!session.isOrchestrator || session.providerId !== "codex" || (record(worker?.capabilities).harborHistoryLoaded === true && record(worker?.capabilities).harborHistoryDirty !== true) || workerWorking || working))) return;
+    if (!child || !connected || (workerConnected && (!session.isOrchestrator || !refreshProjectWorkerHistory || (record(worker?.capabilities).harborHistoryLoaded === true && record(worker?.capabilities).harborHistoryDirty !== true) || workerWorking || working))) return;
     void openWorker(child);
-  }, [child, connected, workerConnected, session.id, workerWorking, working, record(worker?.capabilities).harborHistoryLoaded, record(worker?.capabilities).harborHistoryDirty]);
+  }, [child, connected, workerConnected, session.id, session.isOrchestrator, refreshProjectWorkerHistory, workerWorking, working, record(worker?.capabilities).harborHistoryLoaded, record(worker?.capabilities).harborHistoryDirty]);
   const promptQueue = usePromptQueue(session.id, child, setError);
   const [queuedEdit, setQueuedEdit] = useState<{ sessionId: string; childId: string | null; id: string; text: string; files: File[] } | null>(null);
   const editRef = useRef(queuedEdit);
@@ -878,7 +882,7 @@ export function Chat({
   const visibleRequests = useMemo(() => transcript.requests.filter((request) => {
     const meta = record(request.params._meta);
     // Legacy async receipts cannot be answered without inventing another user prompt.
-    if (session.isOrchestrator && meta.harborCodexAsyncQuestion === true) return false;
+    if (session.isOrchestrator && isRecordedAsyncQuestion(meta)) return false;
     const wire = str(request.params.sessionId);
     const owner = str(request.params._harborChildId) || str(meta.harborWorkerContextId) ||
       (wire && wire !== session.acpSessionId && wire !== session.id ? wire : "");
@@ -1173,7 +1177,12 @@ export function Chat({
           )
         }
         renderTool={(tool) => (
-          <ToolCard tool={tool} terminals={transcript.terminals} detailsOnly />
+          <ToolCard
+            tool={tool}
+            providerId={session.providerId}
+            terminals={transcript.terminals}
+            detailsOnly
+          />
         )}
         renderSubagent={(worker) => (
           <SubagentCard
@@ -2026,15 +2035,21 @@ export function Chat({
 }
 export function ToolCard({
   tool,
+  providerId,
   detailsOnly = false,
   terminals = {},
 }: {
   tool: Tool;
+  providerId?: string;
   detailsOnly?: boolean;
   terminals?: Record<string, ToolTerminalOutput>;
 }) {
+  const scheduledWait = providerId
+    ? findAdapter(providerId)?.descriptor.scheduledWait
+    : undefined;
+  const wakeup = wakeupPresentation(tool, scheduledWait);
+  if (wakeup) return <WakeupTool tool={tool} wakeup={wakeup} />;
   const presentation = toolPresentation(tool);
-  if (presentation.wakeup) return <WakeupTool tool={tool} />;
   const hasTerminal = tool.content.some(
     (block) => record(block).type === "terminal",
   );

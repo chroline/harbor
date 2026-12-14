@@ -103,6 +103,8 @@ provider-specific child cancellation beyond shared transport tests, macOS notifi
 
 ## provider contracts
 
+Declare provider-specific behavior in the adapter contract. Rust adapters own runtime differences such as project setup, native executable discovery, question routing, turn notifications, terminal commands, and image lookup. Frontend adapters declare question formats, replay metadata, worker and tool presentation, and provider-specific settings. Shared code uses those declarations for both live events and saved conversations. For scheduled waits, each adapter declares a blocking timer, a wake-up receipt, or an unverified capability with a reason.
+
 `tests/providers/{codex,claude,grok,opencode,antigravity}.mjs` are separate entry points into a deterministic protocol fixture. They model different reasoning controls and worker receipt shapes. Rust contract tests cover no-prompt diagnostics, authentication/protocol failures, dependent configuration, typed questions, permission IDs, persistence/replay, worker identity, and direct Grok continuation. These are protocol tests, not evidence that a live upstream provider implements a capability.
 
 The opt-in live smoke supports `HARBOR_SMOKE_CONNECT_ONLY=1 HARBOR_SMOKE_CONFIG_ROUNDTRIP=1` for model/effort changes with restoration, and `HARBOR_SMOKE_WORKER_ROUNDTRIP=1` for same-worker context retention. `HARBOR_SMOKE_TRACE_PATH` optionally saves the isolated test's follow-up events for diagnosis. Live runs can consume provider usage. Use a disposable workspace, with `/work/live-repo` suffix for the handoff test's bounded trust handling.
