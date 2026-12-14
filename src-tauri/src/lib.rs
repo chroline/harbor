@@ -332,16 +332,32 @@ impl AppState {
         }
     }
 }
+fn installed_provider_ids(providers: &[ProviderDefinition]) -> Vec<String> {
+    providers
+        .iter()
+        .filter(|provider| acp::resolve_executable(&provider.command).is_some())
+        .map(|provider| provider.id.clone())
+        .collect()
+}
+
+#[tauri::command]
+async fn list_installed_providers(
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<Vec<String>, String> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let providers = state.db.list::<ProviderDefinition>("provider")?;
+        Ok(installed_provider_ids(&providers))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Bootstrap, String> {
     let state = state.inner().clone();
     tokio::task::spawn_blocking(move || {
         let providers = state.db.list::<ProviderDefinition>("provider")?;
-        let installed_provider_ids = providers
-            .iter()
-            .filter(|provider| acp::resolve_executable(&provider.command).is_some())
-            .map(|provider| provider.id.clone())
-            .collect();
         Ok(Bootstrap {
             projects: state.db.list("project")?,
             workspaces: state
@@ -350,8 +366,8 @@ async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Bootstrap, 
                 .into_iter()
                 .map(workspaces::inspect)
                 .collect(),
+            installed_provider_ids: Some(installed_provider_ids(&providers)),
             providers,
-            installed_provider_ids: Some(installed_provider_ids),
             sessions: state
                 .db
                 .list::<SessionRecord>("session")?
@@ -2436,6 +2452,7 @@ pub fn run() {
             discover_provider_config,
             discover_commands,
             bootstrap,
+            list_installed_providers,
             save_project,
             project_delete::project_deletion_summary,
             project_delete::delete_project,

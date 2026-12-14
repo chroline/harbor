@@ -14,6 +14,7 @@ use ts_rs::TS;
 )]
 pub enum CommandRequest {
     Bootstrap,
+    ListInstalledProviders,
     SaveProject {
         #[ts(rename = "projectId")]
         project_id: Option<String>,

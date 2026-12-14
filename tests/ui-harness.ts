@@ -227,6 +227,8 @@ mockIPC(
         return;
       case "bootstrap":
         return structuredClone(data);
+      case "list_installed_providers":
+        return data.installedProviderIds ?? data.providers.map((provider) => provider.id);
       case "list_editors":
         return [
           { value: "/Applications/Zed.app", label: "Zed" },

@@ -10,6 +10,7 @@ import {
 } from "react";
 import { AutoReconnect } from "./auto-reconnect";
 import { SessionConfiguration } from "./session-configuration";
+import { invalidateProviderConfig } from "./provider-config";
 import { listen } from "@tauri-apps/api/event";
 import { call, desktop, browserBootstrap } from "./api";
 import { emptyTranscript, reduceEvent, type Transcript } from "./protocol";
@@ -50,6 +51,8 @@ export function StoreProvider({
 }) {
   const [ready, setReady] = useState(!desktop);
   const [data, setData] = useState<Bootstrap>(browserBootstrap);
+  const installationScan = useRef(0);
+  const previousInstalledProviders = useRef<string[] | undefined>(undefined);
   const [transcripts, setTranscripts] = useState<Record<string, Transcript>>(
     {},
   );
@@ -112,6 +115,7 @@ export function StoreProvider({
       try { reconcileStorage(localStorage, ids); } catch { /* Storage may be unavailable. */ }
       pruneDraftFiles(ids);
       void pruneTranscriptCache(ids);
+      installationScan.current += 1;
       setData(next);
     }
     setReady(true);
@@ -252,6 +256,42 @@ export function StoreProvider({
       clearInterval(timer);
     };
   }, []);
+  useEffect(() => {
+    if (!desktop || !ready) return;
+    const onFocus = () => {
+      const request = ++installationScan.current;
+      void call<string[]>("list_installed_providers").then(
+        (installedProviderIds) => {
+          if (request !== installationScan.current) return;
+          setData((current) => {
+            const previous = current.installedProviderIds;
+            if (
+              previous?.length === installedProviderIds.length &&
+              previous.every((id, index) => id === installedProviderIds[index])
+            ) {
+              return current;
+            }
+            return { ...current, installedProviderIds };
+          });
+        },
+        () => { /* Keep the last verified availability if the scan fails. */ },
+      );
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      installationScan.current += 1;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [ready]);
+  useEffect(() => {
+    const installed = data.installedProviderIds;
+    const previous = previousInstalledProviders.current;
+    previousInstalledProviders.current = installed;
+    if (!installed || !previous) return;
+    for (const id of previous) {
+      if (!installed.includes(id)) invalidateProviderConfig(id);
+    }
+  }, [data.installedProviderIds]);
   useEffect(() => {
     for (const session of data.sessions) configuration.observe(session);
   }, [data.sessions, configuration]);
