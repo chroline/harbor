@@ -95,6 +95,7 @@ export function AppNotifications({
         ...(openSession.current
           ? {
               onClick: () => openSession.current?.(session.id),
+              onClickLabel: `Open chat: ${session.title}`,
             }
           : {}),
       };

@@ -261,6 +261,7 @@ export function Settings() {
     )?.value ?? "";
   const [selected, setSelected] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [themeResetKey, setThemeResetKey] = useState(0);
   useEffect(() => {
     if (!desktop) return;
     let active = true;
@@ -298,6 +299,7 @@ export function Settings() {
       });
       await refresh();
     } catch (e) {
+      if (key === "theme") setThemeResetKey((n) => n + 1);
       setError(String(e));
     } finally {
       setSaving(false);
@@ -399,15 +401,19 @@ export function Settings() {
                 <strong>Theme</strong>
               </div>
               <Tabs
+                key={themeResetKey}
                 size="compact"
                 className="theme-segmented"
                 value={str(settings.theme, "dark")}
-                onValueChange={(value) => void save("theme", value)}
+                onValueChange={(value) => {
+                  if (value !== str(settings.theme, "dark"))
+                    void save("theme", value);
+                }}
               >
                 <TabsList aria-label="Theme" className="w-full">
-                  <TabItem value="dark" icon={Moon} label="Dark" className="flex-1 justify-center" />
-                  <TabItem value="light" icon={Sun} label="Light" className="flex-1 justify-center" />
-                  <TabItem value="system" icon={Monitor} label="System" className="flex-1 justify-center" />
+                  <TabItem value="dark" icon={Moon} label="Dark" disabled={saving} className="flex-1 justify-center" />
+                  <TabItem value="light" icon={Sun} label="Light" disabled={saving} className="flex-1 justify-center" />
+                  <TabItem value="system" icon={Monitor} label="System" disabled={saving} className="flex-1 justify-center" />
                 </TabsList>
               </Tabs>
             </div>

@@ -92,9 +92,32 @@ it("does not replay existing statuses and opens a newly finished chat", () => {
   );
   expect(cards()).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Open chat" })).toBeNull();
-  fireEvent.click(screen.getByText("Task finished"));
+  const cardButton = screen.getByRole("button", { name: "Open chat: Task task" });
+  fireEvent.click(cardButton);
   expect(open).toHaveBeenCalledWith("task");
   expect(cards()).toHaveLength(0);
+});
+
+it("ignores clicks on collapsed background toasts in a stack", () => {
+  const open = vi.fn();
+  const { rerender } = render(
+    <AppNotifications
+      {...base}
+      sessions={[session("working", "first"), session("working", "second")]}
+      onOpenSession={open}
+    />,
+  );
+  rerender(
+    <AppNotifications
+      {...base}
+      sessions={[session("completed", "first"), session("completed", "second")]}
+      onOpenSession={open}
+    />,
+  );
+  const behind = document.querySelector(".ui-tsc__toast[data-behind]");
+  expect(behind).not.toBeNull();
+  fireEvent.click(behind!);
+  expect(open).not.toHaveBeenCalled();
 });
 
 it("updates attention in place and dismisses it when the agent resumes", () => {

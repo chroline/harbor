@@ -333,8 +333,8 @@ function ToastCard({
     "data-behind": t.behind || void 0,
     "data-removing": k || void 0,
     "data-swiping": f || void 0,
-    "data-clickable": e.onClick ? `true` : void 0,
-    tabIndex: 0,
+    "data-clickable": e.onClick && !t.behind ? `true` : void 0,
+    tabIndex: t.behind ? -1 : 0,
     inert: t.hidden || k,
     style: {
       transform: z,
@@ -350,19 +350,16 @@ function ToastCard({
       O.current && ((O.current = !1), t.stopPropagation(), t.preventDefault());
     },
     onClick: e.onClick
-      ? (t) => {
-          if (k || t.target.closest(`button, a, input, textarea, select`)) return;
-          e.onClick(t);
-          t.defaultPrevented || dismissToast(e.id);
-        }
-      : void 0,
-    onKeyDown: e.onClick
-      ? (t) => {
-          if (k || t.target !== t.currentTarget) return;
-          if (t.key !== `Enter` && t.key !== ` `) return;
-          t.preventDefault();
-          e.onClick(t);
-          dismissToast(e.id);
+      ? (ev) => {
+          if (
+            k ||
+            t.behind ||
+            t.hidden ||
+            ev.target.closest(`button:not(.ui-tsc__hit), a, input, textarea, select`)
+          )
+            return;
+          e.onClick(ev);
+          ev.defaultPrevented || dismissToast(e.id);
         }
       : void 0,
     children: (0, jsxRuntime.jsxs)(`div`, {
@@ -372,6 +369,23 @@ function ToastCard({
         (0, jsxRuntime.jsxs)(`div`, {
           className: `ui-tsc__card`,
           children: [
+            e.onClick &&
+              !t.behind &&
+              !t.hidden &&
+              !k &&
+              (0, jsxRuntime.jsx)(`button`, {
+                type: `button`,
+                className: `ui-tsc__hit`,
+                "aria-label":
+                  e.onClickLabel ??
+                  (typeof e.title === `string` ? e.title : `Open notification`),
+                onClick: (ev) => {
+                  ev.stopPropagation();
+                  if (k || t.behind || t.hidden) return;
+                  e.onClick(ev);
+                  ev.defaultPrevented || dismissToast(e.id);
+                },
+              }),
             (0, jsxRuntime.jsxs)(`div`, {
               ref: _,
               className: `ui-tsc__content`,
@@ -749,6 +763,7 @@ export type ToastOptions = {
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   };
   onClick?: (event: React.MouseEvent | React.KeyboardEvent) => void;
+  onClickLabel?: string;
   duration?: number;
   icon?: React.ReactNode;
   toaster?: string;
