@@ -2,7 +2,7 @@ import { toast } from "../components/ui/toaster";
 import { supportedProviderId } from "./providers";
 import { useEffect, useSyncExternalStore } from "react";
 import { call, desktop, json } from "./api";
-import { array, options, record, str } from "./protocol";
+import { array, options, record, str, values } from "./protocol";
 import type { ProviderDefinition } from "./bindings/ProviderDefinition";
 import type { ProviderConfiguration } from "./bindings/ProviderConfiguration";
 
@@ -85,6 +85,36 @@ export function legacyModels(config?: ProviderConfiguration) {
       label: str(m.name, str(m.modelId)),
     }));
 }
+export function providerModelChoices(config?: ProviderConfiguration): {
+  optionId: string;
+  currentValue: string;
+  choices: { value: string; name: string; description?: string }[];
+} {
+  const controls = options(config?.configOptions);
+  const model = controls.find(
+    (o) => o.category === "model" || o.id === "model",
+  );
+  if (model) {
+    return {
+      optionId: model.id,
+      currentValue: str(model.currentValue),
+      choices: values(model),
+    };
+  }
+  const models = record(config?.models);
+  return {
+    optionId: "__legacy_model",
+    currentValue: str(models.currentModelId),
+    choices: array(models.availableModels)
+      .map(record)
+      .map((m) => ({
+        value: str(m.modelId),
+        name: str(m.name, str(m.modelId)),
+        description: str(m.description),
+      }))
+      .filter((m) => m.value),
+  };
+}
 async function load(
   key: string,
   provider: ProviderDefinition,
@@ -145,6 +175,7 @@ type ProviderConfigState = Entry & {
 export function useProviderConfig(
   provider?: ProviderDefinition,
   enabled = true,
+  initialSelections?: Record<string, string | boolean>,
 ): ProviderConfigState {
   const key = provider
     ? JSON.stringify([provider.id, provider.command, provider.args])
@@ -153,10 +184,17 @@ export function useProviderConfig(
     subscribe,
     () => entries.get(key) ?? empty,
   );
+  const initialKey = initialSelections ? JSON.stringify(initialSelections) : "";
   useEffect(() => {
     if (desktop && enabled && provider && !entries.has(key))
-      void load(key, provider, {});
-  }, [key, enabled, entry]);
+      void load(
+        key,
+        provider,
+        initialKey
+          ? (JSON.parse(initialKey) as Record<string, string | boolean>)
+          : {},
+      );
+  }, [key, enabled, entry, initialKey]);
   return {
     ...entry,
     preview: !desktop,

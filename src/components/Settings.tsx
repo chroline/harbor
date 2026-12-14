@@ -25,6 +25,16 @@ import { ProviderEditor } from "./ProviderEditor";
 import { useStore } from "../lib/store";
 import { call, desktop, json } from "../lib/api";
 import { record, str } from "../lib/protocol";
+import {
+  availableProviders,
+  defaultModelSelections,
+  readDefaultAgent,
+} from "../lib/providers";
+import {
+  providerModelChoices,
+  selectProviderConfig,
+  useProviderConfig,
+} from "../lib/provider-config";
 import { skylineCities, skylineCity } from "../lib/skyline-city";
 import { skylineTimesOfDay, skylineTimeOfDay } from "../lib/skyline-period";
 import { timeForTheme, useSkylineTheme } from "../lib/skyline-theme";
@@ -262,6 +272,36 @@ export function Settings() {
   const [selected, setSelected] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [themeResetKey, setThemeResetKey] = useState(0);
+  const installedProviders = availableProviders(data);
+  const defaultProviders =
+    installedProviders.length > 0 ? installedProviders : data.providers;
+  const configuredDefault = readDefaultAgent(settings);
+  const defaultAgent =
+    defaultProviders.find((p) => p.id === configuredDefault.providerId) ??
+    defaultProviders[0];
+  const savedDefaultModel =
+    defaultAgent && configuredDefault.providerId === defaultAgent.id
+      ? configuredDefault.model
+      : null;
+  const defaultModelConfig = useProviderConfig(
+    defaultAgent,
+    desktop && !!defaultAgent,
+    defaultModelSelections(configuredDefault, defaultAgent?.id),
+  );
+  const modelInfo = providerModelChoices(defaultModelConfig.config);
+  const AGENT_DEFAULT_MODEL = "__agent_default__";
+  const modelItems = [
+    { value: AGENT_DEFAULT_MODEL, label: "Agent default" },
+    ...modelInfo.choices.map((choice) => ({
+      value: choice.value,
+      label: choice.name,
+    })),
+    ...(savedDefaultModel &&
+    !modelInfo.choices.some((choice) => choice.value === savedDefaultModel.value)
+      ? [{ value: savedDefaultModel.value, label: savedDefaultModel.name }]
+      : []),
+  ];
+  const selectedDefaultModel = savedDefaultModel?.value ?? AGENT_DEFAULT_MODEL;
   useEffect(() => {
     if (!desktop) return;
     let active = true;
@@ -279,13 +319,12 @@ export function Settings() {
       active = false;
     };
   }, [setError]);
-  const save = async (key: string, value: unknown) => {
+  const savePatch = async (patch: Record<string, unknown>) => {
     if (saving) return;
     setSaving(true);
     try {
       if (
-        key === "notifications" &&
-        value === true &&
+        patch.notifications === true &&
         desktop &&
         !(await isPermissionGranted()) &&
         (await requestPermission()) !== "granted"
@@ -295,40 +334,116 @@ export function Settings() {
         );
       }
       await call("save_settings", {
-        settings: json({ ...settings, [key]: value }),
+        settings: json({ ...settings, ...patch }),
       });
       await refresh();
     } catch (e) {
-      if (key === "theme") setThemeResetKey((n) => n + 1);
+      if ("theme" in patch) setThemeResetKey((n) => n + 1);
       setError(String(e));
     } finally {
       setSaving(false);
     }
   };
+  const save = (key: string, value: unknown) => savePatch({ [key]: value });
   return (
     <div className="settings-page page-width">
       <header className="settings-header">
         <h1>Settings</h1>
       </header>
+      {defaultProviders.length > 0 && defaultAgent && (
+        <section className="settings-section">
+          <div className="settings-section-head">
+            <h2>Default agent</h2>
+          </div>
+          <SurfaceProvider value={2}>
+            <div className="settings-card">
+              <div className="setting-row">
+                <div className="setting-row-copy">
+                  <strong>Agent</strong>
+                </div>
+                <Picker
+                  label="Default agent"
+                  className="editor-setting"
+                  value={defaultAgent.id}
+                  icon={providerGlyph(defaultAgent.id)}
+                  items={defaultProviders.map((provider) => ({
+                    value: provider.id,
+                    label: provider.name,
+                    icon: providerGlyph(provider.id),
+                  }))}
+                  disabled={saving}
+                  onValueChange={(id) => {
+                    if (id !== defaultAgent.id || savedDefaultModel !== null) {
+                      void savePatch({
+                        defaultProvider: id,
+                        defaultModel: null,
+                      });
+                    }
+                  }}
+                />
+              </div>
+              <div className="setting-row">
+                <div className="setting-row-copy">
+                  <strong>Model</strong>
+                </div>
+                <Picker
+                  label="Default model"
+                  className="editor-setting"
+                  searchable
+                  value={
+                    defaultModelConfig.busy && !savedDefaultModel
+                      ? ""
+                      : selectedDefaultModel
+                  }
+                  icon={
+                    defaultModelConfig.busy ? ThinkingIndicatorGlyph : undefined
+                  }
+                  placeholder={
+                    !desktop
+                      ? "Open desktop app"
+                      : defaultModelConfig.busy
+                        ? "Loading models…"
+                        : "Agent default"
+                  }
+                  items={modelItems}
+                  disabled={saving || !desktop || defaultModelConfig.busy}
+                  onValueChange={(value) => {
+                    if (value === AGENT_DEFAULT_MODEL) {
+                      if (savedDefaultModel !== null) {
+                        void savePatch({
+                          defaultProvider: defaultAgent.id,
+                          defaultModel: null,
+                        });
+                      }
+                      return;
+                    }
+                    const choice = modelInfo.choices.find(
+                      (item) => item.value === value,
+                    );
+                    const nextModel = {
+                      optionId: modelInfo.optionId,
+                      value,
+                      name: choice?.name ?? value,
+                    };
+                    selectProviderConfig(
+                      defaultAgent,
+                      nextModel.optionId,
+                      nextModel.value,
+                    );
+                    void savePatch({
+                      defaultProvider: defaultAgent.id,
+                      defaultModel: nextModel,
+                    });
+                  }}
+                />
+              </div>
+            </div>
+          </SurfaceProvider>
+        </section>
+      )}
       <section className="settings-section">
-        <div className="settings-section-head settings-section-head-split">
+        <div className="settings-section-head">
           <h2>Agent connections</h2>
-          <Picker
-            label="Agent connection"
-            className="settings-agent-picker"
-            searchable
-            placeholder="Select agent"
-            value={selected ?? ""}
-            icon={selected ? providerGlyph(selected) : undefined}
-            items={data.providers.map((p) => ({
-              value: p.id,
-              label: p.name,
-              icon: providerGlyph(p.id),
-            }))}
-            onValueChange={(id) => {
-              setSelected(id);
-            }}
-          />
         </div>
         {data.providers.length > 0 && (
           <SurfaceProvider value={2}>

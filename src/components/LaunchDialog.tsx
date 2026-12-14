@@ -1,4 +1,11 @@
-import { supportedProviderId, defaultProvider, preferredAvailableProvider } from "../lib/providers";
+import {
+  supportedProviderId,
+  defaultProvider,
+  preferredAvailableProvider,
+  readDefaultAgent,
+  defaultModelSelections,
+} from "../lib/providers";
+import { record } from "../lib/protocol";
 import { prepareAttachments, restoreDraftFiles } from "../lib/attachments";
 import {
   normalizeCommandAliases,
@@ -56,12 +63,16 @@ export function LaunchDialog({
   const [workspaceId, setWorkspace] = useState(initialWorkspace);
   const workspace = data.workspaces.find((w) => w.id === workspaceId);
   const canWorktree = !!workspace?.isGitRoot;
-  const [preferredProvider, setProvider] = useState(defaultProvider(initialProvider));
+  const configuredDefault = readDefaultAgent(record(data.settings));
+  const [preferredProvider, setProvider] = useState(
+    defaultProvider(initialProvider || configuredDefault.providerId),
+  );
   const providerDefinition = preferredAvailableProvider(data, preferredProvider);
   const provider = providerDefinition?.id ?? "";
   const modelState = useProviderConfig(
     providerDefinition,
     open && ready,
+    defaultModelSelections(configuredDefault, providerDefinition?.id),
   );
   const [prompt, setPrompt] = useState(initialPrompt);
   const [files, setFiles] = useState<File[]>([]);
@@ -99,7 +110,9 @@ export function LaunchDialog({
     if (open) {
       setPrompt(initialPrompt);
       setFiles([]);
-      setProvider(defaultProvider(initialProvider));
+      setProvider(
+        defaultProvider(initialProvider || configuredDefault.providerId),
+      );
       setWorkspace(initialWorkspace);
       setBranch(`harbor/task-${Date.now().toString(36).slice(-5)}`);
       setSessionId(null);
