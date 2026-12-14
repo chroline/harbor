@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { PlanTrace, SubagentCard, TraceStep } from "./AgentTrace";
+import { PlanTrace, SubagentCard, ToolGlyph, TraceStep } from "./AgentTrace";
 
 beforeAll(() => {
   window.matchMedia = vi
@@ -13,6 +13,20 @@ beforeAll(() => {
     }));
 });
 afterEach(cleanup);
+
+it.each([
+  { kind: "execute", name: undefined, icon: "Terminal" },
+  { kind: "other", name: "Bash", icon: "Terminal" },
+  { kind: "other", name: "shell", icon: "Terminal" },
+  { kind: "execute", name: "execute", icon: "Code" },
+  { kind: "execute", name: "mcp__opencode__execute", icon: "Code" },
+])(
+  "uses $icon for tool kind $kind and name $name",
+  ({ kind, name, icon }) => {
+    const { container } = render(<ToolGlyph kind={kind} name={name} />);
+    expect(container.querySelector("svg")?.getAttribute("data-icon")).toBe(icon);
+  },
+);
 
 it("keeps pending plan entries visible with accurate states and counts", () => {
   const { container } = render(

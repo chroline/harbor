@@ -13,8 +13,8 @@ import {
   Globe,
   Network,
   Pencil,
-  Play,
   Search,
+  Terminal,
   Trash2,
   MessageSquare,
   X,
@@ -51,6 +51,8 @@ export function ToolGlyph({ kind, name }: { kind: string; name?: string }) {
       edit_file: Pencil,
       multiedit: Pencil,
       skill: BookOpen,
+      bash: Terminal,
+      shell: Terminal,
       // Code Mode's JavaScript sandbox, not a shell command.
       execute: Code,
       mcp__opencode__execute: Code,
@@ -81,7 +83,7 @@ export function ToolGlyph({ kind, name }: { kind: string; name?: string }) {
         delete: Trash2,
         search: Search,
         fetch: Globe,
-        execute: Play,
+        execute: Terminal,
         think: Brain,
       } as Record<string, typeof Circle>
     )[kind] ??
