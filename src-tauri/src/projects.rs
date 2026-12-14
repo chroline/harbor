@@ -684,22 +684,6 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod project_title_tests {
-    use super::*;
-    #[test]
-    fn native_project_titles_cannot_replace_the_user_facing_title() {
-        let temp = tempfile::tempdir().unwrap();
-        let db = Database::open(&temp.path().join("test.sqlite")).unwrap();
-        db.put("session","chat",&json!({"id":"chat","isOrchestrator":true,"projectId":"project","providerId":"codex","cwd":"/tmp","title":"Original title","acpSessionId":"wire","status":"idle","mode":"gui","createdAt":0,"updatedAt":0,"configOptions":[],"modes":null,"models":null,"capabilities":AgentCapabilities::default(),"error":null,"draft":"","scrollTop":0,"reviewOpen":false,"archived":false})).unwrap();
-        assert!(crate::titles::provider_title(&db,"chat",&json!({"sessionId":"wire","update":{"sessionUpdate":"session_info_update","title":"Hidden instruction text"}})).unwrap().is_none());
-        assert_eq!(
-            db.get::<SessionRecord>("session", "chat").unwrap().title,
-            "Original title"
-        );
-    }
-}
-
 /// Claim the initial turn once, even when two windows open a new project together.
 fn claim_start(db: &Database, session: &str) -> Result<bool, String> {
     db.0.lock().map_err(|e| e.to_string())?

@@ -7,6 +7,47 @@ fn model_option(o: &Value) -> bool {
     o["category"] == "model" || o["id"] == "model"
 }
 
+pub fn model_selection(config_options: &Value, models: &Value) -> Value {
+    let option = config_options
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|option| model_option(option));
+    if let Some(option) = option {
+        if let (Some(id), Some(model)) = (option["id"].as_str(), option["currentValue"].as_str()) {
+            return json!({(id): model});
+        }
+    }
+    match models["currentModelId"].as_str() {
+        Some(model) => json!({"__legacy_model": model}),
+        None => json!({}),
+    }
+}
+
+pub async fn apply_title_model(
+    rpc: &Rpc,
+    sid: &str,
+    config: &mut ProviderConfiguration,
+    selected: &Value,
+) -> Result<(), String> {
+    let original = model_selection(&config.config_options, &config.models);
+    apply(rpc, sid, config, selected, false).await?;
+    if model_selection(&config.config_options, &config.models) != original {
+        return Ok(());
+    }
+    // The configured default can be absent from the account's available models.
+    let Some(available) = config.models["availableModels"].as_array() else {
+        return Ok(());
+    };
+    if available.iter().any(|model| model["modelId"] == config.models["currentModelId"]) {
+        return Ok(());
+    }
+    if let Some(model) = available.iter().find_map(|model| model["modelId"].as_str()) {
+        apply(rpc, sid, config, &json!({"__legacy_model": model}), true).await?;
+    }
+    Ok(())
+}
+
 /// Use the dedicated mode API only when it advertises the same control.
 pub fn has_matching_modes(config_options: &Value, modes: &Value, config_id: &str) -> bool {
     let Some(option) = config_options.as_array().and_then(|a| a.iter().find(|o| o["id"] == config_id && o["category"] == "mode" && o["type"] == "select")) else { return false; };
