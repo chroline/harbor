@@ -250,7 +250,7 @@ function ToastCard({
   let F = (e) => {
       e.button !== 0 ||
         k ||
-        e.target.closest(`button, a, input, textarea, select`) ||
+        e.target.closest(`button:not(.ui-tsc__hit), a, input, textarea, select`) ||
         ((D.current = {
           pointer: e.pointerId,
           x: e.clientX,
