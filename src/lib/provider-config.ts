@@ -120,8 +120,18 @@ async function load(
       });
   } catch (error) {
     if ((generations.get(key) ?? 0) !== generation) return;
-    publish(key, { config: previous?.config, busy: false });
-    toast.error("Agent configuration failed", { description: String(error) });
+    const message = String(error);
+    const missingExecutable = `${provider.command} is not installed or executable.`;
+    const description =
+      message === `${missingExecutable} ${provider.installHint}`
+        ? missingExecutable
+        : message;
+    publish(key, {
+      config: previous?.config,
+      busy: false,
+      error: previous?.config ? undefined : description,
+    });
+    toast.error("Agent configuration failed", { description });
   }
 }
 type ProviderConfigState = Entry & {
@@ -197,5 +207,5 @@ export function missingModelMessage(config: ProviderConfiguration): string {
   const info = record(config.agentInfo);
   const name = str(info.title, str(info.name, "The connected agent"));
   const version = str(info.version);
-  return `${name}${version ? ` ${version}` : ""} returned no model options. Check the executable version and provider sign-in, then retry.`;
+  return `${name}${version ? ` ${version}` : ""} returned no model options. Check the executable version and provider sign-in.`;
 }

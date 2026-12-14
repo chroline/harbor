@@ -67,7 +67,6 @@ type MenuProps = {
   pendingSelections?: Record<string, string | boolean>;
   disabled?: boolean;
   error?: string;
-  retry?: () => void;
   /** Agent + model pairs used recently in the current workspace. */
   recents?: RecentModel[];
   onRecentSelect?: (recent: RecentModel) => void;
@@ -83,7 +82,6 @@ export function ModelMenu({
   pendingSelections,
   disabled,
   error,
-  retry,
   recents = [],
   onRecentSelect,
 }: MenuProps) {
@@ -271,6 +269,11 @@ export function ModelMenu({
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
+  const errorMessage = error && (
+    <div className="model-menu-error" role="alert">
+      {error}
+    </div>
+  );
   return (
     <Popover.Root
       open={open}
@@ -412,21 +415,7 @@ export function ModelMenu({
                           />
                         </div>
                       )}
-                      {error && (
-                        <div className="model-menu-error" role="alert">
-                          <span>{error}</span>
-                          {retry && (
-                            <Button
-                              size="compact"
-                              variant="ghost"
-                              disabled={busy}
-                              onClick={retry}
-                            >
-                              Retry
-                            </Button>
-                          )}
-                        </div>
-                      )}
+                      {errorMessage}
                     </>
                   }
                   agents={
@@ -563,21 +552,7 @@ export function ModelMenu({
                       </span>
                     </Button>
                   </div>
-                  {error && (
-                    <div className="model-menu-error" role="alert">
-                      <span>{error}</span>
-                      {retry && (
-                        <Button
-                          size="compact"
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={retry}
-                        >
-                          Retry
-                        </Button>
-                      )}
-                    </div>
-                  )}
+                  {errorMessage}
                 </ModelMenuViews>
               </ComposerPickerSurface>
             </motion.div>
@@ -814,7 +789,6 @@ export function DiscoveryModelMenu({
       busy={state.busy}
       pendingSelections={state.pending}
       disabled={disabled}
-      retry={state.retry}
       error={
         state.preview
           ? "Open the desktop app to load models."
@@ -847,7 +821,6 @@ export function SessionModelMenu({
         state.pending.map((p) => [p.id, p.value]),
       )}
       error={state.error}
-      retry={() => configuration.retry(session.id)}
       onChange={(id, value) => configuration.select(session, id, value)}
     />
   );

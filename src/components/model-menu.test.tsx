@@ -585,16 +585,14 @@ it("backs out without changing the provider and resets navigation on reopen", as
   expect(screen.queryByRole("button", { name: "Back to models" })).toBeNull();
 });
 
-it("allows switching away from a loading provider and shows retry states", async () => {
+it("allows switching away from a loading provider and shows a load error without recovery buttons", async () => {
   const providerChange = vi.fn();
-  const retry = vi.fn();
   const ui = (provider: string, busy: boolean, error?: string) => (
     <ModelMenu
       provider={provider}
       controls={[]}
       busy={busy}
       error={error}
-      retry={retry}
       onChange={vi.fn()}
       onProviderChange={providerChange}
     />
@@ -616,8 +614,10 @@ it("allows switching away from a loading provider and shows retry states", async
   ).toBe(false);
   rerender(ui("claude", false, "Discovery failed"));
   expect(screen.getByRole("alert").textContent).toContain("Discovery failed");
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(retry).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Configure executable" }),
+  ).toBeNull();
   expect(screen.getByText("No models available")).toBeTruthy();
 });
 

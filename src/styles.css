@@ -4738,14 +4738,7 @@ html.transitioning *::after {
   margin: 0;
 }
 .model-menu-error {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
   overflow-wrap: anywhere;
-}
-.model-menu-error > span {
-  flex: 1;
-  min-width: 0;
 }
 .effort-popover {
   --effort-blue: light-dark(#3b82f6, #3898ff);

@@ -20,18 +20,23 @@ afterEach(() => {
 });
 
 it("rediscovers models after replacing a missing executable for the same provider", async () => {
-  call.mockRejectedValueOnce(
-    new Error("codex-acp is not installed or executable"),
-  );
   const p = {
     ...provider("renamed-codex-acp"),
     command: "codex-acp",
     args: ["acp"],
+    installHint: "npm install -g @agentclientprotocol/codex-acp@2.3.0",
   };
+  const missingExecutable = "codex-acp is not installed or executable.";
+  call.mockRejectedValueOnce(`${missingExecutable} ${p.installHint}`);
   const hook = renderHook(({ p }) => useProviderConfig(p), {
     initialProps: { p },
   });
-  await waitFor(() => expect(toastError).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(hook.result.current.error).toBe(missingExecutable),
+  );
+  expect(toastError).toHaveBeenCalledWith("Agent configuration failed", {
+    description: missingExecutable,
+  });
   call.mockResolvedValueOnce(config("renamed-model"));
   hook.rerender({
     p: { ...p, command: "local-codex-acp", nativeCommand: "local-codex-acp" },
