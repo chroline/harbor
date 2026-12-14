@@ -51,7 +51,7 @@ export function StoreProvider({
 }) {
   const [ready, setReady] = useState(!desktop);
   const [data, setData] = useState<Bootstrap>(browserBootstrap);
-  const installationScan = useRef(0);
+  const installationScan = useRef({ started: 0, applied: 0 });
   const previousInstalledProviders = useRef<string[] | undefined>(undefined);
   const [transcripts, setTranscripts] = useState<Record<string, Transcript>>(
     {},
@@ -108,15 +108,26 @@ export function StoreProvider({
       hold: desktop ? (sessionId, blocked) => call<void>("hold_prompt_queue", {sessionId, blocked}) : undefined,
     });
   const configuration = configurationRef.current;
+  const acceptInstallationScan = (request: number) => {
+    // A refresh and a focus scan can finish in either order.
+    if (request < installationScan.current.applied) return false;
+    installationScan.current.applied = request;
+    return true;
+  };
   const refresh = async () => {
     if (desktop) {
+      const request = ++installationScan.current.started;
       const next = await call<Bootstrap>("bootstrap");
       const ids = new Set(next.sessions.map((s) => s.id));
       try { reconcileStorage(localStorage, ids); } catch { /* Storage may be unavailable. */ }
       pruneDraftFiles(ids);
       void pruneTranscriptCache(ids);
-      installationScan.current += 1;
-      setData(next);
+      const installScanIsCurrent =
+        next.installedProviderIds !== undefined && acceptInstallationScan(request);
+      setData((current) => installScanIsCurrent
+        ? next
+        : { ...next, installedProviderIds: current.installedProviderIds }
+      );
     }
     setReady(true);
   };
@@ -258,11 +269,12 @@ export function StoreProvider({
   }, []);
   useEffect(() => {
     if (!desktop || !ready) return;
+    let active = true;
     const onFocus = () => {
-      const request = ++installationScan.current;
+      const request = ++installationScan.current.started;
       void call<string[]>("list_installed_providers").then(
         (installedProviderIds) => {
-          if (request !== installationScan.current) return;
+          if (!active || !acceptInstallationScan(request)) return;
           setData((current) => {
             const previous = current.installedProviderIds;
             if (
@@ -279,7 +291,7 @@ export function StoreProvider({
     };
     window.addEventListener("focus", onFocus);
     return () => {
-      installationScan.current += 1;
+      active = false;
       window.removeEventListener("focus", onFocus);
     };
   }, [ready]);
