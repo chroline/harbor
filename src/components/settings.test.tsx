@@ -4,7 +4,6 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "./Settings";
-import { ProviderConnectionButton } from "./ProviderConnectionButton";
 import type { ProviderDefinition } from "../lib/bindings/ProviderDefinition";
 
 const mock = vi.hoisted(() => ({
@@ -94,16 +93,12 @@ const grok: ProviderDefinition = {
   color: "sand",
 };
 
-it("configures a renamed Grok Build executable from the composer without changing its identity or arguments", async () => {
+it("configures a renamed Grok Build executable in Settings without changing its identity or arguments", async () => {
   mock.providers = [{ ...grok }];
   const user = userEvent.setup();
-  render(<ProviderConnectionButton providerId="grok" />);
-  await user.click(
-    screen.getByRole("button", { name: "Configure executable" }),
-  );
-  expect(screen.getByRole("dialog").textContent).toContain(
-    "Grok Build connection",
-  );
+  render(<Settings />);
+  await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
+  await user.click(screen.getByRole("option", { name: "Grok Build" }));
   expect(
     screen.queryByRole("textbox", { name: "Native CLI executable" }),
   ).toBeNull();
@@ -130,23 +125,27 @@ it("configures a renamed Grok Build executable from the composer without changin
     }),
   );
   expect(mock.refresh).toHaveBeenCalledOnce();
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Executable" })).toBeNull(),
+  );
 });
 
 it("browses for an executable and checks the saved provider", async () => {
   mock.providers = [{ ...grok }];
   mock.open.mockResolvedValue("/Applications/Local Tools/local-grok");
-  mock.call.mockResolvedValue({
+  const probe = {
     status: "ready",
     message: "Connected and authenticated",
     path: "/Applications/Local Tools/local-grok",
     version: "1.0",
-  });
-  const user = userEvent.setup();
-  render(<ProviderConnectionButton providerId="grok" />);
-  await user.click(
-    screen.getByRole("button", { name: "Configure executable" }),
+  };
+  mockSettingsCommands(undefined, false, (command) =>
+    command === "probe_provider" ? probe : undefined,
   );
+  const user = userEvent.setup();
+  render(<Settings />);
+  await user.click(screen.getByRole("combobox", { name: "Agent connection" }));
+  await user.click(screen.getByRole("option", { name: "Grok Build" }));
   await user.click(screen.getByRole("button", { name: "Browse…" }));
   expect(mock.open).toHaveBeenCalledWith({
     title: "Choose Grok Build executable",
