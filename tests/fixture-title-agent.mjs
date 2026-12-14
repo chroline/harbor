@@ -2,6 +2,7 @@ import readline from "node:readline";
 import { appendFileSync } from "node:fs";
 
 const [log, behavior = "success"] = process.argv.slice(2);
+let model = "unavailable";
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 const chunk = (sessionId, text, type = "agent_message_chunk") => send({
   method: "session/update",
@@ -13,10 +14,29 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const ok = (result) => send({ id: message.id, result });
   if (!message.method) return;
   if (message.method === "initialize") ok({ protocolVersion: 1, agentCapabilities: { sessionCapabilities: { close: {} } } });
-  else if (message.method === "session/new") ok({ sessionId: "title-session" });
-  else if (message.method === "session/prompt") {
+  else if (message.method === "session/new") {
+    ok({
+      sessionId: "title-session",
+      ...(behavior === "requires-model" ? {
+        models: {
+          currentModelId: model,
+          availableModels: [{ modelId: "fallback" }, { modelId: "selected" }],
+        },
+        configOptions: [{
+          id: "fixture-model", category: "model", type: "select", currentValue: model,
+          options: [{ value: "unavailable" }, { value: "fallback" }, { value: "selected" }],
+        }],
+      } : {}),
+    });
+  } else if (message.method === "session/set_model") {
+    model = message.params.modelId;
+    ok({});
+  } else if (message.method === "session/set_config_option") {
+    model = message.params.value;
+    ok({ configOptions: [{ id: "fixture-model", category: "model", type: "select", currentValue: model }] });
+  } else if (message.method === "session/prompt") {
     if (behavior === "hang") return;
-    if (behavior === "fail") {
+    if (behavior === "fail" || (behavior === "requires-model" && model === "unavailable")) {
       send({ id: message.id, error: { code: -1, message: "No model access" } });
       return;
     }

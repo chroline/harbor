@@ -116,13 +116,6 @@ impl AppState {
             payload
         };
         if kind == "session/update" {
-            match titles::provider_title(&self.db, id, &payload) {
-                Ok(Some(session)) => { let _ = self.app.emit("session-changed", session); }
-                Err(error) => { let _ = self.app.emit("storage-error", error); }
-                _ => {}
-            }
-        }
-        if kind == "session/update" {
             if let Ok(session) = self.db.get::<SessionRecord>("session", id) {
                 if let Ok(adapter)=adapters::resolve(&session.provider_id) {
                     if let Some(worker)=adapter.forwarded_worker(session.acp_session_id.as_deref().unwrap_or(""),&payload) {
@@ -1359,30 +1352,25 @@ async fn send_prompt_locked_with_origin(state: &Arc<AppState>, session_id: Strin
     } else {
         state.emit(&session_id, if project_start {"project_start"} else {"user_message"}, json!({"text":text,"attachments":file_metadata,"projectInstructionText":project_instructions,"projectInstructionVersion":if project_agents::is_agent(&s) {Some(projects::INSTRUCTION_VERSION)} else {None}}));
     }
-    drop(configuration_guard);
-    drop(guard);
     if first_prompt && !project_agents::is_agent(&s) && !project_start && !text.trim().is_empty() {
         let state = state.clone();
-        let original = s.title.clone();
-        let provider_id = s.provider_id.clone();
-        let session_id = session_id.clone();
-        let text = text.clone();
-        // Use a separate transport so naming can finish while the first turn
-        // is still working. Native title updates retain priority.
+        let session = s.clone();
+        // Harbor owns chat titles. Provider title updates may arrive at any point
+        // in the conversation, so only this first-message job can rename the chat.
         tauri::async_runtime::spawn(async move {
-            if state.quitting.load(Ordering::SeqCst)
-                || state.db.get::<SessionRecord>("session", &session_id).map_or(true, |s| s.archived)
-                || state.db.get::<bool>("provider-title", &session_id).unwrap_or(false) {
+            if state.quitting.load(Ordering::SeqCst) {
                 return;
             }
-            let Ok(provider) = state.provider(&provider_id) else { return; };
-            if let Ok(title) = state.title_generator.generate(&session_id, &provider, &text).await {
-                if let Ok(Some(session)) = state.db.set_session_title(&session_id, &title, Some(&original)) {
-                    let _ = state.app.emit("session-changed", session);
-                }
+            let Ok(provider) = state.provider(&session.provider_id) else { return; };
+            match state.title_generator.generate_for_chat(&state.db, &session, &provider, &text).await {
+                Ok(Some(session)) => { let _ = state.app.emit("session-changed", session); }
+                Err(error) => { let _ = state.app.emit("storage-error", error); }
+                _ => {}
             }
         });
     }
+    drop(configuration_guard);
+    drop(guard);
     let result = rpc
         .request(
             "session/prompt",
