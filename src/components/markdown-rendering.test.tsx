@@ -116,6 +116,32 @@ it("opens relative working-directory file, image, and line-number links without 
   });
 });
 
+it("opens local folder links through the conversation file opener", async () => {
+  const { fireEvent } = await import("@testing-library/react");
+  render(
+    <MessageImageContext.Provider value={{ sessionId: "chat", childId: null }}>
+      <RichText
+        text={
+          "Open [mockups/](file:///Users/example/.gemini/antigravity-cli/brain/s1/scratch/mockups/) or [components](src/components/)"
+        }
+      />
+    </MessageImageContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole("link", { name: "mockups/" }));
+  expect(call).toHaveBeenCalledWith("open_message_file", {
+    sessionId: "chat",
+    childId: null,
+    source:
+      "/Users/example/.gemini/antigravity-cli/brain/s1/scratch/mockups/",
+  });
+  fireEvent.click(screen.getByRole("link", { name: "components" }));
+  expect(call).toHaveBeenCalledWith("open_message_file", {
+    sessionId: "chat",
+    childId: null,
+    source: "src/components/",
+  });
+});
+
 it("keeps unsafe link protocols stripped", () => {
   render(
     <RichText text="[Bad](javascript:alert(1)) and [Remote](file://evil.com/share/doc.txt)" />,

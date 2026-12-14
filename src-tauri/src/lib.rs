@@ -1893,6 +1893,41 @@ fn open_system_file(path: &Path) -> bool {
         })
 }
 
+fn is_macos_package_dir(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "app"
+                        | "appex"
+                        | "action"
+                        | "bundle"
+                        | "framework"
+                        | "kext"
+                        | "mdimporter"
+                        | "mpkg"
+                        | "pkg"
+                        | "plugin"
+                        | "prefpane"
+                        | "qlgenerator"
+                        | "saver"
+                        | "scptd"
+                        | "wdgt"
+                        | "workflow"
+                        | "xpc"
+                )
+            })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 fn resolve_openable_file(
     cwd: &Path,
     session_dir: Option<&Path>,
@@ -1900,11 +1935,16 @@ fn resolve_openable_file(
 ) -> Result<(PathBuf, bool), String> {
     let in_conversation = |candidate: &str| {
         message_images::resolve_in_conversation(cwd, session_dir, candidate)
+            .filter(|path| path.is_file() || path.is_dir())
+            .map(|path| (path, false))
+    };
+    let in_conversation_file = |candidate: &str| {
+        message_images::resolve_in_conversation(cwd, session_dir, candidate)
             .filter(|path| path.is_file())
             .map(|path| (path, false))
     };
     if let Some(found) = in_conversation(source)
-        .or_else(|| strip_line_suffix(source).and_then(in_conversation))
+        .or_else(|| strip_line_suffix(source).and_then(in_conversation_file))
     {
         return Ok(found);
     }
@@ -1915,7 +1955,7 @@ fn resolve_openable_file(
     {
         return Ok((path, true));
     }
-    Err("File is missing or outside this conversation".into())
+    Err("File or folder is missing or outside this conversation".into())
 }
 
 fn strip_line_suffix(source: &str) -> Option<&str> {
@@ -1969,7 +2009,17 @@ async fn open_message_file(
     tokio::task::spawn_blocking(move || {
         let (path, is_temp_image) =
             resolve_openable_file(Path::new(&session.cwd), session_dir.as_deref(), &source)?;
-        if is_temp_image || open_system_file(&path) {
+        if path.is_dir() {
+            if is_macos_package_dir(&path) {
+                app.opener()
+                    .reveal_item_in_dir(&path)
+                    .map_err(|e| e.to_string())
+            } else {
+                app.opener()
+                    .open_path(path.to_string_lossy().as_ref(), None::<&str>)
+                    .map_err(|e| e.to_string())
+            }
+        } else if is_temp_image || open_system_file(&path) {
             app.opener()
                 .open_path(path.to_string_lossy().as_ref(), None::<&str>)
                 .map_err(|e| e.to_string())
@@ -2707,12 +2757,22 @@ mod freeform_tests {
     }
 
     #[test]
-    fn openable_files_restrict_temp_paths_to_verified_images() {
+    fn openable_files_allow_conversation_folders_and_restrict_temp_paths() {
         let root_dir = std::env::current_dir()
             .unwrap()
             .join(format!(".harbor-openable-test-{}", std::process::id()));
-        std::fs::create_dir_all(&root_dir).unwrap();
-        let workspace = root_dir.canonicalize().unwrap();
+        let workspace_dir = root_dir.join("workspace");
+        let session_dir = root_dir.join("session");
+        let mockups_dir = session_dir.join("scratch/mockups");
+        let nested_dir = workspace_dir.join("src/components");
+        let outside_dir = root_dir.join("outside");
+        std::fs::create_dir_all(&nested_dir).unwrap();
+        std::fs::create_dir_all(&mockups_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let workspace = workspace_dir.canonicalize().unwrap();
+        let session_root = session_dir.canonicalize().unwrap();
+        let mockups = mockups_dir.canonicalize().unwrap();
+        let nested = nested_dir.canonicalize().unwrap();
         let code = workspace.join("notes.md");
         std::fs::write(&code, "# Notes\n").unwrap();
 
@@ -2720,15 +2780,63 @@ mod freeform_tests {
         let temp_png = temp.path().join("shot.png");
         let temp_script = temp.path().join("run.sh");
         let temp_fake_png = temp.path().join("fake.png");
+        let temp_sub = temp.path().join("folder");
+        std::fs::create_dir_all(&temp_sub).unwrap();
         std::fs::write(&temp_png, b"\x89PNG\r\n\x1a\n").unwrap();
         std::fs::write(&temp_script, b"#!/bin/sh\necho hi\n").unwrap();
         std::fs::write(&temp_fake_png, b"#!/bin/sh\necho nope\n").unwrap();
 
         let result = std::panic::catch_unwind(|| {
             assert_eq!(
-                resolve_openable_file(&workspace, None, "notes.md:10").unwrap(),
+                resolve_openable_file(&workspace, Some(&session_root), "notes.md:10").unwrap(),
                 (code.clone(), false)
             );
+            assert_eq!(
+                resolve_openable_file(&workspace, Some(&session_root), "src/components/").unwrap(),
+                (nested.clone(), false)
+            );
+            assert_eq!(
+                resolve_openable_file(&workspace, Some(&session_root), "src/components").unwrap(),
+                (nested.clone(), false)
+            );
+            assert_eq!(
+                resolve_openable_file(
+                    &workspace,
+                    Some(&session_root),
+                    &format!("{}/", mockups.display()),
+                )
+                .unwrap(),
+                (mockups.clone(), false)
+            );
+            assert!(
+                resolve_openable_file(&workspace, Some(&session_root), "src/components:10")
+                    .is_err()
+            );
+            assert!(
+                resolve_openable_file(
+                    &workspace,
+                    Some(&session_root),
+                    outside_dir.to_str().unwrap(),
+                )
+                .is_err()
+            );
+            assert!(
+                resolve_openable_file(&workspace, Some(&session_root), temp_sub.to_str().unwrap())
+                    .is_err()
+            );
+            #[cfg(unix)]
+            {
+                let escaped = session_root.join("escape-dir");
+                std::os::unix::fs::symlink(&outside_dir, &escaped).unwrap();
+                assert!(
+                    resolve_openable_file(
+                        &workspace,
+                        Some(&session_root),
+                        escaped.to_str().unwrap(),
+                    )
+                    .is_err()
+                );
+            }
             assert_eq!(
                 resolve_openable_file(&workspace, None, temp_png.to_str().unwrap()).unwrap(),
                 (temp_png.canonicalize().unwrap(), true)
@@ -2739,6 +2847,11 @@ mod freeform_tests {
             assert!(
                 resolve_openable_file(&workspace, None, temp_fake_png.to_str().unwrap()).is_err()
             );
+            #[cfg(target_os = "macos")]
+            {
+                assert!(is_macos_package_dir(Path::new("/Applications/Foo.app")));
+                assert!(!is_macos_package_dir(&mockups));
+            }
         });
         std::fs::remove_dir_all(&root_dir).ok();
         result.unwrap();

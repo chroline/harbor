@@ -13,7 +13,9 @@ pub fn resolve(
     session_images: Option<&Path>,
     source: &str,
 ) -> Result<PathBuf, String> {
-    if let Some(path) = resolve_in_conversation(workspace, session_images, source) {
+    if let Some(path) = resolve_in_conversation(workspace, session_images, source)
+        .filter(|path| path.is_file())
+    {
         return Ok(path);
     }
     if let Some(path) = resolve_temp_file(source) {
@@ -22,7 +24,7 @@ pub fn resolve(
     Err("Image is missing or outside this conversation".into())
 }
 
-/// Resolve a file strictly within the workspace or this session's artifact directory.
+/// Resolve a file or directory strictly within the workspace or this session's artifact directory.
 pub fn resolve_in_conversation(
     workspace: &Path,
     session_images: Option<&Path>,
@@ -77,7 +79,7 @@ fn resolve_session_image(
     };
     let root = images.canonicalize().ok()?;
     let path = candidate.canonicalize().ok()?;
-    (path.is_file() && path.starts_with(&root)).then_some(path)
+    path.starts_with(&root).then_some(path)
 }
 
 fn temporary_roots() -> Vec<PathBuf> {
@@ -151,6 +153,12 @@ mod tests {
         assert_eq!(
             resolve(&workspace, Some(&images), "images/shot.png").unwrap(),
             images.join("shot.png")
+        );
+        // Image resolution must reject directories even though conversation path lookup allows them.
+        assert!(resolve(&workspace, Some(&images), "images").is_err());
+        assert_eq!(
+            resolve_in_conversation(&workspace, Some(&images), images.to_str().unwrap()),
+            Some(images.clone())
         );
         assert!(read(&resolve(&workspace, None, "local.png").unwrap())
             .unwrap()
