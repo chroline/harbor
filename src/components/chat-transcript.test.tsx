@@ -730,6 +730,8 @@ it("keeps streaming markdown with inline formatting and new paragraphs in docume
 
 it("removes the icon from a thought step once thinking finishes", () => {
   const thought = message(1, "thought");
+  if (thought.type !== "message") throw new Error("Expected thought fixture");
+  thought.message.updatedAt = Date.now();
   const view = render(
     <ChatTranscript entries={[thought]} renderTool={renderTool} working />,
   );
