@@ -1313,6 +1313,7 @@ export function Chat({
       ref={sidebarToggleButton}
       variant={review ? "secondary" : "ghost"}
       size="icon-compact"
+      className="icon-button"
       aria-label="Toggle sidebar"
       aria-pressed={review}
       tabIndex={sidebarStripped && review ? -1 : undefined}

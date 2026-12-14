@@ -25,10 +25,12 @@ const antigravityAutoApprovalArg = "--dangerously-skip-permissions";
 
 export function ProviderEditor({
   provider,
+  embedded = false,
   onDone,
   onSaved,
 }: {
   provider: ProviderDefinition;
+  embedded?: boolean;
   onDone: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -113,45 +115,34 @@ export function ProviderEditor({
       setPending(null);
     }
   };
-  return (
-    <Card className="provider-editor" aria-busy={busy}>
-      <div className="form-grid">
-        <div className="field-label">
-          Display name
+  const content = (
+    <>
+      <div className="field-label">
+        Executable
+        <div className="flex items-center gap-2">
           <Field
-            aria-label="Display name"
-            disabled
-            value={value.name}
-            onValueChange={(value) => setValue((v) => ({ ...v, name: value }))}
+            className="settings-text-field min-w-0 flex-1"
+            aria-label="Executable"
+            aria-describedby={commandHelpId}
+            disabled={busy}
+            value={value.command}
+            placeholder={`${provider.command} or /path/to/executable`}
+            onValueChange={setCommand}
           />
+          <Button
+            variant="secondary"
+            disabled={busy || !desktop}
+            onClick={() => void browse()}
+          >
+            {browsing ? "Choosing…" : "Browse…"}
+          </Button>
         </div>
-        <div className="field-label">
-          Executable
-          <div className="flex items-center gap-2">
-            <Field
-              className="min-w-0 flex-1"
-              aria-label="Executable"
-              aria-describedby={commandHelpId}
-              disabled={busy}
-              value={value.command}
-              placeholder={`${provider.command} or /path/to/executable`}
-              onValueChange={setCommand}
-            />
-            <Button
-              variant="secondary"
-              disabled={busy || !desktop}
-              onClick={() => void browse()}
-            >
-              {browsing ? "Choosing…" : "Browse…"}
-            </Button>
-          </div>
-          <small id={commandHelpId}>
-            A command name or an absolute file path.
-          </small>
-        </div>
+        <small id={commandHelpId}>
+          A command name or an absolute file path.
+        </small>
       </div>
       {provider.id === "antigravity" && (
-        <div className="setting-row pt-0">
+        <div className="provider-editor-toggle">
           <div>
             <strong>Auto-approve tool requests</strong>
             <p>
@@ -180,6 +171,7 @@ export function ProviderEditor({
         <CollapsibleTrigger asChild>
           <Button
             variant="ghost"
+            size="compact"
             disabled={busy}
             trailingIcon={ChevronDown}
             className="w-fit [&[data-state=open]_svg]:rotate-180"
@@ -191,7 +183,7 @@ export function ProviderEditor({
           <div className="form-grid">
             <div className="field-label">
               Arguments
-              <InputGroup>
+              <InputGroup className="settings-text-field">
                 <textarea
                   aria-label="Arguments"
                   aria-describedby={argsHelpId}
@@ -209,6 +201,7 @@ export function ProviderEditor({
             <div className="field-label">
               Native CLI executable
               <Field
+                className="settings-text-field"
                 aria-label="Native CLI executable"
                 disabled={busy}
                 placeholder="Optional"
@@ -228,7 +221,9 @@ export function ProviderEditor({
           </div>
         </CollapsibleContent>
       </Collapsible>
-      <p className="muted text-xs">{value.installHint}</p>
+      {value.installHint && (
+        <p className="provider-install-hint">{value.installHint}</p>
+      )}
       {error && (
         <Banner status="error" role="alert">
           <BannerDescription>{error}</BannerDescription>
@@ -300,7 +295,6 @@ export function ProviderEditor({
         </Button>
         <Button
           variant="secondary"
-          className="min-w-[12.5rem]"
           disabled={busy || !valid}
           leadingIcon={pending === "check" ? ThinkingIndicatorGlyph : RefreshCw}
           onClick={() => void submit("check")}
@@ -308,7 +302,7 @@ export function ProviderEditor({
           {pending === "check" ? "Checking…" : "Save and check"}
         </Button>
         <Button
-          className="primary-button min-w-[7.5rem]"
+          className="primary-button"
           disabled={busy || !valid}
           leadingIcon={pending === "save" ? ThinkingIndicatorGlyph : undefined}
           onClick={() => void submit("save")}
@@ -316,6 +310,18 @@ export function ProviderEditor({
           {pending === "save" ? "Saving…" : "Save changes"}
         </Button>
       </div>
+    </>
+  );
+  if (embedded) {
+    return (
+      <div className="provider-editor provider-editor-embedded" aria-busy={busy}>
+        {content}
+      </div>
+    );
+  }
+  return (
+    <Card className="provider-editor" aria-busy={busy}>
+      {content}
     </Card>
   );
 }

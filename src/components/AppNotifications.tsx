@@ -94,10 +94,8 @@ export function AppNotifications({
         description: session.title,
         ...(openSession.current
           ? {
-              action: {
-                label: "Open chat",
-                onClick: () => openSession.current?.(session.id),
-              },
+              onClick: () => openSession.current?.(session.id),
+              onClickLabel: `Open chat: ${session.title}`,
             }
           : {}),
       };
