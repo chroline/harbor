@@ -1,3 +1,5 @@
+import { recordedBehaviors } from "@/adapters";
+import type { ToolIconKind } from "@/adapters/contract";
 import { useState, type ReactNode } from "react";
 import {
   Brain,
@@ -43,7 +45,23 @@ export function traceStatus(status: string, ended = false): TraceStatus {
   if (status === "pending") return "pending";
   return undefined;
 }
+const toolIcons: Record<ToolIconKind, typeof Circle> = {
+  write: FilePlus,
+  edit: Pencil,
+  skill: BookOpen,
+  code: Code,
+  integration: PlugZap,
+  worker: Network,
+  handoff: CornerDownLeft,
+  result: CornerDownLeft,
+  search: Search,
+  message: MessageSquare,
+  wait: Clock,
+};
+
 export function ToolGlyph({ kind, name }: { kind: string; name?: string }) {
+  const toolName = name?.toLowerCase() ?? "";
+  const declaredIcon = recordedBehaviors.map(({ tools }) => tools.icons[toolName]).find(Boolean);
   const namedIcon = (
     {
       write: FilePlus,
@@ -51,31 +69,15 @@ export function ToolGlyph({ kind, name }: { kind: string; name?: string }) {
       edit: Pencil,
       edit_file: Pencil,
       multiedit: Pencil,
-      skill: BookOpen,
       bash: Terminal,
       shell: Terminal,
-      call_mcp_tool: PlugZap,
-      // Code Mode's JavaScript sandbox, not a shell command.
-      execute: Code,
-      mcp__opencode__execute: Code,
       agent: Network,
-      task: Network,
       subagent: Network,
-      invoke_subagent: Network,
-      mcp__opencode__subagent: Network,
-      subagenthandback: CornerDownLeft,
-      taskoutput: CornerDownLeft,
-      toolsearch: Search,
-      schedulewakeup: Clock,
-      spawn_agent: Network,
-      send_message: MessageSquare,
-      followup_task: MessageSquare,
-      wait_agent: Clock,
       wait: Clock,
     } as Record<string, typeof Circle>
-  )[name?.toLowerCase() ?? ""];
+  )[toolName];
   const Icon =
-    namedIcon ??
+    (declaredIcon && toolIcons[declaredIcon]) ?? namedIcon ??
     (
       {
         read: FileCode2,

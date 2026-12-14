@@ -11,6 +11,10 @@ const AUTONOMOUS_ORIGINS: &[&str] = &[
     "observer-activity",
 ];
 
+pub(crate) fn configure_session(params: &mut Value) {
+    params["_meta"]["claudeCode"]["emitRawSDKMessages"] = json!(sdk_message_filters());
+}
+
 pub(crate) fn sdk_message_filters() -> Vec<Value> {
     AUTONOMOUS_ORIGINS
         .iter()

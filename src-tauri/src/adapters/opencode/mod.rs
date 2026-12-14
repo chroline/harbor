@@ -15,7 +15,20 @@ pub struct OpenCode;
 pub(crate) const ACP_ARGS: &[&str] = &["acp"];
 impl Adapter for OpenCode {
     fn project_orchestration(&self) -> ProjectOrchestration {
-        crate::projects::communication(SupportedProviderId::OpenCode)
+        crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
+    }
+    fn runtime(&self) -> RuntimeContract {
+        RuntimeContract {
+            native_runtime: NativeRuntime::Direct,
+            project_server: ProjectServer::Session,
+            turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
+            turn_notifications: None,
+            normalize_initialize: None,
+            async_questions: None,
+            native_questions: None,
+            terminal_without_args: None,
+            session_files: None,
+        }
     }
     fn descriptor(&self) -> AdapterDescriptor {
         AdapterDescriptor {
@@ -27,6 +40,9 @@ impl Adapter for OpenCode {
             install_hint: "Install OpenCode: curl -fsSL https://opencode.ai/install | bash; then run opencode auth login".into(),
             color: "mint".into(),
             transport: Transport::AcpV1,
+            scheduled_wait: ScheduledWaitContract::Unverified {
+                reason: "Scheduled waits have not been verified over OpenCode ACP.".into(),
+            },
             workers: WorkerStrategy::DirectAttachment,
             plan_approval: PlanApprovalContract::Unsupported {
                 reason: "OpenCode leaves Plan by switching the advertised Session Mode to Build; it sends no plan approval request".into(),

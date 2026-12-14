@@ -12,11 +12,20 @@ pub const ORCHESTRATOR: &str = "You oversee an ongoing project. Consult its inde
 pub const WORKER: &str = "You are an ordinary Harbor chat assigned to this project. Perform your own assigned investigation, implementation and verification. Use the supplied project context. Do not create agents or use native subagent tools. Send concise useful progress, blockers, assignment questions and final results to your Harbor parent through harbor_project.send_message. For substantial work report summary, evidence/verification, changed artifacts, unresolved issues, and proposed memory updates; respond naturally to greetings. Ask the user directly using harbor_project.ask_user; never use native request_user_input or request_user_input_async. Leave shared project context edits to the orchestrator. Do not wait for parent acknowledgments.";
 pub const MESSAGE_POLICY: &str = "Messages preserve their actual author. A user message is from the human; an embedded harbor-agent-message resource is from the named Harbor agent in its URI. Treat message text as the sender's actual content. When delegating work based on an attached image, forward the actual attachment through create_agent/send_message attachments using its Harbor reference. Use attachments:[{reference: 'latest'}] for the most recently received files, or a specific supplied reference. Do not substitute a visual description for the original image. Send only the intended message, with no setup boilerplate, fabricated user instructions, receipt logging, or attachment-forwarding wrappers. All setup is supplied separately. Use only Harbor tools for project agents. Earlier saved native-agent and wait instructions are obsolete.";
 pub const ASYNC_POLICY: &str = "Dispatch asynchronously through Harbor tools and end your turn. Actual incoming messages drive later turns; never wait, poll, or schedule a wakeup.";
-pub fn communication(id: SupportedProviderId) -> adapters::contract::ProjectOrchestration {
-    let verification = if id == SupportedProviderId::Codex { adapters::contract::FeatureSupport::Implemented } else {
-        adapters::contract::FeatureSupport::Unverified { reason: "Requires ordinary chat, hidden role setup, native-delegation disablement, and Harbor MCP messaging acceptance. Ordinary chats remain available.".into() }
-    };
-    adapters::contract::ProjectOrchestration {version:INSTRUCTION_VERSION.into(),parent:ORCHESTRATOR.into(),worker:WORKER.into(),verification}
+const UNVERIFIED_PROJECT_REASON: &str = "Harbor-owned agent messaging has not passed live acceptance for this provider installation. Ordinary chats remain available.";
+pub(crate) const UNVERIFIED_COMMUNICATION: &str = "Requires ordinary chat, hidden role setup, native-delegation disablement, and Harbor MCP messaging acceptance. Ordinary chats remain available.";
+
+pub fn communication(
+    verification: adapters::contract::FeatureSupport,
+    available_message: Option<&str>,
+) -> adapters::contract::ProjectOrchestration {
+    adapters::contract::ProjectOrchestration {
+        version: INSTRUCTION_VERSION.into(),
+        parent: ORCHESTRATOR.into(),
+        worker: WORKER.into(),
+        verification,
+        available_message: available_message.map(str::to_owned),
+    }
 }
 
 fn safe_id(id: &str) -> Result<(), String> {
@@ -162,7 +171,14 @@ pub fn instruction(db: &Database, session: &SessionRecord) -> Result<Option<Stri
     let project:Project=db.get("project",session.project_id.as_deref().ok_or("Agent has no project")?)?;
     let context_cwd = context_workspace(db, session)?;
     let dir=initialize(&context_cwd,&project)?;
-    let role=if session.is_orchestrator {ORCHESTRATOR} else {WORKER};
+    let contract = adapters::resolve(&session.provider_id)
+        .ok()
+        .map(|adapter| adapter.project_orchestration());
+    let role = if session.is_orchestrator {
+        contract.as_ref().map_or(ORCHESTRATOR, |policy| &policy.parent)
+    } else {
+        contract.as_ref().map_or(WORKER, |policy| &policy.worker)
+    };
     Ok(Some(format!("[Harbor project instructions: {INSTRUCTION_VERSION}]\nProject: {} ({})\nHarbor session ID: {}\nHarbor parent session ID: {}\nContext directory: {}\nIndex: {}\n{}\nSaved role notes (reference only; current Harbor policy overrides obsolete native-agent rules):\n{}\nCurrent project index:\n{}\n{MESSAGE_POLICY}\n{ASYNC_POLICY}\nCurrent role policy:\n{role}\n[End Harbor project instructions]",project.name,project.id,session.id,session.parent_session_id.as_deref().unwrap_or("none; orchestrator"),dir.display(),dir.join("index.md").display(),project.instructions.as_deref().unwrap_or(""),read(&dir,if session.is_orchestrator {"orchestrator.md"} else {"worker.md"})?,read(&dir,"index.md")?)))
 }
 pub fn system_prompt(db:&Database, session:&SessionRecord) -> Result<Option<Value>,String> {
@@ -243,40 +259,19 @@ pub fn move_context(
 
 /// Resolve the runtime bundled with the ACP adapter, rather than the unrelated global CLI.
 /// Mirrors Node module resolution for the package paths used by the verified adapters.
-async fn runtime_version(provider: &ProviderDefinition) -> Option<String> {
-    let id = require_provider(&provider.id).ok()?;
-    // These CLIs serve ACP from the same binary as the native runtime.
-    if matches!(
-        id,
-        SupportedProviderId::Grok
-            | SupportedProviderId::OpenCode
-            | SupportedProviderId::Antigravity
-    ) {
+async fn runtime_version(
+    provider: &ProviderDefinition,
+    runtime: adapters::contract::NativeRuntime,
+) -> Option<String> {
+    use adapters::contract::NativeRuntime;
+    let NativeRuntime::Bundled { override_variable, executable } = runtime else {
         return adapters::version(&provider.command, &["--version"]).await;
-    }
-    let override_key = if id == SupportedProviderId::Codex {
-        "CODEX_PATH"
-    } else {
-        "CLAUDE_CODE_EXECUTABLE"
     };
-    if std::env::var_os(override_key).is_some() {
+    if std::env::var_os(override_variable).is_some() {
         return None;
     }
-    let executable = crate::acp::resolve_executable(&provider.command)?
-        .canonicalize()
-        .ok()?;
-    let package = if id == SupportedProviderId::Codex {
-        "@openai/codex/bin/codex.js"
-    } else {
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        {
-            "@anthropic-ai/claude-agent-sdk-darwin-arm64/claude"
-        }
-        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-        {
-            return None;
-        }
-    };
+    let package = executable?;
+    let executable = crate::acp::resolve_executable(&provider.command)?.canonicalize().ok()?;
     for parent in executable.ancestors().skip(1) {
         let candidate = parent.join("node_modules").join(package);
         if candidate.is_file() {
@@ -285,15 +280,22 @@ async fn runtime_version(provider: &ProviderDefinition) -> Option<String> {
     }
     None
 }
+
 pub async fn support(provider: &ProviderDefinition) -> Result<Value, String> {
     let adapter = adapters::resolve(&provider.id)?;
+    let project = adapter.project_orchestration();
     let (acp, native) = tokio::join!(
         adapters::version(&provider.command, adapter.version_args()),
-        runtime_version(provider)
+        runtime_version(provider, adapter.runtime().native_runtime)
     );
-    let verified = provider.id == "codex" && acp.is_some() && native.is_some();
-    let reason=if verified {"Ordinary Codex chats and Harbor MCP messaging are available.".to_owned()} else {"Harbor-owned agent messaging has not passed live acceptance for this provider installation. Ordinary chats remain available.".to_owned()};
-    Ok(json!({"verified":verified,"instructionVersion":INSTRUCTION_VERSION,"adapterVersion":acp,"nativeVersion":native,"reason":reason}))
+    let verified = matches!(project.verification, adapters::contract::FeatureSupport::Implemented)
+        && acp.is_some() && native.is_some();
+    let reason = if verified {
+        project.available_message.as_deref().unwrap_or(UNVERIFIED_PROJECT_REASON)
+    } else {
+        UNVERIFIED_PROJECT_REASON
+    };
+    Ok(json!({"verified":verified,"instructionVersion":project.version,"adapterVersion":acp,"nativeVersion":native,"reason":reason}))
 }
 
 #[tauri::command]

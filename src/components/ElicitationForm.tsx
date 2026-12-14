@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { useIcons } from "@/lib/icon-context";
 import {
   elicitationQuestions,
+  isQuestionPlaceholder,
+  isSecretQuestion,
   questionError,
   type FormAnswers,
   type FormQuestion,
@@ -17,8 +19,6 @@ import "./ui/agent-card.css";
 import "./question-card.css";
 
 type Answers = Record<string, AskUserAnswer>;
-const secret = (field: Record<string, unknown>) =>
-  record(record(field._meta).codex).isSecret === true;
 
 /** Translate display IDs back to the provider's original field IDs and types. */
 function formAnswers(questions: FormQuestion[], answers: Answers): FormAnswers {
@@ -107,7 +107,7 @@ export function ElicitationForm({
     const type = str(question.field.type);
     const inputType = ["number", "integer"].includes(type)
       ? "number"
-      : secret(question.field)
+      : isSecretQuestion(question.field)
         ? "password"
         : { email: "email", uri: "url", date: "date" }[
             str(question.field.format)
@@ -115,11 +115,7 @@ export function ElicitationForm({
     const showContext =
       message &&
       message !== question.title &&
-      ![
-        "Codex needs your input to continue.",
-        "Input requested",
-        "Please answer the following questions.",
-      ].includes(message);
+      !isQuestionPlaceholder(message);
     return {
       id: question.id,
       title: question.title,
@@ -139,7 +135,7 @@ export function ElicitationForm({
       allowOther: !!question.customId,
       otherPlaceholder: "Something else, or add a note…",
       otherInputType:
-        question.customField && secret(question.customField)
+        question.customField && isSecretQuestion(question.customField)
           ? "password"
           : undefined,
       freeText: !question.options.length,

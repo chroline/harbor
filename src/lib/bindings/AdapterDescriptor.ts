@@ -2,8 +2,9 @@
 import type { ControlLabel } from "./ControlLabel";
 import type { FeatureSupport } from "./FeatureSupport";
 import type { PlanApprovalContract } from "./PlanApprovalContract";
+import type { ScheduledWaitContract } from "./ScheduledWaitContract";
 import type { SupportedProviderId } from "./SupportedProviderId";
 import type { Transport } from "./Transport";
 import type { WorkerStrategy } from "./WorkerStrategy";
 
-export type AdapterDescriptor = { id: SupportedProviderId, name: string, command: string, args: Array<string>, nativeCommand: string, installHint: string, color: string, transport: Transport, workers: WorkerStrategy, planApproval: PlanApprovalContract, controlLabels: Array<ControlLabel>, nativePlanExtension: FeatureSupport, nativeHandoff: FeatureSupport, };
+export type AdapterDescriptor = { id: SupportedProviderId, name: string, command: string, args: Array<string>, nativeCommand: string, installHint: string, color: string, transport: Transport, workers: WorkerStrategy, planApproval: PlanApprovalContract, scheduledWait: ScheduledWaitContract, controlLabels: Array<ControlLabel>, nativePlanExtension: FeatureSupport, nativeHandoff: FeatureSupport, };

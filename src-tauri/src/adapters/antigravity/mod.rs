@@ -30,7 +30,20 @@ pub(crate) fn brain_dir(home: &Path, sid: &str) -> Option<PathBuf> {
 }
 impl Adapter for Antigravity {
     fn project_orchestration(&self) -> ProjectOrchestration {
-        crate::projects::communication(SupportedProviderId::Antigravity)
+        crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
+    }
+    fn runtime(&self) -> RuntimeContract {
+        RuntimeContract {
+            native_runtime: NativeRuntime::Direct,
+            project_server: ProjectServer::Session,
+            turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
+            turn_notifications: None,
+            normalize_initialize: None,
+            async_questions: None,
+            native_questions: None,
+            terminal_without_args: None,
+            session_files: Some(|home, _, id| brain_dir(home, id)),
+        }
     }
     fn descriptor(&self) -> AdapterDescriptor {
         AdapterDescriptor {
@@ -42,6 +55,10 @@ impl Adapter for Antigravity {
             install_hint: "Install the Google Antigravity CLI (agy) from https://antigravity.google, then run agy acp --login".into(),
             color: "mint".into(),
             transport: Transport::AcpV1,
+            scheduled_wait: ScheduledWaitContract::BlockingTimer {
+                tool_name: "schedule".into(),
+                seconds_field: "DurationSeconds".into(),
+            },
             workers: WorkerStrategy::Unsupported {
                 reason: "Google Antigravity does not publish structured worker session identities over ACP".into(),
             },

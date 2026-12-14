@@ -1,11 +1,71 @@
 pub(crate) mod questions;
 use super::contract::*;
 use crate::types::SupportedProviderId;
-use serde_json::Value;
+use serde_json::{json, Value};
 mod updates;
+/// Process-local overrides inherited by project workers.
+pub(crate) fn project_codex_config(existing: Option<&str>) -> Result<Value, String> {
+    let mut config: Value = existing
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .unwrap_or(json!({}));
+    let object = config.as_object_mut().ok_or("CODEX_CONFIG must be an object")?;
+    let features = object
+        .entry("features")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("CODEX_CONFIG features must be an object")?;
+    features.insert("default_mode_request_user_input".into(), json!(false));
+    features.insert("multi_agent".into(),json!(false));
+    features.insert("multi_agent_v2".into(),json!(false));
+    features.insert("multi_agent_v2_dynamic_tools".into(),json!(false));
+    object.entry("suppress_unstable_features_warning").or_insert(json!(true));
+    Ok(config)
+}
+fn project_environment(server: Option<Value>) -> Result<(&'static str, String), String> {
+    let mut config = project_codex_config(std::env::var("CODEX_CONFIG").ok().as_deref())?;
+    if let Some(server) = server {
+        let env = server["env"].as_array().into_iter().flatten()
+            .filter_map(|entry| Some((entry["name"].as_str()?.to_owned(), entry["value"].clone())))
+            .collect::<serde_json::Map<_, _>>();
+        config["mcp_servers"]["harbor_project"] = serde_json::json!({
+            "command": server["command"], "args": server["args"], "env": env, "tool_timeout_sec": 86400
+        });
+    }
+    Ok(("CODEX_CONFIG", config.to_string()))
+}
+
+static ASYNC_QUESTIONS: AsyncQuestions = AsyncQuestions {
+    supports: |result| result["agentInfo"]["name"] == "@agentclientprotocol/codex-acp"
+        && matches!(result["agentInfo"]["version"].as_str(), Some("2.1.1" | "2.3.0")),
+    is_request: questions::is_async,
+    load: questions::load,
+    latest_turn: questions::latest_turn,
+    answer_text: questions::answer_text,
+    steering_method: "_session/steering",
+    supports_steering: |initialize| initialize["_meta"]["steering"]["supported"] == true,
+    starts_new_turn: |response| response["outcome"] == "startedNewTurn",
+};
+
 pub struct Codex;
 impl Adapter for Codex {
-    fn project_orchestration(&self) -> ProjectOrchestration { crate::projects::communication(SupportedProviderId::Codex) }
+    fn project_orchestration(&self) -> ProjectOrchestration {
+        crate::projects::communication(FeatureSupport::Implemented, Some("Ordinary Codex chats and Harbor MCP messaging are available."))
+    }
+    fn runtime(&self) -> RuntimeContract {
+        RuntimeContract {
+            native_runtime: NativeRuntime::Bundled { override_variable: "CODEX_PATH", executable: Some("@openai/codex/bin/codex.js") },
+            project_server: ProjectServer::Environment(project_environment),
+            turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
+            turn_notifications: None,
+            normalize_initialize: None,
+            async_questions: Some(&ASYNC_QUESTIONS),
+            native_questions: None,
+            terminal_without_args: None,
+            session_files: None,
+        }
+    }
     fn descriptor(&self) -> AdapterDescriptor {
         AdapterDescriptor {
             id: SupportedProviderId::Codex,
@@ -16,6 +76,9 @@ impl Adapter for Codex {
             install_hint: "npm install -g @agentclientprotocol/codex-acp@2.3.0".into(),
             color: "mint".into(),
             transport: Transport::AcpV1,
+            scheduled_wait: ScheduledWaitContract::Unverified {
+                reason: "Scheduled waits have not been verified over Codex ACP.".into(),
+            },
             workers: WorkerStrategy::ParentRelay {
                 instructions: "Use Codex send_message/followup_task with the existing worker ID."
                     .into(),

@@ -1215,12 +1215,10 @@ it("retains tool identity, locations, descriptions and curated worker metadata a
     description: "Read workflow",
     limit: 8,
   });
-  expect(saved.claudeCode).toEqual({
-    toolResponse: {
-      description: "Map workflow",
-      prompt: "Inspect the flow",
-      isAsync: false,
-    },
+  expect(saved.providerResponse).toEqual({
+    description: "Map workflow",
+    prompt: "Inspect the flow",
+    isAsync: false,
   });
   t = reduceEvent(t, event("history_reset", {}));
   t = reduceEvent(
@@ -1237,7 +1235,7 @@ it("retains tool identity, locations, descriptions and curated worker metadata a
     name: "Read",
     locations: saved.locations,
     rawInput: saved.rawInput,
-    claudeCode: saved.claudeCode,
+    providerResponse: saved.providerResponse,
   });
 });
 

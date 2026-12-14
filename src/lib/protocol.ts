@@ -1,3 +1,4 @@
+import { isRecordedAsyncQuestion, recordedBehaviors } from "@/adapters";
 import {
   commandList,
   commandRanges,
@@ -30,7 +31,7 @@ export type Tool = {
   description?: string;
   command?: string;
   locations?: { path: string; line?: number }[];
-  claudeCode?: Record<string, unknown>;
+  providerResponse?: Record<string, unknown>;
   rawInput: unknown;
   rawOutput: unknown;
   timestamp?: number;
@@ -118,7 +119,7 @@ export type Transcript = {
       | "description"
       | "command"
       | "locations"
-      | "claudeCode"
+      | "providerResponse"
     >
   >;
   attachmentMetadata: {
@@ -146,14 +147,13 @@ export const record = (v: unknown): Record<string, unknown> =>
 export function toolImageSource(value: unknown): string | undefined {
   const block = record(value);
   const image = block.type === "content" ? record(block.content) : block;
-  // Codex view_image supplies a resource link instead of embedded image bytes.
-  // It can omit mimeType, so use the referenced filename as a fallback.
+  // A provider can declare image resource filenames as a MIME fallback.
   if (
     image.type === "resource_link" &&
     typeof image.uri === "string" &&
     image.uri.length > 0 &&
     (/^image\/[a-z0-9.+-]+$/i.test(str(image.mimeType)) ||
-      /\.(?:png|jpe?g|gif|webp)(?:[?#].*)?$/i.test(image.uri))
+      recordedBehaviors.some(({ tools }) => tools.imageResourceFilename?.test(String(image.uri))))
   ) {
     return image.uri;
   }
@@ -170,9 +170,13 @@ export function toolImageSource(value: unknown): string | undefined {
 export const str = (v: unknown, fallback = ""): string =>
   typeof v === "string" ? v : fallback;
 export const array = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+function isRecordedWorkerHistory(source: unknown) {
+  return typeof source === "string" &&
+    recordedBehaviors.some(({ replay }) => source === replay.workerHistorySource);
+}
 const persistentQuestion = (request: Interaction) =>
   request.method === "elicitation/create" &&
-  record(request.params._meta).harborCodexAsyncQuestion === true;
+  isRecordedAsyncQuestion(record(request.params._meta));
 export const sameWorker = (candidate: string | undefined, worker: string) =>
   candidate === worker ||
   (candidate?.startsWith(`${worker}:generation:`) === true &&
@@ -369,7 +373,7 @@ export function reduceEvent(
                 description: tool.description,
                 command: tool.command,
                 locations: tool.locations,
-                claudeCode: tool.claudeCode,
+                providerResponse: tool.providerResponse,
               },
             ]),
           ),
@@ -771,7 +775,7 @@ export function reduceEvent(
         if (typeof history.originalSequence==="number" && Number.isFinite(history.originalSequence)) {
           t.messages=t.messages.map(m=>m.childId===childId && m.streamId===u.messageId ? {...m,sequence:history.originalSequence as number,timestamp:typeof history.originalTimestamp==="number" ? history.originalTimestamp : m.timestamp} : m);
         }
-        if (childId && history.source === "codex-native-history" && history.sender === "parent") {
+        if (childId && isRecordedWorkerHistory(history.source) && history.sender === "parent") {
           const anchor = t.messages.find((m) => m.childId === childId && m.streamId === history.beforeMessageId);
           const nativeTime = typeof history.timestamp === "number" && Number.isFinite(history.timestamp) && history.timestamp > 0 ? history.timestamp : anchor?.timestamp;
           if (nativeTime !== undefined) {
@@ -791,7 +795,11 @@ export function reduceEvent(
       if (replayingTool) t.replayToolIds = t.replayToolIds?.filter((key) => key !== id);
       const meta = record(u._meta);
       const history = record(meta.harbor);
-      const historyAnchor = history.source === "codex-native-history" && childId
+      const providerToolMetadata = recordedBehaviors.flatMap(({ tools }) =>
+        tools.responseMetadata === null ? [] : [record(meta[tools.responseMetadata])],
+      );
+      const providerResponse = providerToolMetadata.map((metadata) => record(metadata.toolResponse));
+      const historyAnchor = isRecordedWorkerHistory(history.source) && childId
         ? t.messages.find((m) => m.childId === childId && m.streamId === history.beforeMessageId)
         : undefined;
       const historySequence = historyAnchor && typeof history.position === "number" && history.position > 0 && history.position < 1
@@ -899,7 +907,7 @@ export function reduceEvent(
               : details?.command,
           name:
             str(u.name) ||
-            str(record(meta.claudeCode).toolName) ||
+            providerToolMetadata.map((metadata) => str(metadata.toolName)).find(Boolean) ||
             details?.name,
           locations:
             u.locations === undefined
@@ -918,18 +926,15 @@ export function reduceEvent(
                       ]
                     : [];
                 }),
-          claudeCode: {
-            toolResponse: Object.fromEntries(
-              ["description", "prompt", "isAsync"].flatMap((key) => {
-                const value =
-                  record(record(meta.claudeCode).toolResponse)[key] ??
-                  record(details?.claudeCode?.toolResponse)[key];
-                return typeof value === "string" || typeof value === "boolean"
-                  ? [[key, boundValue(value)]]
-                  : [];
-              }),
-            ),
-          },
+          providerResponse: Object.fromEntries(
+            ["description", "prompt", "isAsync"].flatMap((key) => {
+              const value = providerResponse.map((response) => response[key]).find((entry) => entry != null)
+                ?? details?.providerResponse?.[key];
+              return typeof value === "string" || typeof value === "boolean"
+                ? [[key, boundValue(value)]]
+                : [];
+            }),
+          ),
           rawInput: boundValue(
             u.rawInput == null
               ? details?.rawInput

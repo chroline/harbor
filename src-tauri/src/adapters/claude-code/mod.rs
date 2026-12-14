@@ -5,7 +5,30 @@ pub(crate) mod turns;
 const HANDOFF_REASON:&str="Claude Code native handoff is unverified: the tested CLI did not complete the ACP-to-terminal-to-ACP acceptance check. Continue in Chat or use a separate shell tab.";
 pub struct ClaudeCode;
 impl Adapter for ClaudeCode {
-    fn project_orchestration(&self) -> ProjectOrchestration { crate::projects::communication(SupportedProviderId::Claude) }
+    fn project_orchestration(&self) -> ProjectOrchestration {
+        crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
+    }
+    fn runtime(&self) -> RuntimeContract {
+        RuntimeContract {
+            native_runtime: NativeRuntime::Bundled {
+                override_variable: "CLAUDE_CODE_EXECUTABLE",
+                executable: cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                    .then_some("@anthropic-ai/claude-agent-sdk-darwin-arm64/claude"),
+            },
+            project_server: ProjectServer::Session,
+            turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
+            turn_notifications: Some(TurnNotifications {
+                configure_session: turns::configure_session,
+                method: turns::SDK_MESSAGE,
+                update: turns::turn_end_update,
+            }),
+            normalize_initialize: None,
+            async_questions: None,
+            native_questions: None,
+            terminal_without_args: None,
+            session_files: None,
+        }
+    }
     fn descriptor(&self) -> AdapterDescriptor {
         AdapterDescriptor {
             id: SupportedProviderId::Claude,
@@ -16,6 +39,10 @@ impl Adapter for ClaudeCode {
             install_hint: "npm install -g @agentclientprotocol/claude-agent-acp@0.97.0".into(),
             color: "peach".into(),
             transport: Transport::AcpV1,
+            scheduled_wait: ScheduledWaitContract::WakeupReceipt {
+                tool_name: "ScheduleWakeup".into(),
+                seconds_field: "delaySeconds".into(),
+            },
             workers: WorkerStrategy::ParentRelay {
                 instructions: "Use Claude SendMessage or Agent resume with the existing worker ID."
                     .into(),

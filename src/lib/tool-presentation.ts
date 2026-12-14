@@ -1,4 +1,17 @@
+import { recordedBehaviors } from "@/adapters";
 import { array, record, str, toolImageSource, type Tool } from "./protocol";
+import type { ScheduledWaitContract } from "./bindings/ScheduledWaitContract";
+
+const toolFormats = recordedBehaviors.map(({ tools }) => tools);
+const codeTools = new Set(toolFormats.flatMap((format) => format.codeTools));
+const skillTools = new Set(toolFormats.flatMap((format) => format.skillTools));
+const fileInputs = toolFormats.flatMap(({ fileInput }) => fileInput ? [fileInput] : []);
+
+function recordedPath(input: Record<string, unknown>) {
+  return toolFormats.flatMap(({ pathInput }) => pathInput === null ? [] : [input[pathInput]])
+    .find((value) => value !== null && value !== undefined);
+}
+
 
 // Only known text envelopes are unwrapped; transport objects are never dumped.
 export function resultText(value: unknown): string[] {
@@ -28,9 +41,14 @@ export function resultText(value: unknown): string[] {
 }
 
 /** Dedicated receipt view: scheduling mechanics do not belong in the activity UI. */
-export function wakeupPresentation(tool: Tool) {
+export function matchesScheduledTool(tool: Tool, toolName: string) {
+  return (tool.name || tool.title).toLowerCase() === toolName.toLowerCase();
+}
+
+export function wakeupPresentation(tool: Tool, contract?: ScheduledWaitContract) {
   if (
-    (tool.name || tool.title).toLowerCase() !== "schedulewakeup" ||
+    contract?.kind !== "wakeup_receipt" ||
+    !matchesScheduledTool(tool, contract.toolName) ||
     !["completed", "pending", "in_progress"].includes(tool.status)
   )
     return undefined;
@@ -42,7 +60,7 @@ export function wakeupPresentation(tool: Tool) {
     /Next wakeup scheduled for ((?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d)\b/.exec(
       receipt,
     )?.[1];
-  const seconds = record(tool.rawInput).delaySeconds;
+  const seconds = record(tool.rawInput)[contract.secondsField];
   let delay: string | undefined;
   if (typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0) {
     const total = Math.round(seconds);
@@ -77,13 +95,13 @@ export function toolActivityKind(tool: Tool): string {
   if (name === "edit" || name === "edit_file" || name === "multiedit")
     return "edit";
   if (
-    (name === "exec_command" || name === "read_file") &&
+    toolFormats.some(({ skillReadTools }) => name !== undefined && skillReadTools.includes(name)) &&
     tool.kind === "read" &&
     (tool.locations?.some((location) =>
       /[/\\]skills[/\\][^/\\]+[/\\]SKILL\.md$/.test(location.path),
     ) ||
       /[/\\]skills[/\\][^/\\]+[/\\]SKILL\.md$/.test(
-        str(record(tool.rawInput).Path),
+        str(recordedPath(record(tool.rawInput))),
       ))
   )
     return "skill";
@@ -126,16 +144,17 @@ export function toolActivityLabel(tool: Tool): string {
     ["pending", "in_progress"].includes(tool.status) &&
     tool.workCompletedAt === undefined;
   // These providers' tools have no verb of their own: "skill", "execute".
-  const name = (tool.name || tool.title)
-    .toLowerCase()
-    .replace(/^mcp__opencode__/, "");
-  if (name === "skill") {
+  const fullName = (tool.name || tool.title).toLowerCase();
+  const prefix = toolFormats.map(({ namePrefix }) => namePrefix)
+    .find((value) => value !== null && fullName.startsWith(value));
+  const name = prefix ? fullName.slice(prefix.length) : fullName;
+  if (skillTools.has(name)) {
     const input = record(tool.rawInput);
     const id = str(input.id) || str(input.skill);
     return `${running ? "Loading" : "Loaded"} skill${id ? ` ${id}` : ""}`;
   }
   // Code Mode's JavaScript sandbox, not the shell.
-  if (name === "execute") return running ? "Running code" : "Ran code";
+  if (codeTools.has(name)) return running ? "Running code" : "Ran code";
   const [first, ...rest] = title.split(" ");
   // "edit: file.ts" is the same verb; the colon only separated it from the file.
   const forms = VERB_FORMS.get(first.toLowerCase().replace(/:$/, ""));
@@ -168,17 +187,16 @@ export function toolFileChanges(tool: Tool): Record<string, unknown>[] {
         )
       : diffs;
   const input = record(tool.rawInput);
-  const inputPath = input.file_path ?? input.path ?? input.Path;
-  const inputContent = input.content ?? input.Content;
+  const inputPath = input.file_path ?? input.path ?? recordedPath(input);
+  const inputContent = input.content ?? fileInputs.map((fields) => input[fields.content]).find((value) => value != null);
+  const overwritesOrAppends = fileInputs.some((fields) => input[fields.overwrite] === true || input[fields.append] === true);
   return (name === "write" || name === "write_file") &&
     typeof inputPath === "string" &&
     typeof inputContent === "string"
     ? [
         {
           path: inputPath,
-          ...(name === "write_file" &&
-          input.Overwrite !== true &&
-          input.Append !== true
+          ...(name === "write_file" && !overwritesOrAppends
             ? { oldText: null }
             : {}),
           newText: inputContent,
@@ -189,12 +207,12 @@ export function toolFileChanges(tool: Tool): Record<string, unknown>[] {
 
 export function toolPresentation(tool: Tool) {
   const input = record(tool.rawInput);
-  const response = record(tool.claudeCode?.toolResponse);
+  const response = record(tool.providerResponse);
   const name = (tool.name || tool.title).toLowerCase();
   const command =
     str(input.command) ||
     str(input.cmd) ||
-    str(input.CommandLine) ||
+    toolFormats.map(({ commandInput }) => commandInput === null ? "" : str(input[commandInput])).find(Boolean) ||
     tool.command ||
     "";
   const cwd = command ? str(input.cwd) || undefined : undefined;
@@ -212,20 +230,18 @@ export function toolPresentation(tool: Tool) {
   const path =
     str(input.file_path) ||
     str(input.path) ||
-    str(input.Path) ||
+    str(recordedPath(input)) ||
     tool.locations?.[0]?.path;
+  const declaredStart = fileInputs.map((fields) => input[fields.start]).find((value) => typeof value === "number");
+  const declaredEnd = fileInputs.map((fields) => input[fields.end]).find((value) => typeof value === "number");
   const start =
     typeof input.offset === "number"
       ? input.offset
-      : typeof input.StartLine === "number"
-        ? input.StartLine
-        : tool.locations?.[0]?.line;
+      : declaredStart ?? tool.locations?.[0]?.line;
   const end =
     start !== undefined && typeof input.limit === "number"
       ? start + input.limit - 1
-      : typeof input.EndLine === "number"
-        ? input.EndLine
-        : undefined;
+      : declaredEnd;
   const location = path
     ? `${path}${start !== undefined ? `:${start}${end !== undefined ? `–${end}` : ""}` : ""}`
     : undefined;
@@ -234,7 +250,7 @@ export function toolPresentation(tool: Tool) {
   const suppliedDescription =
     str(input.description) || tool.description || str(response.description);
   const suppliedTitle = suppliedDescription || tool.title || tool.name || "";
-  const inlineSkill = name === "skill" ? str(input.skill) : "";
+  const inlineSkill = skillTools.has(name) ? str(input.skill) : "";
   const readFilename =
     tool.kind === "read" && path ? path.split(/[\\/]/).at(-1) : undefined;
   const inlineContext =
@@ -246,7 +262,7 @@ export function toolPresentation(tool: Tool) {
         ? `${suppliedDescription || tool.name || suppliedTitle} ${readFilename}`
         : suppliedTitle;
   if (
-    name === "exec_command" &&
+    toolFormats.some(({ skillsViaCommand }) => name === skillsViaCommand) &&
     tool.kind === "read" &&
     path &&
     !suppliedDescription
@@ -259,14 +275,9 @@ export function toolPresentation(tool: Tool) {
             : path.split(/[/\\]/).at(-1)!,
         )
       : title;
-  const antigravityFileVerb = (
-    { read_file: "Read", write_file: "Write", edit_file: "Edit" } as Record<
-      string,
-      string
-    >
-  )[name];
+  const genericFileVerb = fileInputs.map((fields) => fields.genericTitleVerbs[name]).find(Boolean);
   if (
-    antigravityFileVerb &&
+    genericFileVerb &&
     path &&
     !suppliedDescription &&
     /^File\s+/.test(tool.title)
@@ -276,7 +287,7 @@ export function toolPresentation(tool: Tool) {
       /[/\\]skills[/\\][^/\\]+[/\\]SKILL\.md$/.test(path)
         ? path.split(/[/\\]/).slice(-2).join("/")
         : path.split(/[/\\]/).at(-1)!;
-    title = `${antigravityFileVerb} ${shortPath}`;
+    title = `${genericFileVerb} ${shortPath}`;
   }
   const changedFiles = tool.content
     .map(record)
@@ -294,9 +305,9 @@ export function toolPresentation(tool: Tool) {
     title = title.slice(0, title.indexOf(": "));
   const task =
     str(input.prompt) ||
-    str(input.Prompt) ||
+    toolFormats.map(({ promptInput }) => promptInput === null ? "" : str(input[promptInput])).find(Boolean) ||
     str(response.prompt) ||
-    (["subagenthandback", "spawn_agent", "send_message"].includes(name)
+    (toolFormats.some(({ messageTools }) => messageTools.includes(name))
       ? str(input.message)
       : "") ||
     queries.join("\n\n") ||
@@ -305,8 +316,11 @@ export function toolPresentation(tool: Tool) {
   // Hide successful transport receipts rather than replacing them with invented prose.
   const suppressResult =
     success &&
-    (["skill", "subagenthandback"].includes(name) ||
-      (["agent", "task"].includes(name) && response.isAsync === true));
+    (skillTools.has(name) ||
+      toolFormats.some(({ hideCompletedOutput, hideAsyncOutput }) =>
+        hideCompletedOutput.includes(name) ||
+        (response.isAsync === true && hideAsyncOutput.includes(name)),
+      ));
   const texts = suppressResult ? [] : resultText(tool.content);
   const rawTexts = suppressResult ? [] : resultText(tool.rawOutput);
   const output: string[] = [];
@@ -364,39 +378,32 @@ export function toolPresentation(tool: Tool) {
       if (key === "description" && value === suppliedTitle) return false;
       if (key === "skill" && inlineSkill) return false;
       if (key === "query" && value === inlineContext) return false;
-      if (command && ["command", "cmd", "CommandLine"].includes(key))
+      if (command && (key === "command" || key === "cmd" || toolFormats.some(({ commandInput }) => key === commandInput)))
         return false;
       if (cwd && key === "cwd") return false;
       if ((searchAction || openAction) && ["action", "query"].includes(key))
         return false;
       if (
         path &&
-        [
-          "file_path",
-          "path",
-          "Path",
-          "offset",
-          "limit",
-          "StartLine",
-          "EndLine",
-          "ByteOffset",
-        ].includes(key)
+        (["file_path", "path", "offset", "limit"].includes(key) ||
+          toolFormats.some(({ pathInput, fileInput }) =>
+            key === pathInput || (fileInput !== null &&
+              [fileInput.start, fileInput.end, fileInput.byteOffset].includes(key)),
+          ))
       )
         return false;
-      if (task && ["prompt", "Prompt", "message"].includes(key) && value === task)
+      if (task && (key === "prompt" || key === "message" || toolFormats.some(({ promptInput }) => key === promptInput)) && value === task)
         return false;
       if (context && ["skill", "query"].includes(key) && value === context)
         return false;
       return true;
     }),
   );
-  const wakeup = wakeupPresentation(tool);
   const unwrappedCommand = command?.match(
     /^(?:\S*\/)?(?:bash|zsh|sh) -[a-z]*c (["'])([\s\S]*)\1$/,
   )?.[2];
   return {
-    title: wakeup?.title || title,
-    wakeup,
+    title,
     command,
     commandInTitle: command === title || unwrappedCommand === title,
     cwd,

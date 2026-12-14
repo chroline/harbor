@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ChatTranscript, groupActivity } from "./ChatTranscript";
 import type { TimelineEntry, Tool } from "../lib/protocol";
 import { emptyTranscript, reduceEvent, timeline } from "../lib/protocol";
@@ -294,7 +294,7 @@ it.each(["failed", "interrupted"])(
   },
 );
 
-it("keeps thinking between tool calls until the response finishes", () => {
+it("shows working between tool calls until the response finishes", () => {
   const view = render(
     <ChatTranscript entries={[tool(1)]} renderTool={renderTool} working />,
   );
@@ -303,18 +303,7 @@ it("keeps thinking between tool calls until the response finishes", () => {
       .getByRole("button", { name: "Working..." })
       .getAttribute("aria-expanded"),
   ).toBe("true");
-  expect(
-    document.querySelector(
-      '.transcript-activity .activity-step[data-status="running"] [data-slot="trace-title"]',
-    )?.textContent,
-  ).toBe("Thinking…");
-  expect(
-    document
-      .querySelector(
-        '.transcript-activity .activity-step[data-status="running"] [data-slot="thinking-indicator-glyph"]',
-      )
-      ?.getAttribute("data-state"),
-  ).toBe("reasoning");
+  expect(screen.queryByText("Thinking…")).toBeNull();
   expect(screen.queryByText("Done")).toBeNull();
   view.rerender(<ChatTranscript entries={[tool(1)]} renderTool={renderTool} />);
   expect(
@@ -326,23 +315,22 @@ it("keeps thinking between tool calls until the response finishes", () => {
   expect(screen.queryByText("Done")).toBeNull();
 });
 
-it("uses Trace before the first tool and while reasoning streams", () => {
+it("shows thinking while reasoning arrives and working after the stream goes quiet", () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const thought = message(1, "thought");
+  if (thought.type !== "message") throw new Error("Expected thought fixture");
+  thought.message.updatedAt = Date.now();
   const view = render(
     <ChatTranscript entries={[]} renderTool={renderTool} working />,
   );
-  expect(
-    screen
-      .getByRole("button", { name: "Working..." })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
-  expect(
-    document.querySelector(
-      '.transcript-activity .activity-step[data-status="running"] [data-slot="trace-title"]',
-    )?.textContent,
-  ).toBe("Thinking…");
+  expect(screen.getByRole("status").textContent).toBe("Working...");
+  expect(screen.queryByText("Thinking…")).toBeNull();
   view.rerender(
     <ChatTranscript
-      entries={[message(1, "thought")]}
+      entries={[thought]}
       renderTool={renderTool}
       working
     />,
@@ -361,12 +349,124 @@ it("uses Trace before the first tool and while reasoning streams", () => {
   fireEvent.click(details);
   view.rerender(
     <ChatTranscript
-      entries={[message(1, "thought")]}
+      entries={[thought]}
       renderTool={renderTool}
       working
     />,
   );
   expect(details.getAttribute("aria-expanded")).toBe("false");
+  act(() => vi.advanceTimersByTime(5000));
+  expect(screen.queryByText("Thinking…")).toBeNull();
+  expect(screen.getByRole("button", { name: "Working..." })).toBeTruthy();
+  view.rerender(
+    <ChatTranscript
+      entries={[
+        { ...thought, message: { ...thought.message, updatedAt: Date.now() } },
+      ]}
+      renderTool={renderTool}
+      working
+    />,
+  );
+  expect(screen.getByText("Thinking…")).toBeTruthy();
+});
+
+it("shows working for a running command even if prose arrives before it finishes", () => {
+  const command = tool(2, "in_progress");
+  if (command.type !== "tool") throw new Error("Expected tool fixture");
+  command.tool.kind = "execute";
+  const prompt = message(1, "user");
+  const progress = message(3, "assistant");
+  const view = render(
+    <ChatTranscript
+      entries={[prompt, command, progress]}
+      renderTool={renderTool}
+      working
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Working..." })).toBeTruthy();
+  expect(screen.queryByText("Thinking…")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  view.rerender(
+    <ChatTranscript
+      entries={[
+        prompt,
+        { ...command, tool: { ...command.tool, status: "completed" } },
+        progress,
+      ]}
+      renderTool={renderTool}
+      working
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Working...");
+  expect(screen.queryByText("Thinking…")).toBeNull();
+});
+
+it("shows the active Antigravity timer through its confirmation and resumes on completion", () => {
+  const timer = tool(2, "in_progress");
+  if (timer.type !== "tool") throw new Error("Expected tool fixture");
+  Object.assign(timer.tool, { name: "schedule", title: "Run schedule" });
+  const prompt = message(1, "user");
+  const confirmation = message(3, "assistant");
+  const transcript = (entries: TimelineEntry[], working = true) => (
+    <ChatTranscript
+      entries={entries}
+      providerId="antigravity"
+      renderTool={renderTool}
+      working={working}
+    />
+  );
+  const view = render(transcript([prompt, timer]));
+  expect(screen.getByRole("button", { name: "Waiting for timer" })).toBeTruthy();
+  expect(screen.queryByText("Thinking…")).toBeNull();
+
+  view.rerender(transcript([prompt, timer, confirmation]));
+  const waiting = screen.getByRole("button", { name: "Waiting for timer" });
+  expect(waiting.querySelector('[data-slot="thinking-indicator-glyph"]')).toBeNull();
+  expect(screen.queryByText("Thinking…")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Working..." })).toBeNull();
+
+  const completed = { ...timer, tool: { ...timer.tool, status: "completed" } };
+  view.rerender(transcript([prompt, completed, confirmation]));
+  expect(screen.queryByRole("button", { name: "Waiting for timer" })).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Working...");
+
+  const interrupted = { ...timer, tool: { ...timer.tool, status: "interrupted" } };
+  view.rerender(transcript([prompt, interrupted, confirmation], false));
+  expect(screen.queryByRole("button", { name: "Waiting for timer" })).toBeNull();
+  expect(screen.queryByText("Thinking…")).toBeNull();
+});
+
+it("counts down from the recorded start time while the schedule is active", () => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const startedAt = new Date("2026-12-14T06:11:00Z").getTime();
+  vi.setSystemTime(startedAt + 5 * 60_000);
+
+  const timer = tool(2, "in_progress");
+  if (timer.type !== "tool") throw new Error("Expected tool fixture");
+  Object.assign(timer.tool, {
+    name: "schedule",
+    title: "Run schedule",
+    timestamp: startedAt,
+    rawInput: { DurationSeconds: 25 * 60 },
+  });
+  render(
+    <ChatTranscript
+      entries={[message(1, "user"), timer, message(3, "assistant")]}
+      providerId="antigravity"
+      renderTool={renderTool}
+      working
+    />,
+  );
+  expect(screen.getByText("20:00 left")).toBeTruthy();
+  expect(screen.queryByText("Running schedule")).toBeNull();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.getByText("19:59 left")).toBeTruthy();
+
+  vi.setSystemTime(startedAt + 25 * 60_000);
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.getByText("0:00 left")).toBeTruthy();
+  expect(screen.queryByText("Thinking…")).toBeNull();
 });
 
 it("preserves a tool detail disclosure while streamed steps arrive", () => {
@@ -397,7 +497,7 @@ it("preserves a tool detail disclosure while streamed steps arrive", () => {
   expect(screen.queryByText("Done")).toBeNull();
 });
 
-it("replaces the live header and thinking glyph with the recorded duration", () => {
+it("replaces the tool's working header with the recorded duration", () => {
   const entry = tool(1, "in_progress");
   if (entry.type !== "tool") throw new Error("Expected tool fixture");
   entry.tool.timestamp = 1000;
@@ -405,9 +505,7 @@ it("replaces the live header and thinking glyph with the recorded duration", () 
     <ChatTranscript entries={[entry]} renderTool={renderTool} working />,
   );
   const header = screen.getByRole("button", { name: "Working..." });
-  expect(
-    header.querySelector('[data-slot="thinking-indicator-glyph"]')?.getAttribute("data-state"),
-  ).toBe("working");
+  expect(header.querySelector('[data-state="working"]')).toBeTruthy();
   view.rerender(
     <ChatTranscript
       entries={[
@@ -495,6 +593,36 @@ it("uses streaming text for the reply still arriving, not for settled or user te
   expect(document.querySelector("[data-slot='streaming-text']")).toBeNull();
 });
 
+it("shows responding for fresh reply chunks and working after they stop", () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const prompt = message(1, "user");
+  const reply = message(2, "assistant");
+  if (reply.type !== "message") throw new Error("Expected reply fixture");
+  const updateReply = () => ({
+    ...reply,
+    message: { ...reply.message, updatedAt: Date.now() },
+  });
+  const view = render(<ChatTranscript entries={[prompt]} renderTool={renderTool} working />);
+  expect(screen.getByRole("status").textContent).toBe("Working...");
+  view.rerender(
+    <ChatTranscript entries={[prompt, updateReply()]} renderTool={renderTool} working />,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Responding…");
+  act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByRole("status").textContent).toBe("Working...");
+  view.rerender(
+    <ChatTranscript entries={[prompt, updateReply()]} renderTool={renderTool} working />,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Responding…");
+  view.rerender(
+    <ChatTranscript entries={[prompt, updateReply()]} renderTool={renderTool} />,
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
 it("does not stream an earlier reply once a tool is the active step", () => {
   render(
     <ChatTranscript
@@ -532,7 +660,7 @@ it("renders scheduling receipts with delay inside an expandable body", () => {
     rawOutput:
       "Next wakeup scheduled for 12:06:00. Internal harness instructions.",
   };
-  render(<ChatTranscript entries={[entry]} renderTool={renderTool} working />);
+  render(<ChatTranscript providerId="claude" entries={[entry]} renderTool={renderTool} working />);
   expect(screen.getByText("Wakeup scheduled for 12:06:00")).toBeTruthy();
   const toggle = screen.getByRole("button", { name: "View details" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -602,6 +730,8 @@ it("keeps streaming markdown with inline formatting and new paragraphs in docume
 
 it("removes the icon from a thought step once thinking finishes", () => {
   const thought = message(1, "thought");
+  if (thought.type !== "message") throw new Error("Expected thought fixture");
+  thought.message.updatedAt = Date.now();
   const view = render(
     <ChatTranscript entries={[thought]} renderTool={renderTool} working />,
   );

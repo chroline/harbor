@@ -1,3 +1,4 @@
+import { recordedBehaviors } from "@/adapters";
 import { array, record, str } from "./protocol";
 
 export type FormValue = string | number | boolean | string[];
@@ -19,6 +20,23 @@ export type FormQuestion = {
   customField?: Record<string, unknown>;
   customRequired?: boolean;
 };
+
+const questionFormats = recordedBehaviors.map(({ questions }) => questions);
+const providerPlaceholders = questionFormats.flatMap(({ placeholderMessage }) =>
+  placeholderMessage === null ? [] : [placeholderMessage],
+);
+
+export function isQuestionPlaceholder(message: string) {
+  return ["Input requested", "Please answer the following questions.", ...providerPlaceholders]
+    .includes(message);
+}
+
+export function isSecretQuestion(field: Record<string, unknown>) {
+  const meta = record(field._meta);
+  return questionFormats.some(({ secretMetadata }) =>
+    secretMetadata !== null && record(meta[secretMetadata]).isSecret === true,
+  );
+}
 
 function options(field: Record<string, unknown>): FormOption[] {
   if (field.type === "boolean")
@@ -44,8 +62,8 @@ function options(field: Record<string, unknown>): FormOption[] {
       value,
       title: str(option.title, String(value)),
       description: str(option.description),
-      preview: str(
-        record(record(option._meta)["_claude/askUserQuestionOption"]).preview,
+      preview: questionFormats.reduceRight((preview, { previewMetadata }) =>
+        previewMetadata === null ? preview : str(record(record(option._meta)[previewMetadata]).preview, preview),
         str(record(record(option._meta)["_harbor/questionOption"]).preview),
       ),
     };
@@ -62,37 +80,30 @@ export function elicitationQuestions(params: Record<string, unknown>) {
   const companions = new Map<string, (typeof fields)[number]>();
   for (const entry of fields) {
     const meta = record(entry.field._meta);
-    const marker = record(meta._askUserQuestionCustomAnswer);
-    const codex = record(meta.codex);
-    const legacy =
-      /^question_\d+_custom$/.test(entry.id) &&
-      entry.field.title === "Other" &&
-      params.toolCallId;
-    // OpenCode's question tool pairs q<N> with a free-text q<N>_custom field;
-    // Google Antigravity's ask_question tool pairs q<N> with q<N>_other.
-    const opencode = /^q\d+_custom$/.test(entry.id) && params.toolCallId;
-    const antigravity = /^q\d+_other$/.test(entry.id) && params.toolCallId;
-    const parent = str(
-      marker.questionId,
-      str(
-        codex.questionId,
-        legacy || opencode
-          ? entry.id.replace(/_custom$/, "")
-          : antigravity
-            ? entry.id.replace(/_other$/, "")
-            : "",
-      ),
+    const marked = questionFormats.flatMap(({ companionMetadata: contract }) =>
+      contract === null ? [] : [{ contract, value: meta[contract.key] }],
+    );
+    const companion = params.toolCallId
+      ? questionFormats.flatMap(({ companionFields }) => companionFields)
+          .find(({ pattern, title }) =>
+            pattern.test(entry.id) && (title === undefined || entry.field.title === title),
+          )
+      : undefined;
+    const parent = marked.reduceRight(
+      (fallback, { value }) => str(record(value).questionId, fallback),
+      companion ? entry.id.slice(0, -companion.suffix.length) : "",
+    );
+    const isCompanion = marked.some(({ contract, value }) =>
+      contract.flag === undefined
+        ? !!value
+        : !!record(value)[contract.flag] ||
+          (contract.noteRole !== undefined && record(value).role === contract.noteRole),
     );
     if (
       entry.field.type === "string" &&
       parent &&
       fields.some((f) => f.id === parent && options(f.field).length) &&
-      (meta._askUserQuestionCustomAnswer ||
-        codex.isOtherAnswer ||
-        codex.role === "user_note" ||
-        legacy ||
-        opencode ||
-        antigravity)
+      (isCompanion || companion)
     )
       companions.set(parent, entry);
   }
@@ -111,7 +122,9 @@ export function elicitationQuestions(params: Record<string, unknown>) {
     const companion = companions.get(id);
     const bridge =
       companion ||
-      record(field._meta).codex ||
+      questionFormats.some(({ titleMetadata }) =>
+        titleMetadata !== null && !!record(field._meta)[titleMetadata],
+      ) ||
       (params.toolCallId && /^(question_|q)\d+$/.test(id));
     let title = str(field.title, str(field.description, id));
     let description = str(field.description);
@@ -120,16 +133,12 @@ export function elicitationQuestions(params: Record<string, unknown>) {
       if (
         primary.length === 1 &&
         message &&
-        ![
-          "Input requested",
-          "Codex needs your input to continue.",
-          "Please answer the following questions.",
-          "Questions",
-          "The agent has a question.",
-        ].includes(message)
+        !isQuestionPlaceholder(message) &&
+        message !== "Questions" &&
+        message !== "The agent has a question."
       )
         title = message;
-      else if (description && message !== "Codex needs your input to continue.")
+      else if (description && !providerPlaceholders.includes(message))
         title = description;
       description = "";
     }

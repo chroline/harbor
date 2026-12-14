@@ -25,6 +25,11 @@ export const adapterDescriptors = {
       "reason": "Google Antigravity leaves Plan by switching the advertised Mode; it sends no plan approval request",
       "status": "unsupported"
     },
+    "scheduledWait": {
+      "kind": "blocking_timer",
+      "secondsField": "DurationSeconds",
+      "toolName": "schedule"
+    },
     "transport": "acp_v1",
     "workers": {
       "kind": "unsupported",
@@ -52,6 +57,11 @@ export const adapterDescriptors = {
       "implementOptionId": "exit-plan-default",
       "reviseOptionId": "reject",
       "status": "implemented"
+    },
+    "scheduledWait": {
+      "kind": "wakeup_receipt",
+      "secondsField": "delaySeconds",
+      "toolName": "ScheduleWakeup"
     },
     "transport": "acp_v1",
     "workers": {
@@ -86,6 +96,10 @@ export const adapterDescriptors = {
       "reviseOptionId": "revise_plan",
       "status": "implemented"
     },
+    "scheduledWait": {
+      "kind": "unverified",
+      "reason": "Scheduled waits have not been verified over Codex ACP."
+    },
     "transport": "acp_v1",
     "workers": {
       "instructions": "Use Codex send_message/followup_task with the existing worker ID.",
@@ -117,6 +131,10 @@ export const adapterDescriptors = {
       "reviseOptionId": "cancelled",
       "status": "implemented"
     },
+    "scheduledWait": {
+      "kind": "unverified",
+      "reason": "Scheduled waits have not been verified over Grok Build ACP."
+    },
     "transport": "acp_v1",
     "workers": {
       "kind": "direct_attachment"
@@ -144,6 +162,10 @@ export const adapterDescriptors = {
     "planApproval": {
       "reason": "OpenCode leaves Plan by switching the advertised Session Mode to Build; it sends no plan approval request",
       "status": "unsupported"
+    },
+    "scheduledWait": {
+      "kind": "unverified",
+      "reason": "Scheduled waits have not been verified over OpenCode ACP."
     },
     "transport": "acp_v1",
     "workers": {

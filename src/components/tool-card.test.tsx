@@ -409,6 +409,7 @@ it("keeps failed reads as errors instead of file contents", () => {
 it("renders wakeups with the requested delay inside an accordion", () => {
   const { container } = render(
     <ToolCard
+      providerId="claude"
       detailsOnly
       tool={write({
         name: "ScheduleWakeup",
@@ -440,6 +441,7 @@ it("omits scheduling instructions and output disclosures from successful wakeups
     "If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires.";
   const { container } = render(
     <ToolCard
+      providerId="claude"
       detailsOnly
       tool={write({
         name: "ScheduleWakeup",

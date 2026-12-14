@@ -3,6 +3,7 @@ use super::SupportedProviderId;
 pub use crate::types::ProviderDefinition;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
@@ -40,6 +41,24 @@ pub enum PlanApprovalContract {
     },
 }
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub enum ScheduledWaitContract {
+    BlockingTimer {
+        #[serde(rename = "toolName")]
+        tool_name: String,
+        #[serde(rename = "secondsField")]
+        seconds_field: String,
+    },
+    WakeupReceipt {
+        #[serde(rename = "toolName")]
+        tool_name: String,
+        #[serde(rename = "secondsField")]
+        seconds_field: String,
+    },
+    Unverified { reason: String },
+}
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct ControlLabel {
@@ -60,6 +79,7 @@ pub struct AdapterDescriptor {
     pub transport: Transport,
     pub workers: WorkerStrategy,
     pub plan_approval: PlanApprovalContract,
+    pub scheduled_wait: ScheduledWaitContract,
     pub control_labels: Vec<ControlLabel>,
     pub native_plan_extension: FeatureSupport,
     pub native_handoff: FeatureSupport,
@@ -350,10 +370,66 @@ pub struct ProjectOrchestration {
     pub parent: String,
     pub worker: String,
     pub verification: FeatureSupport,
+    pub available_message: Option<String>,
+}
+
+pub enum NativeRuntime {
+    Direct,
+    Bundled {
+        override_variable: &'static str,
+        executable: Option<&'static str>,
+    },
+}
+
+pub enum ProjectServer {
+    Session,
+    Environment(fn(Option<Value>) -> Result<(&'static str, String), String>),
+}
+
+pub struct AsyncQuestions {
+    pub supports: fn(&Value) -> bool,
+    pub is_request: fn(&Value) -> bool,
+    pub load: fn(&str, &Path, &HashSet<String>) -> Result<Vec<Value>, String>,
+    pub latest_turn: fn(&str, &Path) -> Result<Option<(String, Option<String>)>, String>,
+    pub answer_text: fn(&Value, &Value) -> Result<String, String>,
+    pub steering_method: &'static str,
+    pub supports_steering: fn(&Value) -> bool,
+    pub starts_new_turn: fn(&Value) -> bool,
+}
+
+pub struct NativeQuestions {
+    pub method: &'static str,
+    pub request: fn(&Value) -> Result<Value, String>,
+    pub response: fn(&Value, &Value) -> Result<Value, String>,
+}
+
+pub struct TurnNotifications {
+    pub configure_session: fn(&mut Value),
+    pub method: &'static str,
+    pub update: fn(&Value) -> Option<Value>,
+}
+
+#[derive(Clone, Copy)]
+pub enum TurnStatusMetadata {
+    /// These adapters accept ACP session-info metadata with a bare or namespaced turn key.
+    BareOrNamespaced,
+}
+
+pub struct RuntimeContract {
+    pub native_runtime: NativeRuntime,
+    pub project_server: ProjectServer,
+    pub turn_status_metadata: TurnStatusMetadata,
+    pub turn_notifications: Option<TurnNotifications>,
+    pub normalize_initialize: Option<fn(&mut Value)>,
+    pub async_questions: Option<&'static AsyncQuestions>,
+    pub native_questions: Option<NativeQuestions>,
+    pub terminal_without_args: Option<fn(&str) -> tokio::process::Command>,
+    pub session_files: Option<fn(&Path, &Path, &str) -> Option<PathBuf>>,
 }
 
 pub trait Adapter: Send + Sync {
     fn project_orchestration(&self) -> ProjectOrchestration;
+    fn runtime(&self) -> RuntimeContract;
     fn descriptor(&self) -> AdapterDescriptor;
     fn extra_path_entries(&self, home: &Path) -> Vec<PathBuf>;
     fn version_args(&self) -> &'static [&'static str];

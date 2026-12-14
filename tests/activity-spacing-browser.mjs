@@ -14,13 +14,13 @@ const gaps = await page.evaluate(() => {
 assert.equal(
   gaps[0],
   gaps[1],
-  "Spacing above and below Working... should match",
+  "Spacing above and below the working heading should match",
 );
-assert.deepEqual(gaps.slice(2), [8, 8, 8]);
-console.log({ gaps, result: "The Working... label has equal spacing" });
+assert.deepEqual(gaps.slice(2), [8, 8]);
+console.log({ gaps, result: "The working heading has equal spacing" });
 
 await page.goto("http://127.0.0.1:1420/tests/activity-spacing.html?reviewers");
-await page.waitForSelector('button[aria-label="Working..."]');
+await page.waitForSelector('.transcript-activity [role="status"]');
 const reviewGaps = await page.evaluate(() => {
   const cards = document.querySelectorAll(".subagent-card");
   const lastCard = cards[cards.length - 1].getBoundingClientRect();
@@ -28,7 +28,7 @@ const reviewGaps = await page.evaluate(() => {
     .querySelector(".transcript-assistant p")
     .getBoundingClientRect();
   const working = document
-    .querySelector('[aria-label="Working..."] [data-slot="trace-title"]')
+    .querySelector('.transcript-activity [role="status"] [data-slot="trace-title"]')
     .getBoundingClientRect();
   // The card's visible outline extends 1px past its box.
   return [progress.top - lastCard.bottom - 1, working.top - progress.bottom];
