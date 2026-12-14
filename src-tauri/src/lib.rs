@@ -690,14 +690,21 @@ async fn discover_provider_config(
         *discovery = Some(model_config::Discovery::new(signature, rpc, scratch));
     }
     let preference = format!("provider:{provider_id}");
-    let selected = if selections.as_object().is_some_and(|v| !v.is_empty()) {
-        selections
-    } else {
-        state
-            .db
-            .get::<Value>("preference", &preference)
-            .unwrap_or(json!({}))
-    };
+    let mut selected = state
+        .db
+        .get::<Value>("preference", &preference)
+        .unwrap_or(json!({}));
+    if let Some(overrides) = selections.as_object() {
+        if !overrides.is_empty() {
+            if let Some(base) = selected.as_object_mut() {
+                for (k, v) in overrides {
+                    base.insert(k.clone(), v.clone());
+                }
+            } else {
+                selected = selections;
+            }
+        }
+    }
     let result = tokio::time::timeout(
         Duration::from_secs(120),
         discovery.as_mut().unwrap().configure(&selected),

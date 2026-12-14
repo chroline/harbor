@@ -319,8 +319,8 @@ export function Settings() {
       active = false;
     };
   }, [setError]);
-  const savePatch = async (patch: Record<string, unknown>) => {
-    if (saving) return;
+  const savePatch = async (patch: Record<string, unknown>): Promise<boolean> => {
+    if (saving) return false;
     setSaving(true);
     try {
       if (
@@ -337,9 +337,11 @@ export function Settings() {
         settings: json({ ...settings, ...patch }),
       });
       await refresh();
+      return true;
     } catch (e) {
       if ("theme" in patch) setThemeResetKey((n) => n + 1);
       setError(String(e));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -425,14 +427,17 @@ export function Settings() {
                       value,
                       name: choice?.name ?? value,
                     };
-                    selectProviderConfig(
-                      defaultAgent,
-                      nextModel.optionId,
-                      nextModel.value,
-                    );
                     void savePatch({
                       defaultProvider: defaultAgent.id,
                       defaultModel: nextModel,
+                    }).then((saved) => {
+                      if (saved) {
+                        selectProviderConfig(
+                          defaultAgent,
+                          nextModel.optionId,
+                          nextModel.value,
+                        );
+                      }
                     });
                   }}
                 />
