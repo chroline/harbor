@@ -237,7 +237,7 @@ export function ChatLink({ href, children }: { href?: string; children: ReactNod
         void call("open_message_file", {
           ...imageContext,
           source: localPath,
-        }).catch((error) => setError(`Could not open file: ${String(error)}`));
+        }).catch((error) => setError(`Could not open path: ${String(error)}`));
         return;
       }
       if (isTauri() && href && /^(https?:|mailto:)/i.test(href)) {
