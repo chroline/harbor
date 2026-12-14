@@ -18,6 +18,7 @@ it.each([
   { kind: "execute", name: undefined, icon: "Terminal" },
   { kind: "other", name: "Bash", icon: "Terminal" },
   { kind: "other", name: "shell", icon: "Terminal" },
+  { kind: "execute", name: "call_mcp_tool", icon: "PlugZap" },
   { kind: "execute", name: "execute", icon: "Code" },
   { kind: "execute", name: "mcp__opencode__execute", icon: "Code" },
 ])(

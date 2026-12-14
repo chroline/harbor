@@ -13,6 +13,7 @@ import {
   Globe,
   Network,
   Pencil,
+  PlugZap,
   Search,
   Terminal,
   Trash2,
@@ -53,6 +54,7 @@ export function ToolGlyph({ kind, name }: { kind: string; name?: string }) {
       skill: BookOpen,
       bash: Terminal,
       shell: Terminal,
+      call_mcp_tool: PlugZap,
       // Code Mode's JavaScript sandbox, not a shell command.
       execute: Code,
       mcp__opencode__execute: Code,
