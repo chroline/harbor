@@ -69,7 +69,7 @@ pub struct AppState {
     tab_windows: tab_windows::TabWindows,
     discoveries: Mutex<HashMap<String, Arc<Mutex<Option<model_config::Discovery>>>>>,
     command_catalogs: commands::Catalogs,
-    title_generator: titles::Generator,
+    background_generator: titles::Generator,
     generations: StdMutex<HashMap<String, String>>,
     operations: operations::Operations,
     pull_requests: pull_requests::Cache,
@@ -268,7 +268,7 @@ impl AppState {
     async fn stop(&self, id: &str) {
         self.agent_bridge.revoke(id);
         self.prompt_queues.pause_session(self, id);
-        self.title_generator.cancel(id).await;
+        self.background_generator.cancel(id).await;
         self.relay_targets.lock().unwrap().remove(id);
         let transports = {
             let mut children = self.child_transports.lock().unwrap();
@@ -293,7 +293,7 @@ impl AppState {
         }
     }
     async fn shutdown(&self) {
-        self.title_generator.stop().await;
+        self.background_generator.stop().await;
         self.command_catalogs.stop().await;
         let terms = {
             let mut terminals = self.terminals.lock().await;
@@ -1398,7 +1398,7 @@ async fn send_prompt_locked_with_origin(state: &Arc<AppState>, session_id: Strin
                 return;
             }
             let Ok(provider) = state.provider(&session.provider_id) else { return; };
-            match state.title_generator.generate_for_chat(&state.db, &session, &provider, &text).await {
+            match state.background_generator.generate_for_chat(&state.db, &session, &provider, &text).await {
                 Ok(Some(session)) => { let _ = state.app.emit("session-changed", session); }
                 Err(error) => { let _ = state.app.emit("storage-error", error); }
                 _ => {}
@@ -1609,6 +1609,26 @@ async fn answer_request(
     }
     Ok(())
 }
+#[tauri::command]
+async fn suggest_followup(
+    state: tauri::State<'_, Arc<AppState>>,
+    provider_id: SupportedProviderId,
+    transcript: Vec<FollowupMessage>,
+) -> Result<Option<String>, String> {
+    let provider = state.provider(provider_id.as_str())?;
+    let settings: Value = state.db.get("settings", "app").unwrap_or(Value::Null);
+    let model = if settings["defaultProvider"] == provider_id.as_str() {
+        let model = &settings["defaultModel"];
+        model["optionId"].as_str().zip(model["value"].as_str())
+    } else {
+        None
+    };
+    state
+        .background_generator
+        .suggest_followup(&provider, &transcript, model)
+        .await
+}
+
 #[tauri::command]
 async fn export_transcript(
     state: tauri::State<'_, Arc<AppState>>,
@@ -2408,7 +2428,7 @@ pub fn run() {
                 tab_windows: tab_windows::TabWindows::default(),
                 discoveries: Mutex::new(HashMap::new()),
                 command_catalogs: commands::Catalogs::default(),
-                title_generator: titles::Generator::default(),
+                background_generator: titles::Generator::default(),
                 generations: StdMutex::new(HashMap::new()),
                 operations: operations::Operations::default(),
                 pull_requests: pull_requests::Cache::default(),
@@ -2504,6 +2524,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             discover_provider_config,
             discover_commands,
+            suggest_followup,
             bootstrap,
             list_installed_providers,
             save_project,
