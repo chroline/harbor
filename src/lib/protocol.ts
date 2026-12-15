@@ -1164,6 +1164,33 @@ function spawnedWorkerIds(tool: Tool): string[] {
   return ids;
 }
 
+/** Recover titles from transcripts where the provider announced unnamed workers. */
+export function workersWithSpawnTitles({
+  children,
+  tools,
+}: Pick<Transcript, "children" | "tools">): Transcript["children"] {
+  const unnamed = Object.values(children).filter((worker) => worker.title === "Subagent");
+  if (!unnamed.length) return children;
+
+  const receipts = Object.values(tools).flatMap((tool) => {
+    const title = tool.description?.trim();
+    if (!title) return [];
+    const ids = spawnedWorkerIds(tool);
+    return ids.length ? [{ ids, title, parentId: tool.sessionId, sequence: tool.sequence }] : [];
+  }).sort((a, b) => a.sequence - b.sequence);
+  let workers = children;
+  for (const worker of unnamed) {
+    const spawn = receipts.find(({ ids, parentId }) =>
+      sameWorker(parentId, worker.parentId) &&
+      ids.some((id) => sameWorker(worker.sessionId, id)),
+    );
+    if (!spawn) continue;
+    if (workers === children) workers = { ...children };
+    workers[worker.sessionId] = { ...worker, title: spawn.title };
+  }
+  return workers;
+}
+
 /** The spawn tool's place in this transcript, else the first announcement. */
 function workerSequence(
   transcript: Transcript,
