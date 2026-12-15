@@ -27,3 +27,17 @@ it("receives detached edits and removes drafts for deleted sessions", () => {
   expect(readRootDraft("removed")).toBeUndefined();
   expect(readRootDraft("chat")).toBe("detached edit");
 });
+
+it("reads the latest draft when a delayed storage event arrives", () => {
+  const view = renderHook(() => useRootDraft("chat", ""));
+  const key = rootDraftKey("chat");
+  act(() => {
+    localStorage.setItem(key, "newer draft");
+    window.dispatchEvent(new StorageEvent("storage", {
+      key,
+      newValue: "older draft",
+      storageArea: localStorage,
+    }));
+  });
+  expect(view.result.current[0]).toBe("newer draft");
+});

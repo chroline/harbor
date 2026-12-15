@@ -6,12 +6,9 @@ use crate::{
 use serde_json::{json, Value};
 
 pub fn mark_disconnected(session: &mut SessionRecord) {
-    session.status = if session.status == "error" || session.error.is_some() {
-        "error"
-    } else {
-        "disconnected"
+    if session.status != "error" {
+        session.status = "disconnected".into();
     }
-    .into();
 }
 
 pub fn request(
@@ -140,12 +137,14 @@ mod tests {
         })).unwrap();
         mark_disconnected(&mut session);
         assert_eq!(session.status, "error");
+
         session.status = "disconnected".into();
+        session.error = Some("Cancellation timed out; reconnect to continue.".into());
         mark_disconnected(&mut session);
-        assert_eq!(session.status, "error");
+        assert_eq!(session.status, "disconnected");
 
         session.status = "idle".into();
-        session.error = None;
+        session.error = Some("Selected model unavailable".into());
         mark_disconnected(&mut session);
         assert_eq!(session.status, "disconnected");
     }
