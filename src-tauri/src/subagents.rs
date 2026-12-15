@@ -34,8 +34,9 @@ impl Activity {
                     state["type"].as_str().or_else(|| state["state"].as_str())?,
                 )
             }
-            "child_status" => (payload["childId"].as_str()?, payload["state"].as_str()?),
-            "child_disconnected" => (payload["childId"].as_str()?, "idle"),
+            "child_status" if payload["activityUnconfirmed"] != true => {
+                (payload["childId"].as_str()?, payload["state"].as_str()?)
+            }
             _ => return None,
         };
         if child.is_empty() {
@@ -163,5 +164,33 @@ mod activity_tests {
 
         assert_eq!(activity.observe("chat", "session/update", &worker("third", "working")), Some(true));
         assert_eq!(activity.observe("chat", "disconnected", &json!({})), Some(false));
+    }
+
+    #[test]
+    fn relay_timeout_and_child_disconnect_do_not_end_worker_activity() {
+        let mut activity = Activity::default();
+        let apply = |activity: &mut Activity, status| activity.observe(
+            "chat",
+            "session/update",
+            &json!({"update":{"sessionUpdate":"subagent_update","sessionId":"worker","state":{"type":status}}}),
+        );
+        assert_eq!(apply(&mut activity, "working"), Some(true));
+        assert_eq!(
+            activity.observe("chat", "child_status", &json!({
+                "childId":"worker","state":"error","activityUnconfirmed":true
+            })),
+            None
+        );
+        assert_eq!(
+            activity.observe("chat", "child_disconnected", &json!({"childId":"worker"})),
+            None
+        );
+        assert_eq!(activity.active_sessions(), ["chat"]);
+        assert_eq!(apply(&mut activity, "completed"), Some(false));
+        assert_eq!(apply(&mut activity, "working"), Some(true));
+        assert_eq!(
+            activity.observe("chat", "child_status", &json!({"childId":"worker","state":"error"})),
+            Some(false)
+        );
     }
 }

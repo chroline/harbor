@@ -204,7 +204,7 @@ impl AppState {
         }
         match self.db.event(id, kind, payload) {
             Ok(event) => {
-                if valid_subagent_update || matches!(kind, "child_status" | "child_disconnected" | "disconnected") {
+                if valid_subagent_update || matches!(kind, "child_status" | "disconnected") {
                     let mut activity = self.subagent_activity.lock().unwrap();
                     if let Some(active) = activity.observe(id, kind, &event.payload) {
                         let _ = self.app.emit("subagent-activity-changed", json!({"sessionId":id,"active":active}));
@@ -567,7 +567,13 @@ async fn connect(
             }
             let wire_id = if kind == "request" { payload["params"]["sessionId"].as_str() } else if kind == "session/update" { payload["sessionId"].as_str() } else { None };
             if payload["update"]["sessionUpdate"] != "subagent_update"
-                && wire_id.is_some_and(|child| state.child_transports.lock().unwrap().contains_key(&worker_key(&session_id,child))) { return; }
+                && wire_id.is_some_and(|child| {
+                    state.child_transports.lock().unwrap().get(&worker_key(&session_id, child))
+                        .is_some_and(|transport| transport.alive.load(Ordering::SeqCst))
+                })
+            {
+                return;
+            }
             state.emit(&session_id, kind, payload.clone());
             if kind == "session/update" {
                 if let Some(rpc) = live_rpc_cb.get().and_then(Weak::upgrade) {
@@ -1254,10 +1260,15 @@ async fn send_subagent_prompt_locked(state: &Arc<AppState>, session_id: String, 
     state.emit(&session_id,"child_status",json!({"childId":child_id,"state":"working"}));
     drop(guard);
     let mut result = rpc.request("session/prompt",json!({"sessionId":wire_id,"prompt":content}),None).await;
+    let mut activity_unconfirmed = false;
     if via_parent && result.is_ok() {
         if let Err(error) = subagents::wait_for_children(&rpc,|| {
             Ok(state.db.subagents(&session_id)?.iter().any(|c| subagents::same_worker(&c.session_id,&child_id) && subagents::is_working(&c.state)))
-        }).await { result=Err(error); }
+        }).await {
+            // The relay can stop waiting before the worker finishes.
+            activity_unconfirmed = true;
+            result = Err(error);
+        }
     }
     if rpc.turn_generation.load(Ordering::SeqCst) != turn_generation {return Ok(());}
     rpc.busy.store(false,Ordering::SeqCst);
@@ -1279,7 +1290,13 @@ async fn send_subagent_prompt_locked(state: &Arc<AppState>, session_id: String, 
             Ok(())
         },
         Err(error) => {
-            state.emit(&session_id,"child_status",json!({"childId":child_id,"state":"error","error":error}));
+            let activity_unconfirmed = activity_unconfirmed
+                || !rpc.alive.load(Ordering::SeqCst)
+                || (via_parent && state.db.get::<SubagentRecord>("subagent", &worker_key(&session_id, &child_id))
+                    .is_ok_and(|worker| subagents::is_working(&worker.state)));
+            state.emit(&session_id, "child_status", json!({
+                "childId":child_id, "state":"error", "error":error, "activityUnconfirmed":activity_unconfirmed
+            }));
             Err(error)
         }
     }
