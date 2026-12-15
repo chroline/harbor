@@ -117,6 +117,7 @@ import {
 import { useShellLayout, WINDOW_GUTTER } from "./lib/shell-layout";
 import { NO_WORKSPACE_ID, useSidebarOrder } from "./lib/sidebar-order";
 import { usePinnedChats } from "./lib/pinned-chats";
+import { restoreRootDraft } from "./lib/root-draft";
 import { useUnseenTurns } from "./lib/unseen-turns";
 import { transitionPage } from "./lib/page-transition";
 import { SidebarKeyboardShortcut } from "./components/SidebarKeyboardShortcut";
@@ -554,7 +555,7 @@ export default function App() {
     await refresh().catch((e) => setError(String(e)));
     // Failed connections already own a session: keep the prompt there for retry.
     const failed = !!session.error || session.status === "error";
-    updateSession({ ...session, draft: failed ? text : session.draft });
+    updateSession({ ...session, draft: failed ? restoreRootDraft(session.id, text) : session.draft });
     if (failed) {
       setDraftFiles(`${session.id}:root`, pendingFiles);
       settle();
@@ -567,7 +568,7 @@ export default function App() {
     })
       .catch((e) => {
         restoreDraftFiles(`${session.id}:root`, pendingFiles);
-        updateSession({ ...session, draft: text });
+        updateSession({ ...session, draft: restoreRootDraft(session.id, text) });
         setError(String(e));
       })
       .finally(settle);

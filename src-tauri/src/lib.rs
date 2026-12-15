@@ -326,7 +326,7 @@ impl AppState {
         for (id, r) in connections {
             r.stop().await;
             let _ = self.update(&id, |s| {
-                s.status = "disconnected".into();
+                sessions::mark_disconnected(s);
                 s.mode = "gui".into()
             });
         }
@@ -550,7 +550,7 @@ async fn connect(
             if kind == "disconnected" {
                 let _ = state.update(&session_id, |s| {
                     if s.mode == "gui" && !s.archived {
-                        s.status = "disconnected".into();
+                        sessions::mark_disconnected(s);
                     }
                 });
             }
@@ -2418,7 +2418,7 @@ pub fn run() {
                     )
                     .map_err(std::io::Error::other)?;
                     db.update_session(&s.id, |s| {
-                        s.status = "disconnected".into();
+                        sessions::mark_disconnected(s);
                         s.mode = "gui".into();
                     })
                     .map_err(std::io::Error::other)?;
