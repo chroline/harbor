@@ -21,6 +21,7 @@ const mock = vi.hoisted(() => ({
   requests: [] as ReturnType<typeof emptyTranscript>["requests"],
   messages: [] as ReturnType<typeof emptyTranscript>["messages"],
   loaded: true,
+  activeSubagentSessions: new Set<string>(),
   pendingRender: null as Promise<void> | null,
   openModel: vi.fn(),
   update: vi.fn(),
@@ -83,6 +84,7 @@ vi.mock("../lib/store", () => ({
     loadTranscript: mock.load,
     setActiveSession: mock.setActiveSession,
     loadedTranscripts: new Set(mock.loaded ? ["chat"] : []),
+    activeSubagentSessions: mock.activeSubagentSessions,
     visibleTranscripts: new Set(["chat"]),
     updateSession: mock.update,
     setError: vi.fn(),
@@ -118,6 +120,7 @@ afterEach(() => {
   mock.messages = [];
   mock.requests = [];
   mock.loaded = true;
+  mock.activeSubagentSessions.clear();
   mock.pendingRender = null;
   mock.configurationBlocked = false;
   cleanup();
@@ -268,6 +271,19 @@ it("closes a worker tab and selects the parent conversation", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open Worker conversation" }));
   expect(taskTabs().getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
 });
+it("shows transcript activity while a worker is active after the parent turn ends", () => {
+  mock.activeSubagentSessions.add(session.id);
+  const completed = { ...session, status: "completed", error: null };
+  const view = render(<Chat session={completed} />);
+
+  expect(screen.getByText("Working...")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
+
+  mock.activeSubagentSessions.clear();
+  view.rerender(<Chat session={completed} />);
+  expect(screen.queryByText("Working...")).toBeNull();
+});
+
 it("omits the history notice when the rendering window is trimmed", () => {
   render(<Chat session={session} />);
   expect(screen.queryByText(/Showing recent activity/)).toBeNull();

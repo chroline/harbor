@@ -44,14 +44,13 @@ impl Activity {
         let was_active = self.running.contains_key(session);
         let matches_child = |id: &str| same_worker(id, child) || same_worker(child, id);
         match status {
-            "working" | "running" | "queued" => {
+            status if worker_status_is_active(status) => {
                 let workers = self.running.entry(session.into()).or_default();
                 if !workers.iter().any(|id| matches_child(id)) {
                     workers.insert(child.into());
                 }
             }
-            "idle" | "completed" | "error" | "failed" | "cancelled" | "interrupted"
-            | "needs_input" | "requires_action" => {
+            "idle" | "completed" | "error" | "failed" | "cancelled" | "interrupted" => {
                 if let Some(workers) = self.running.get_mut(session) {
                     workers.retain(|id| !matches_child(id));
                     if workers.is_empty() {
@@ -90,11 +89,12 @@ pub fn same_worker(candidate: &str, worker: &str) -> bool {
             .and_then(|v| v.strip_prefix(":generation:"))
             .is_some_and(|v| v.parse::<u64>().is_ok())
 }
+fn worker_status_is_active(status: &str) -> bool {
+    matches!(status, "working" | "running" | "queued" | "requires_action" | "needs_input")
+}
+
 pub fn is_working(state: &Value) -> bool {
-    matches!(
-        state["type"].as_str().or_else(|| state["state"].as_str()),
-        Some("working" | "running" | "queued" | "requires_action" | "needs_input")
-    )
+    state["type"].as_str().or_else(|| state["state"].as_str()).is_some_and(worker_status_is_active)
 }
 pub async fn wait_for_children(
     rpc: &Rpc,
@@ -153,9 +153,10 @@ mod activity_tests {
             "update":{"sessionUpdate":"subagent_update","sessionId":id,"state":{"type":state}}
         });
         assert_eq!(activity.observe("chat", "session/update", &worker("first", "working")), Some(true));
-        assert_eq!(activity.observe("chat", "child_status", &json!({"childId":"second","state":"working"})), None);
+        assert_eq!(activity.observe("chat", "child_status", &json!({"childId":"second","state":"needs_input"})), None);
         assert_eq!(activity.observe("chat", "turn_complete", &json!({})), None);
         assert_eq!(activity.observe("chat", "session/update", &worker("first:generation:2", "idle")), None);
+        assert_eq!(activity.observe("chat", "session/update", &worker("second", "requires_action")), None);
         assert_eq!(activity.active_sessions(), ["chat"]);
         assert_eq!(activity.observe("chat", "child_status", &json!({"childId":"second","state":"idle"})), Some(false));
         assert!(activity.active_sessions().is_empty());
