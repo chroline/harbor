@@ -1752,7 +1752,7 @@ async fn archive_session_locked(state: &Arc<AppState>, session_id: &str, remove_
                 let id_copy = session_id.to_owned();
                 let dest = state.data.join("archives");
                 let result = tokio::task::spawn_blocking(move || {
-                    worktrees::archive(&tree_copy, &id_copy, &dest)
+                    worktrees::archive_if_present(&tree_copy, &id_copy, &dest)
                 })
                 .await
                 .map_err(|e| e.to_string())?;
@@ -1766,17 +1766,19 @@ async fn archive_session_locked(state: &Arc<AppState>, session_id: &str, remove_
                         return Err(e);
                     }
                 };
-                state.db.put("archive", &archive.id, &archive)?;
-                let a = archive.clone();
-                if let Err(e) = tokio::task::spawn_blocking(move || worktrees::remove_verified(&a))
-                    .await
-                    .map_err(|e| e.to_string())?
-                {
-                    state.update(&session_id, |s| {
-                        s.status = "cleanup_pending".into();
-                        s.error = Some(e.clone())
-                    })?;
-                    return Err(e);
+                if let Some(archive) = archive {
+                    state.db.put("archive", &archive.id, &archive)?;
+                    if let Err(e) =
+                        tokio::task::spawn_blocking(move || worktrees::remove_verified(&archive))
+                            .await
+                            .map_err(|e| e.to_string())?
+                    {
+                        state.update(&session_id, |s| {
+                            s.status = "cleanup_pending".into();
+                            s.error = Some(e.clone())
+                        })?;
+                        return Err(e);
+                    }
                 }
                 tree.state = "archived".into();
                 state.db.put("worktree", tree_id, &tree)?;
