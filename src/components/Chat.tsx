@@ -14,6 +14,7 @@ import type { QueueSnapshot } from "../lib/bindings/QueueSnapshot";
 import type { PromptAttachment } from "../lib/bindings/PromptAttachment";
 import { WakeupTool } from "./WakeupTool";
 import { findAdapter, isRecordedAsyncQuestion } from "@/adapters";
+import type { FrontendBehavior } from "@/adapters/contract";
 import { ToolResult } from "./ToolResult";
 import { ToolCode, ToolJson } from "./ToolJson";
 import {
@@ -120,6 +121,7 @@ import {
   emptyTranscript,
   timeline,
   withSubagents,
+  workersWithSpawnTitles,
   record,
   str,
   array,
@@ -235,10 +237,15 @@ export function Chat({
   };
   const savedTranscript = transcripts[session.id];
   const savedWorkers = savedTranscript?.children;
-  const workerPolicy = findAdapter(session.providerId)?.behavior.workers;
+  const savedTools = savedTranscript?.tools;
+  const workerPolicy: FrontendBehavior["workers"] | undefined =
+    findAdapter(session.providerId)?.behavior.workers;
   const titleFromDescription = workerPolicy?.titleFromDescription;
+  const titleFromSpawnDescription = workerPolicy?.titleFromSpawnDescription;
   const refreshProjectWorkerHistory = workerPolicy?.refreshProjectHistory;
   const displayWorkers = useMemo(() => {
+    if (titleFromSpawnDescription && savedWorkers && savedTools)
+      return workersWithSpawnTitles({ children: savedWorkers, tools: savedTools });
     if (!titleFromDescription || !savedWorkers) return savedWorkers;
     let workers = savedWorkers;
     for (const [id, worker] of Object.entries(savedWorkers)) {
@@ -247,7 +254,7 @@ export function Chat({
       workers[id] = { ...worker, title: worker.description, description: worker.title };
     }
     return workers;
-  }, [savedWorkers, titleFromDescription]);
+  }, [savedWorkers, savedTools, titleFromDescription, titleFromSpawnDescription]);
   const transcript = useMemo(() => {
     if (!savedTranscript) return emptyTranscript();
     return displayWorkers && displayWorkers !== savedWorkers

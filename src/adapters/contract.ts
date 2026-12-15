@@ -30,6 +30,7 @@ export type FrontendBehavior = {
   hiddenToolTitles: readonly string[];
   workers: {
     titleFromDescription: string | null;
+    titleFromSpawnDescription?: boolean;
     refreshProjectHistory: boolean;
     modelRestriction: string | null;
   };
