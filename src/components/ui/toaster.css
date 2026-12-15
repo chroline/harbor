@@ -170,7 +170,7 @@
   grid-template-areas: "icon text action close";
   align-items: center;
   column-gap: 0.625rem;
-  padding: 0.75rem 0.75rem 0.8125rem 0.875rem;
+  padding: 0.75rem 0.75rem 0.75rem 0.875rem;
   transition: opacity 260ms ease;
 }
 .ui-tsc__content:not(:has(.ui-tsc__action)) {
@@ -184,16 +184,17 @@
 .ui-tsc__text {
   position: relative;
   grid-area: text;
-  align-self: center;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.ui-tsc__copy {
+  text-box: trim-both cap alphabetic;
 }
 .ui-tsc__title {
   font-size: var(--fs-body);
   font-weight: 560;
   line-height: 1.25rem;
   color: var(--foreground);
-  text-box: trim-both cap alphabetic;
 }
 .ui-tsc__desc {
   font-size: var(--fs-caption);
@@ -341,7 +342,6 @@
     grid-template-areas:
       "icon text close"
       ". action .";
-    align-items: start;
     column-gap: 0.5rem;
     padding: 0.6875rem;
   }
