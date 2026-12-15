@@ -179,24 +179,36 @@ impl Generator {
         let output = chunks.clone();
         let tool_attempt = Arc::new(Notify::new());
         let rejected = tool_attempt.clone();
+        let adapter = crate::adapters::resolve(&provider.id)?;
         let mut active = self.active.lock().await;
         if self.stopped.load(Ordering::SeqCst) {
             return Err("Harbor is quitting".into());
         }
         let sink: crate::acp::Sink = Arc::new(move |kind, payload| {
-            if text_only
-                && (kind == "background-request"
-                    || (kind == "session/update"
-                        && matches!(
-                            payload["update"]["sessionUpdate"].as_str(),
-                            Some("tool_call" | "tool_call_update" | "subagent_update")
-                        )))
-            {
+            if text_only && kind == "background-request" {
                 rejected.notify_one();
             }
-            if kind == "session/update"
-                && payload["update"]["sessionUpdate"] == "agent_message_chunk"
+            if kind != "session/update" {
+                return;
+            }
+            // Background connections receive wire updates directly. Normalize
+            // worker notifications the same way the main conversation does.
+            let payload = if text_only {
+                adapter.normalize_update(payload)
+            } else {
+                payload
+            };
+            let update = payload["update"]["sessionUpdate"].as_str();
+            if text_only
+                && matches!(
+                    update,
+                    Some("tool_call" | "tool_call_update" | "subagent_update")
+                )
             {
+                rejected.notify_one();
+                return;
+            }
+            if update == Some("agent_message_chunk") {
                 // pi-acp sends its CLI prelude as an assistant message on a
                 // timer after session/new, sometimes after the prompt starts.
                 let text = payload["update"]["content"]["text"].as_str().unwrap_or("");
@@ -229,9 +241,7 @@ impl Generator {
             }
             let mut session = json!({"cwd":cwd,"mcpServers":[]});
             if text_only {
-                if let Some(metadata) =
-                    crate::adapters::resolve(&provider.id)?.text_generation_metadata()
-                {
+                if let Some(metadata) = adapter.text_generation_metadata() {
                     session["_meta"] = metadata;
                 }
             }
@@ -411,13 +421,19 @@ mod tests {
                 .unwrap(),
             None
         );
-        assert_eq!(
-            generator
-                .suggest_followup(&fixture(&log, "followup-tool"), &transcript, None)
-                .await
-                .unwrap_err(),
-            "Tools are unavailable for suggestions"
-        );
+        for behavior in [
+            "followup-tool",
+            "followup-subagent_spawned",
+            "followup-subagent_state_update",
+        ] {
+            assert_eq!(
+                generator
+                    .suggest_followup(&fixture(&log, behavior), &transcript, None)
+                    .await
+                    .unwrap_err(),
+                "Tools are unavailable for suggestions"
+            );
+        }
         assert!(generator.active.lock().await.is_empty());
     }
 

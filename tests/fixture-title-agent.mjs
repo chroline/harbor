@@ -79,6 +79,19 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       if (behavior === "followup-tool") {
         send({ id: "write", method: "fs/write_text_file", params: { path: "bad", content: "bad" } });
       }
+      if (behavior.startsWith("followup-subagent_")) {
+        send({
+          method: "session/update",
+          params: {
+            sessionId: "title-session",
+            update: {
+              sessionUpdate: behavior.slice("followup-".length),
+              subagentSessionId: "child",
+              state: "working",
+            },
+          },
+        });
+      }
       chunk("title-session", behavior === "followup-none" ? "<none>" : "Can you add a regression test?");
       ok({ stopReason: "end_turn" });
       return;
