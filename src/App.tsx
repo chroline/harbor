@@ -104,6 +104,7 @@ import { call, desktop, json } from "./lib/api";
 import {
   record,
   str,
+  sessionActivityStatus,
   summarizeSessionMarks,
 } from "./lib/protocol";
 import type { SessionRecord } from "./lib/bindings/SessionRecord";
@@ -195,7 +196,7 @@ const isProjectSession = (s: SessionRecord) =>
 export default function App() {
   const {
     data, ready, refresh, error, setError, updateSession, loadedTranscripts,
-    pullRequests = {},
+    pullRequests = {}, activeSubagentSessions,
   } = useStore();
   const [history, setHistory] = useState(restoreHistory);
   const [warmChatSwitch, setWarmChatSwitch] = useState(false);
@@ -775,11 +776,13 @@ export default function App() {
   const noWorkspaceSessions = workspaceChats.filter(
     (s) => !s.workspaceId || !workspaceIds.has(s.workspaceId),
   );
+  const activityStatus = (s: SessionRecord) =>
+    sessionActivityStatus(s.status, activeSubagentSessions?.has(s.id));
   const chatRows = (items: SessionRecord[], group: string, pinned = false) => {
     items = sidebarOrder.sort(group, pinned ? items : [...items].sort(newestFirst), (s) => s.id);
     const ids = items.map((item) => item.id);
     return items.map((s) => <SidebarConversationRow key={s.id}
-      title={s.title} icon={providerGlyph(s.providerId)} status={s.status} unseen={unseen.has(s.id)}
+      title={s.title} icon={providerGlyph(s.providerId)} status={activityStatus(s)} unseen={unseen.has(s.id)}
       pullRequest={pullRequests[s.id]?.pullRequest ?? null}
       topLevel={pinned} pinned={pinnedChatIds.includes(s.id)} leaving={archiving.has(s.id)}
       active={active?.id === s.id && !(s.isOrchestrator && typeof view === "object" && view.child)}
@@ -938,7 +941,7 @@ export default function App() {
                 const roots = sessions.filter((s) => s.isOrchestrator && s.projectId === project.id);
                 const current = roots.find((s) => s.id === project.activeOrchestratorSessionId);
                 const previous = roots.filter((s) => s.id !== current?.id);
-                const mark = summarizeSessionMarks(current ? [current.status] : [], roots.filter((s) => unseen.has(s.id)).length);
+                const mark = summarizeSessionMarks(current ? [activityStatus(current)] : [], roots.filter((s) => unseen.has(s.id)).length);
                 return <SidebarMenuItem key={project.id}>
                 <SidebarRowMenu label={project.name} actions={[
                   { label: "Open project", icon: FolderOpen, onSelect: () => void openProject(project) },
@@ -977,7 +980,7 @@ export default function App() {
                   // is working or waiting.
                   const marked = workspaceSessions.filter((s) => !archiving.has(s.id));
                   const workspaceMark = summarizeSessionMarks(
-                    open ? [] : marked.map((s) => s.status),
+                    open ? [] : marked.map(activityStatus),
                     open
                       ? 0
                       : marked.filter((s) => unseen.has(s.id)).length,
@@ -1109,7 +1112,7 @@ export default function App() {
                 <HomePager
                   sheet={
                     <HomeDashboard
-                      sessions={sessions}
+                      sessions={sessions.map((s) => ({ ...s, status: activityStatus(s) }))}
                       workspaces={data.workspaces}
                       onOpenSession={(id) => go({ session: id })}
                       onNewTask={(id) => {

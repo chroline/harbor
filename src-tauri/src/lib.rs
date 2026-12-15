@@ -65,6 +65,7 @@ pub struct AppState {
     child_replays: StdMutex<HashMap<String, Vec<(String, Value)>>>,
     child_transports: StdMutex<HashMap<String, Arc<Rpc>>>,
     child_connections: Mutex<HashMap<String, Arc<Mutex<Option<subagents::Connection>>>>>,
+    subagent_activity: StdMutex<subagents::Activity>,
     terminals: Mutex<HashMap<String, Arc<terminal::NativeTerminal>>>,
     tab_windows: tab_windows::TabWindows,
     discoveries: Mutex<HashMap<String, Arc<Mutex<Option<model_config::Discovery>>>>>,
@@ -106,7 +107,7 @@ impl AppState {
                 }
             }
         }
-        let payload = if kind == "session/update" {
+        let mut payload = if kind == "session/update" {
             match self.db.get::<SessionRecord>("session", id)
                 .ok().and_then(|session| adapters::resolve(&session.provider_id).ok()) {
                 Some(adapter) => adapter.normalize_update(payload),
@@ -138,9 +139,20 @@ impl AppState {
         }
         if kind == "session/update" && payload["update"]["sessionUpdate"] == "tool_call_update" {
             if let Ok(session) = self.db.get::<SessionRecord>("session",id) {
-                if let Ok(adapter)=adapters::resolve(&session.provider_id) { for announcement in adapter.worker_announcements(kind,&payload) { self.emit(id,"session/update",serde_json::to_value(announcement).unwrap()); } }
+                if let Ok(adapter) = adapters::resolve(&session.provider_id) {
+                    let has_worker_notifications = adapter.runtime().worker_notifications.is_some_and(|notifications| {
+                        session.capabilities.raw["agentCapabilities"]["_meta"][notifications.capability] == true
+                    });
+                    // A legacy tool receipt can report "running" after a lifecycle notification ends the worker.
+                    if !has_worker_notifications {
+                        for announcement in adapter.worker_announcements(kind, &payload) {
+                            self.emit(id, "session/update", serde_json::to_value(announcement).unwrap());
+                        }
+                    }
+                }
             }
         }
+        let mut valid_subagent_update = false;
         if payload["update"]["sessionUpdate"] == "subagent_update" {
             let u = &payload["update"];
             if let (Some(child), Some(parent)) =
@@ -159,7 +171,19 @@ impl AppState {
                             capabilities: json!({}),
                         });
                 if record.parent_id == parent && child != parent {
-                    if let Some(title) = u["title"].as_str() {
+                    valid_subagent_update = true;
+                    // A legacy receipt can omit the title even though OpenCode has
+                    // already saved it on the child session.
+                    let recovered_title = if u["title"].is_null()
+                        && record.title == "Subagent"
+                        && self.db.get::<SessionRecord>("session", id)
+                            .is_ok_and(|session| session.provider_id == "opencode")
+                    {
+                        adapters::opencode::activity::worker_title(parent, child)
+                    } else {
+                        None
+                    };
+                    if let Some(title) = u["title"].as_str().or(recovered_title.as_deref()) {
                         record.title = title.into()
                     }
                     if let Some(task) = u["description"].as_str() {
@@ -172,11 +196,20 @@ impl AppState {
                         record.capabilities = caps.clone()
                     }
                     let _ = self.db.put("subagent", &key, &record);
+                    if let Some(title) = recovered_title {
+                        payload["update"]["title"] = Value::String(title);
+                    }
                 }
             }
         }
         match self.db.event(id, kind, payload) {
             Ok(event) => {
+                if valid_subagent_update || matches!(kind, "child_status" | "child_disconnected" | "disconnected") {
+                    let mut activity = self.subagent_activity.lock().unwrap();
+                    if let Some(active) = activity.observe(id, kind, &event.payload) {
+                        let _ = self.app.emit("subagent-activity-changed", json!({"sessionId":id,"active":active}));
+                    }
+                }
                 let _ = self.app.emit("session-event", event);
 
             }
@@ -358,6 +391,7 @@ async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Bootstrap, 
     let state = state.inner().clone();
     tokio::task::spawn_blocking(move || {
         let providers = state.db.list::<ProviderDefinition>("provider")?;
+        let active_subagent_sessions = state.subagent_activity.lock().unwrap().active_sessions();
         Ok(Bootstrap {
             projects: state.db.list("project")?,
             workspaces: state
@@ -368,6 +402,7 @@ async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Bootstrap, 
                 .collect(),
             installed_provider_ids: Some(installed_provider_ids(&providers)),
             providers,
+            active_subagent_sessions: Some(active_subagent_sessions),
             sessions: state
                 .db
                 .list::<SessionRecord>("session")?
@@ -531,7 +566,14 @@ async fn connect(
                 }
             }
             let wire_id = if kind == "request" { payload["params"]["sessionId"].as_str() } else if kind == "session/update" { payload["sessionId"].as_str() } else { None };
-            if wire_id.is_some_and(|child| state.child_transports.lock().unwrap().contains_key(&worker_key(&session_id,child))) { return; }
+            if payload["update"]["sessionUpdate"] != "subagent_update"
+                && wire_id.is_some_and(|child| {
+                    state.child_transports.lock().unwrap().get(&worker_key(&session_id, child))
+                        .is_some_and(|transport| transport.alive.load(Ordering::SeqCst))
+                })
+            {
+                return;
+            }
             state.emit(&session_id, kind, payload.clone());
             if kind == "session/update" {
                 if let Some(rpc) = live_rpc_cb.get().and_then(Weak::upgrade) {
@@ -2435,6 +2477,7 @@ pub fn run() {
                 app: app.handle().clone(),
                 connections: Mutex::new(HashMap::new()),
                 child_connections: Mutex::new(HashMap::new()),
+                subagent_activity: StdMutex::new(subagents::Activity::default()),
                 child_replays: StdMutex::new(HashMap::new()),
                 child_transports: StdMutex::new(HashMap::new()),
                 relay_targets: StdMutex::new(HashMap::new()),
@@ -2451,6 +2494,7 @@ pub fn run() {
             });
             app.manage(state.clone());
             pull_requests::start_refresh(state.clone());
+            adapters::opencode::activity::watch_external_turns(state.clone());
             #[cfg(debug_assertions)]
             project_agent_acceptance::start(state).map_err(std::io::Error::other)?;
             #[cfg(target_os = "macos")]

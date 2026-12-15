@@ -31,6 +31,7 @@ impl Adapter for ClaudeCode {
                 method: turns::SDK_MESSAGE,
                 update: turns::turn_end_update,
             }),
+            worker_notifications: None,
             normalize_initialize: None,
             async_questions: None,
             native_questions: None,

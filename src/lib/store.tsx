@@ -4,6 +4,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -31,6 +32,7 @@ type Store = {
   transcripts: Record<string, Transcript>;
   loadedTranscripts: ReadonlySet<string>;
   visibleTranscripts: ReadonlySet<string>;
+  activeSubagentSessions: ReadonlySet<string>;
   loadTranscript: (id: string) => Promise<void>;
   setActiveSession: (id: string | null) => void;
   error: string | null;
@@ -51,6 +53,20 @@ export function StoreProvider({
 }) {
   const [ready, setReady] = useState(!desktop);
   const [data, setData] = useState<Bootstrap>(browserBootstrap);
+  const [subagentActivity, setSubagentActivity] = useState<Record<string, boolean>>({});
+  const activeSubagentSessions = useMemo(() => {
+    const active = new Set(data.activeSubagentSessions);
+    // A live change can arrive before a bootstrap response has finished.
+    for (const [sessionId, running] of Object.entries(subagentActivity)) {
+      if (running) active.add(sessionId);
+      else active.delete(sessionId);
+    }
+    for (const session of data.sessions) {
+      if (session.parentSessionId && !session.archived && session.status === "working")
+        active.add(session.parentSessionId);
+    }
+    return active;
+  }, [data.activeSubagentSessions, data.sessions, subagentActivity]);
   const installationScan = useRef({ started: 0, applied: 0 });
   const previousInstalledProviders = useRef<string[] | undefined>(undefined);
   const [transcripts, setTranscripts] = useState<Record<string, Transcript>>(
@@ -227,6 +243,15 @@ export function StoreProvider({
             (payload: PullRequestSnapshot) => rememberPullRequest(payload),
           ],
           [
+            "subagent-activity-changed",
+            (payload: { sessionId: string; active: boolean }) => {
+              setSubagentActivity((current) => ({
+                ...current,
+                [payload.sessionId]: payload.active,
+              }));
+            },
+          ],
+          [
             "session-event",
             (payload: SessionEvent) => {
               pending.current.push(payload);
@@ -326,6 +351,7 @@ export function StoreProvider({
         transcripts,
         loadedTranscripts: new Set(hydrated.current),
         visibleTranscripts: new Set(visible.current),
+        activeSubagentSessions,
         loadTranscript,
         setActiveSession,
         error,

@@ -3,7 +3,7 @@
 //! parent's `subagent` tool returns the child session ID in `rawOutput.metadata`.
 use super::super::contract::{WorkerAnnouncement, WorkerState, WorkerUpdate, WorkerUpdateKind};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const CHILD_META: &str = "opencode/child-session";
 const FORWARDED: &[&str] = &[
@@ -42,6 +42,39 @@ fn announcement(parent: &str, child: &str, title: Option<&str>, state: WorkerSta
             state,
         },
     })
+}
+
+pub fn notification(payload: &Value) -> Option<Value> {
+    let root = payload["rootSessionId"].as_str()?;
+    let parent = payload["parentSessionId"].as_str()?;
+    let child = payload["childSessionId"].as_str()?;
+    if root.is_empty() || parent.is_empty() || child.is_empty() || child == root || child == parent {
+        return None;
+    }
+    match payload["type"].as_str()? {
+        "status" => {
+            let state = match payload["status"].as_str()? {
+                "created" => WorkerState::Unknown,
+                "running" => WorkerState::Working,
+                "completed" => WorkerState::Completed,
+                "interrupted" => WorkerState::Interrupted,
+                "failed" => WorkerState::Error,
+                _ => return None,
+            };
+            serde_json::to_value(announcement(parent, child, payload["title"].as_str(), state)?).ok()
+        }
+        "update" => {
+            let update = payload.get("update")?;
+            update["sessionUpdate"].as_str()?;
+            let meta = child_session(update)?;
+            if meta.id != child || meta.parent_id != parent {
+                return None;
+            }
+            // Reuse the standard forwarding path for transcript data and tool titles.
+            Some(route_child(json!({"sessionId":parent,"update":update})))
+        }
+        _ => None,
+    }
 }
 
 /// Re-address forwarded child frames to the child session so Harbor files them
@@ -121,6 +154,25 @@ mod tests {
     }
     fn meta(parent: &str) -> Value {
         json!({"opencode/child-session":{"id":"ses_child","parentID":parent,"depth":1,"title":"List cwd files"}})
+    }
+
+    #[test]
+    fn converts_worker_lifecycle_and_transcript_updates() {
+        for (status, expected) in [("running", "working"), ("completed", "completed"), ("failed", "error"), ("interrupted", "interrupted")] {
+            let update = notification(&json!({
+                "rootSessionId":"ses_root","parentSessionId":"ses_parent","childSessionId":"ses_child",
+                "type":"status","status":status
+            })).unwrap();
+            assert_eq!(update["sessionId"], "ses_parent");
+            assert_eq!(update["update"]["sessionId"], "ses_child");
+            assert_eq!(update["update"]["state"]["type"], expected);
+        }
+        let chunk = notification(&json!({
+            "rootSessionId":"ses_root","parentSessionId":"ses_parent","childSessionId":"ses_child",
+            "type":"update","update":{"sessionUpdate":"tool_call","title":"List cwd files: read","_meta":meta("ses_parent")}
+        })).unwrap();
+        assert_eq!(chunk["sessionId"], "ses_child");
+        assert_eq!(chunk["update"]["title"], "read");
     }
 
     #[test]

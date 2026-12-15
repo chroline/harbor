@@ -10,6 +10,7 @@
 use super::contract::*;
 use crate::types::SupportedProviderId;
 use serde_json::Value;
+pub(crate) mod activity;
 mod workers;
 pub struct OpenCode;
 pub(crate) const ACP_ARGS: &[&str] = &["acp"];
@@ -31,6 +32,11 @@ impl Adapter for OpenCode {
             project_server: ProjectServer::Session,
             turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
             turn_notifications: None,
+            worker_notifications: Some(WorkerNotifications {
+                capability: "opencode/child-session-updates",
+                method: "opencode/session/child_update",
+                update: workers::notification,
+            }),
             normalize_initialize: None,
             async_questions: None,
             native_questions: None,

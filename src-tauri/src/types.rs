@@ -552,6 +552,9 @@ pub struct Bootstrap {
     #[ts(optional)]
     pub installed_provider_ids: Option<Vec<String>>,
     pub sessions: Vec<SessionRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub active_subagent_sessions: Option<Vec<String>>,
     pub worktrees: Vec<WorktreeRecord>,
     pub archives: Vec<ArchiveRecord>,
     pub settings: Value,

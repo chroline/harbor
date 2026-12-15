@@ -352,6 +352,8 @@ pub enum WorkerUpdateKind {
 pub enum WorkerState {
     Working,
     Idle,
+    Completed,
+    Interrupted,
     Error,
     Unknown,
 }
@@ -409,6 +411,12 @@ pub struct TurnNotifications {
     pub update: fn(&Value) -> Option<Value>,
 }
 
+pub struct WorkerNotifications {
+    pub capability: &'static str,
+    pub method: &'static str,
+    pub update: fn(&Value) -> Option<Value>,
+}
+
 #[derive(Clone, Copy)]
 pub enum TurnStatusMetadata {
     /// These adapters accept ACP session-info metadata with a bare or namespaced turn key.
@@ -420,6 +428,7 @@ pub struct RuntimeContract {
     pub project_server: ProjectServer,
     pub turn_status_metadata: TurnStatusMetadata,
     pub turn_notifications: Option<TurnNotifications>,
+    pub worker_notifications: Option<WorkerNotifications>,
     pub normalize_initialize: Option<fn(&mut Value)>,
     pub async_questions: Option<&'static AsyncQuestions>,
     pub native_questions: Option<NativeQuestions>,

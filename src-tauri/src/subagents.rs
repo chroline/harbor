@@ -6,9 +6,85 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::Duration,
 };
+
+#[derive(Default)]
+struct WorkerActivity {
+    reported: HashSet<String>,
+    followups: HashSet<String>,
+}
+
+#[derive(Default)]
+pub struct Activity {
+    sessions: HashMap<String, WorkerActivity>,
+}
+
+impl Activity {
+    pub fn active_sessions(&self) -> Vec<String> {
+        self.sessions.keys().cloned().collect()
+    }
+
+    pub fn observe(&mut self, session: &str, kind: &str, payload: &Value) -> Option<bool> {
+        if kind == "disconnected" {
+            return self.sessions.remove(session).map(|_| false);
+        }
+        let (child, status, reported) = match kind {
+            "session/update" if payload["update"]["sessionUpdate"] == "subagent_update" => {
+                let update = &payload["update"];
+                let state = &update["state"];
+                (
+                    update["sessionId"].as_str()?,
+                    state["type"].as_str().or_else(|| state["state"].as_str())?,
+                    true,
+                )
+            }
+            "child_status" => (
+                payload["childId"].as_str()?,
+                payload["state"].as_str()?,
+                false,
+            ),
+            "child_disconnected" => (payload["childId"].as_str()?, "idle", false),
+            _ => return None,
+        };
+        if child.is_empty() {
+            return None;
+        }
+        let active = worker_status_is_active(status);
+        if !active
+            && !matches!(
+                status,
+                "idle" | "completed" | "error" | "failed" | "cancelled" | "interrupted"
+            )
+        {
+            return None;
+        }
+
+        let was_active = self.sessions.contains_key(session);
+        let workers = self.sessions.entry(session.into()).or_default();
+        let matches_child = |id: &str| same_worker(id, child) || same_worker(child, id);
+        if active {
+            let tracked = if reported { &mut workers.reported } else { &mut workers.followups };
+            if !tracked.iter().any(|id| matches_child(id)) {
+                tracked.insert(child.into());
+            }
+        } else {
+            // A confirmed worker outcome settles both sources. A local follow-up
+            // can end without settling activity reported by the parent.
+            workers.followups.retain(|id| !matches_child(id));
+            if reported {
+                workers.reported.retain(|id| !matches_child(id));
+            }
+        }
+        let active = !workers.reported.is_empty() || !workers.followups.is_empty();
+        if !active {
+            self.sessions.remove(session);
+        }
+        (was_active != active).then_some(active)
+    }
+}
 
 pub struct Connection {
     pub rpc: Arc<Rpc>,
@@ -34,11 +110,12 @@ pub fn same_worker(candidate: &str, worker: &str) -> bool {
             .and_then(|v| v.strip_prefix(":generation:"))
             .is_some_and(|v| v.parse::<u64>().is_ok())
 }
+fn worker_status_is_active(status: &str) -> bool {
+    matches!(status, "working" | "running" | "queued" | "requires_action" | "needs_input")
+}
+
 pub fn is_working(state: &Value) -> bool {
-    matches!(
-        state["type"].as_str().or_else(|| state["state"].as_str()),
-        Some("working" | "running" | "queued" | "requires_action" | "needs_input")
-    )
+    state["type"].as_str().or_else(|| state["state"].as_str()).is_some_and(worker_status_is_active)
 }
 pub async fn wait_for_children(
     rpc: &Rpc,
@@ -84,4 +161,72 @@ pub async fn attach(
         rpc.stop().await;
     }
     result
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[test]
+    fn parent_stays_active_until_its_last_worker_finishes() {
+        let mut activity = Activity::default();
+        let worker = |id, state| json!({
+            "update":{"sessionUpdate":"subagent_update","sessionId":id,"state":{"type":state}}
+        });
+        assert_eq!(activity.observe("chat", "session/update", &worker("first", "working")), Some(true));
+        assert_eq!(activity.observe("chat", "child_status", &json!({"childId":"second","state":"needs_input"})), None);
+        assert_eq!(activity.observe("chat", "turn_complete", &json!({})), None);
+        assert_eq!(activity.observe("chat", "session/update", &worker("first:generation:2", "idle")), None);
+        assert_eq!(activity.observe("chat", "session/update", &worker("second", "requires_action")), None);
+        assert_eq!(activity.active_sessions(), ["chat"]);
+        assert_eq!(activity.observe("chat", "child_status", &json!({"childId":"second","state":"idle"})), None);
+        assert_eq!(activity.observe("chat", "session/update", &worker("second", "completed")), Some(false));
+        assert!(activity.active_sessions().is_empty());
+
+        assert_eq!(activity.observe("chat", "session/update", &worker("third", "working")), Some(true));
+        assert_eq!(activity.observe("chat", "disconnected", &json!({})), Some(false));
+    }
+
+    #[test]
+    fn local_failures_do_not_end_reported_activity() {
+        let mut activity = Activity::default();
+        let apply = |activity: &mut Activity, status| activity.observe(
+            "chat",
+            "session/update",
+            &json!({"update":{"sessionUpdate":"subagent_update","sessionId":"worker","state":{"type":status}}}),
+        );
+        assert_eq!(apply(&mut activity, "working"), Some(true));
+        assert_eq!(
+            activity.observe("chat", "child_status", &json!({"childId":"worker","state":"working"})),
+            None
+        );
+        assert_eq!(
+            activity.observe("chat", "child_status", &json!({"childId":"worker","state":"error"})),
+            None
+        );
+        assert_eq!(
+            activity.observe("chat", "child_disconnected", &json!({"childId":"worker"})),
+            None
+        );
+        assert_eq!(activity.active_sessions(), ["chat"]);
+        assert_eq!(
+            activity.observe("chat", "child_status", &json!({"childId":"worker","state":"working"})),
+            None
+        );
+        assert_eq!(apply(&mut activity, "completed"), Some(false));
+    }
+
+    #[test]
+    fn losing_an_attachment_ends_its_local_followup() {
+        let mut activity = Activity::default();
+        assert_eq!(
+            activity.observe("chat", "child_status", &json!({"childId":"worker","state":"working"})),
+            Some(true)
+        );
+        assert_eq!(
+            activity.observe("chat", "child_disconnected", &json!({"childId":"worker"})),
+            Some(false)
+        );
+        assert!(activity.active_sessions().is_empty());
+    }
 }
