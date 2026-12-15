@@ -12,6 +12,7 @@ export const opencode = {
     hiddenToolTitles: [],
     workers: {
       titleFromDescription: null,
+      titleFromSpawnDescription: true,
       refreshProjectHistory: false,
       modelRestriction: null,
     },

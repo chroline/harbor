@@ -6,6 +6,7 @@ import {
   values,
   timeline,
   withSubagents,
+  workersWithSpawnTitles,
   sessionIsLoading,
   sessionNeedsAttention,
   summarizeSessionMarks,
@@ -1317,6 +1318,28 @@ it("places worker cards where each worker was first announced in its parent conv
   expect(t.childSequences?.nested).toBe(announced);
   expect(withSubagents(timeline(t), t)).toEqual([]);
   expect(withSubagents(timeline(t, "child"), t, "child").map(label)).toEqual(["Nested"]);
+});
+
+it("recovers an unnamed worker's first task title from split spawn updates", () => {
+  const spawn = (call: string, child: string, title: string, parent = "root") => [
+    update({ sessionUpdate: "tool_call_update", toolCallId: call, rawInput: { description: title } }, parent),
+    update({ sessionUpdate: "tool_call_update", toolCallId: call, rawOutput: { metadata: { sessionID: child } } }, parent),
+  ];
+  const t = [
+    ...spawn("other", "child", "Wrong parent", "another-session"),
+    ...spawn("first", "child", "Review failed checks"),
+    update({ sessionUpdate: "subagent_update", sessionId: "child", state: { type: "working" } }),
+    ...spawn("later", "child", "Follow up on review"),
+    ...spawn("named", "named", "Spawn description"),
+    update({ sessionUpdate: "subagent_update", sessionId: "named", title: "Explicit title" }),
+    update({ sessionUpdate: "subagent_update", sessionId: "unknown" }),
+  ].reduce(reduceEvent, emptyTranscript());
+
+  const workers = workersWithSpawnTitles(t);
+  expect(workers.child).toMatchObject({ title: "Review failed checks", state: { type: "working" } });
+  expect(workers.named.title).toBe("Explicit title");
+  expect(workers.unknown.title).toBe("Subagent");
+  expect(t.children.child.title).toBe("Subagent");
 });
 
 it("places a worker card on the tool that spawned it and hides a worker with no place", () => {
