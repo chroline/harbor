@@ -124,6 +124,7 @@ import {
   str,
   array,
   sameWorker,
+  sessionActivityStatus,
   type Interaction,
   type TimelineEntry,
   type Tool,
@@ -204,6 +205,7 @@ export function Chat({
     data,
     transcripts,
     loadedTranscripts,
+    activeSubagentSessions,
     loadTranscript,
     setActiveSession,
     setError,
@@ -1018,9 +1020,11 @@ export function Chat({
       shellId: "",
     }];
   });
+  const parentWorking =
+    sessionActivityStatus(session.status, activeSubagentSessions?.has(session.id)) === "working";
   const tabItems = orderTaskTabs(
     [
-      { id: "parent", title: session.title, status: "", shellId: "" },
+      { id: "parent", title: session.title, status: parentWorking ? "working" : "", shellId: "" },
       ...openedWorkerTabs,
       ...((session.capabilities.nativeHandoff && !nativeTerminalDismissed) ||
       nativeTerminal ||
@@ -1550,7 +1554,11 @@ export function Chat({
                           detached
                             ? `${tab.title} · Open in standalone window`
                             : tab.id === "parent"
-                              ? session.isOrchestrator && child ? worker?.title ?? tab.title : "Parent conversation"
+                              ? session.isOrchestrator && child
+                                ? worker?.title ?? tab.title
+                                : parentWorking
+                                  ? "Parent conversation · Working"
+                                  : "Parent conversation"
                               : tab.title
                         }
                         label={detached ? "Open in standalone window" : tab.title}

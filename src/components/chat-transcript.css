@@ -336,19 +336,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.subagent-card[data-status="running"] .subagent-card-title {
-  color: transparent;
-  background: linear-gradient(
-    90deg,
-    var(--muted-foreground) 0%,
-    var(--muted-foreground) 35%,
-    var(--foreground) 50%,
-    var(--muted-foreground) 65%
-  );
-  background-size: 300% 100%;
-  background-clip: text;
-  animation: shimmer 1.5s ease-in-out infinite;
-}
 /* Keep the truncating span's text color so its ellipsis stays visible. */
 [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] > span {
   color: transparent;
@@ -379,8 +366,7 @@
   gap: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] > span,
-  .subagent-card[data-status="running"] .subagent-card-title {
+  [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] > span {
     animation: none;
     background: none;
     color: var(--muted-foreground);

@@ -6,9 +6,65 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::Duration,
 };
+
+#[derive(Default)]
+pub struct Activity {
+    running: HashMap<String, HashSet<String>>,
+}
+
+impl Activity {
+    pub fn active_sessions(&self) -> Vec<String> {
+        self.running.keys().cloned().collect()
+    }
+
+    pub fn observe(&mut self, session: &str, kind: &str, payload: &Value) -> Option<bool> {
+        if kind == "disconnected" {
+            return self.running.remove(session).map(|_| false);
+        }
+        let (child, status) = match kind {
+            "session/update" if payload["update"]["sessionUpdate"] == "subagent_update" => {
+                let update = &payload["update"];
+                let state = &update["state"];
+                (
+                    update["sessionId"].as_str()?,
+                    state["type"].as_str().or_else(|| state["state"].as_str())?,
+                )
+            }
+            "child_status" => (payload["childId"].as_str()?, payload["state"].as_str()?),
+            "child_disconnected" => (payload["childId"].as_str()?, "idle"),
+            _ => return None,
+        };
+        if child.is_empty() {
+            return None;
+        }
+        let was_active = self.running.contains_key(session);
+        let matches_child = |id: &str| same_worker(id, child) || same_worker(child, id);
+        match status {
+            "working" | "running" | "queued" => {
+                let workers = self.running.entry(session.into()).or_default();
+                if !workers.iter().any(|id| matches_child(id)) {
+                    workers.insert(child.into());
+                }
+            }
+            "idle" | "completed" | "error" | "failed" | "cancelled" | "interrupted"
+            | "needs_input" | "requires_action" => {
+                if let Some(workers) = self.running.get_mut(session) {
+                    workers.retain(|id| !matches_child(id));
+                    if workers.is_empty() {
+                        self.running.remove(session);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        let active = self.running.contains_key(session);
+        (was_active != active).then_some(active)
+    }
+}
 
 pub struct Connection {
     pub rpc: Arc<Rpc>,
@@ -84,4 +140,27 @@ pub async fn attach(
         rpc.stop().await;
     }
     result
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[test]
+    fn parent_stays_active_until_its_last_worker_finishes() {
+        let mut activity = Activity::default();
+        let worker = |id, state| json!({
+            "update":{"sessionUpdate":"subagent_update","sessionId":id,"state":{"type":state}}
+        });
+        assert_eq!(activity.observe("chat", "session/update", &worker("first", "working")), Some(true));
+        assert_eq!(activity.observe("chat", "child_status", &json!({"childId":"second","state":"working"})), None);
+        assert_eq!(activity.observe("chat", "turn_complete", &json!({})), None);
+        assert_eq!(activity.observe("chat", "session/update", &worker("first:generation:2", "idle")), None);
+        assert_eq!(activity.active_sessions(), ["chat"]);
+        assert_eq!(activity.observe("chat", "child_status", &json!({"childId":"second","state":"idle"})), Some(false));
+        assert!(activity.active_sessions().is_empty());
+
+        assert_eq!(activity.observe("chat", "session/update", &worker("third", "working")), Some(true));
+        assert_eq!(activity.observe("chat", "disconnected", &json!({})), Some(false));
+    }
 }

@@ -63,6 +63,9 @@ pub fn client_capabilities(id: SupportedProviderId) -> Value {
         }
         caps["_meta"] = meta;
     }
+    if let Some(notifications) = get(id).runtime().worker_notifications {
+        caps["_meta"][notifications.capability] = json!(true);
+    }
     caps
 }
 pub async fn version(command: &str, args: &[&str]) -> Option<String> {

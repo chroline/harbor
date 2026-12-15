@@ -100,6 +100,21 @@ it("does not reconnect saved chats or read their histories on startup", async ()
   ]);
 });
 
+it("tracks working subagents in unopened chats across a refresh", async () => {
+  const snapshot = {
+    sessions, providers: [], projects: [], workspaces: [], activeSubagentSessions: ["background"],
+  };
+  mock.call.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(snapshot);
+  const { result } = await setup();
+  expect(result.current.activeSubagentSessions.has("background")).toBe(true);
+  const onActivity = mock.handlers.get("subagent-activity-changed")!;
+  act(() => onActivity({ payload: { sessionId: "background", active: false } }));
+  act(() => onActivity({ payload: { sessionId: "other", active: true } }));
+  await act(() => result.current.refresh());
+  expect([...result.current.activeSubagentSessions]).toEqual(["other"]);
+  expect(mock.call.mock.calls.map(([command]) => command)).toEqual(["bootstrap", "bootstrap"]);
+});
+
 it("keeps a newer installation scan when an older full refresh finishes", async () => {
   const { result } = await setup();
   const olderBootstrap = { ...result.current.data, installedProviderIds: [] };

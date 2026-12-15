@@ -42,6 +42,7 @@ impl Adapter for GrokBuild {
             project_server: ProjectServer::Session,
             turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
             turn_notifications: None,
+            worker_notifications: None,
             normalize_initialize: Some(normalize_initialize),
             async_questions: None,
             native_questions: Some(NativeQuestions {

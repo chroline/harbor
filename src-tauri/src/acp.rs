@@ -505,6 +505,14 @@ impl Rpc {
         }
         let method = msg["method"].as_str().unwrap_or("");
         let params = msg["params"].clone();
+        if let Some(notifications) = self.runtime.worker_notifications.as_ref()
+            .filter(|notifications| notifications.method == method && msg.get("id").is_none())
+        {
+            if let Some(update) = (notifications.update)(&params) {
+                (self.sink)("session/update", update);
+            }
+            return;
+        }
         if let Some(notifications) = self.runtime.turn_notifications.as_ref()
             .filter(|notifications| notifications.method == method && msg.get("id").is_none())
         {

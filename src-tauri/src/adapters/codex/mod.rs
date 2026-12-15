@@ -130,6 +130,7 @@ impl Adapter for Codex {
             project_server: ProjectServer::Environment(project_environment),
             turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
             turn_notifications: None,
+            worker_notifications: None,
             normalize_initialize: None,
             async_questions: Some(&ASYNC_QUESTIONS),
             native_questions: None,
