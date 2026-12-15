@@ -28,9 +28,9 @@ export function useRootDraft(sessionId: string, fallback: string) {
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key !== rootDraftKey(sessionId)) return;
+      const saved = readRootDraft(sessionId);
       // Restoring in this window can still work when storage is unavailable.
-      const next = readRootDraft(sessionId) ??
-        (event.storageArea === null ? event.newValue : null);
+      const next = event.storageArea === null && !saved ? event.newValue : saved;
       if (next != null) { current.current = next; update(next); }
     };
     window.addEventListener("storage", sync);
