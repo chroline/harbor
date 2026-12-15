@@ -204,7 +204,9 @@ impl AppState {
         }
         match self.db.event(id, kind, payload) {
             Ok(event) => {
-                if valid_subagent_update || matches!(kind, "child_status" | "disconnected") {
+                if valid_subagent_update
+                    || matches!(kind, "child_status" | "child_disconnected" | "disconnected")
+                {
                     let mut activity = self.subagent_activity.lock().unwrap();
                     if let Some(active) = activity.observe(id, kind, &event.payload) {
                         let _ = self.app.emit("subagent-activity-changed", json!({"sessionId":id,"active":active}));
@@ -1291,9 +1293,10 @@ async fn send_subagent_prompt_locked(state: &Arc<AppState>, session_id: String, 
         },
         Err(error) => {
             let activity_unconfirmed = activity_unconfirmed
-                || !rpc.alive.load(Ordering::SeqCst)
-                || (via_parent && state.db.get::<SubagentRecord>("subagent", &worker_key(&session_id, &child_id))
-                    .is_ok_and(|worker| subagents::is_working(&worker.state)));
+                || (via_parent
+                    && (!rpc.alive.load(Ordering::SeqCst)
+                        || state.db.get::<SubagentRecord>("subagent", &worker_key(&session_id, &child_id))
+                            .is_ok_and(|worker| subagents::is_working(&worker.state))));
             state.emit(&session_id, "child_status", json!({
                 "childId":child_id, "state":"error", "error":error, "activityUnconfirmed":activity_unconfirmed
             }));

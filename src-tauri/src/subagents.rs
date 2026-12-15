@@ -6,14 +6,14 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::Arc,
     time::Duration,
 };
 
 #[derive(Default)]
 pub struct Activity {
-    running: HashMap<String, HashSet<String>>,
+    running: HashMap<String, HashMap<String, bool>>,
 }
 
 impl Activity {
@@ -25,18 +25,37 @@ impl Activity {
         if kind == "disconnected" {
             return self.running.remove(session).map(|_| false);
         }
-        let (child, status) = match kind {
+        if kind == "child_disconnected" {
+            let child = payload["childId"].as_str()?;
+            if child.is_empty() {
+                return None;
+            }
+            let was_active = self.running.contains_key(session);
+            let matches_child = |id: &str| same_worker(id, child) || same_worker(child, id);
+            if let Some(workers) = self.running.get_mut(session) {
+                workers.retain(|id, parent_reported| *parent_reported || !matches_child(id));
+                if workers.is_empty() {
+                    self.running.remove(session);
+                }
+            }
+            let active = self.running.contains_key(session);
+            return (was_active != active).then_some(active);
+        }
+        let (child, status, from_parent) = match kind {
             "session/update" if payload["update"]["sessionUpdate"] == "subagent_update" => {
                 let update = &payload["update"];
                 let state = &update["state"];
                 (
                     update["sessionId"].as_str()?,
                     state["type"].as_str().or_else(|| state["state"].as_str())?,
+                    true,
                 )
             }
-            "child_status" if payload["activityUnconfirmed"] != true => {
-                (payload["childId"].as_str()?, payload["state"].as_str()?)
-            }
+            "child_status" if payload["activityUnconfirmed"] != true => (
+                payload["childId"].as_str()?,
+                payload["state"].as_str()?,
+                false,
+            ),
             _ => return None,
         };
         if child.is_empty() {
@@ -47,13 +66,17 @@ impl Activity {
         match status {
             status if worker_status_is_active(status) => {
                 let workers = self.running.entry(session.into()).or_default();
-                if !workers.iter().any(|id| matches_child(id)) {
-                    workers.insert(child.into());
+                if let Some((_, parent_reported)) =
+                    workers.iter_mut().find(|(id, _)| matches_child(id))
+                {
+                    *parent_reported |= from_parent;
+                } else {
+                    workers.insert(child.into(), from_parent);
                 }
             }
             "idle" | "completed" | "error" | "failed" | "cancelled" | "interrupted" => {
                 if let Some(workers) = self.running.get_mut(session) {
-                    workers.retain(|id| !matches_child(id));
+                    workers.retain(|id, _| !matches_child(id));
                     if workers.is_empty() {
                         self.running.remove(session);
                     }
@@ -192,5 +215,39 @@ mod activity_tests {
             activity.observe("chat", "child_status", &json!({"childId":"worker","state":"error"})),
             Some(false)
         );
+    }
+
+    #[test]
+    fn direct_worker_disconnect_clears_child_status_activity() {
+        let mut activity = Activity::default();
+        assert_eq!(
+            activity.observe("chat", "child_status", &json!({"childId":"worker","state":"working"})),
+            Some(true)
+        );
+        assert_eq!(
+            activity.observe("chat", "child_disconnected", &json!({"childId":"worker"})),
+            Some(false)
+        );
+        assert!(activity.active_sessions().is_empty());
+
+        // If the parent also reported the worker active, disconnecting the
+        // child attachment does not clear the parent-owned activity.
+        assert_eq!(
+            activity.observe("chat", "child_status", &json!({"childId":"worker","state":"working"})),
+            Some(true)
+        );
+        assert_eq!(
+            activity.observe(
+                "chat",
+                "session/update",
+                &json!({"update":{"sessionUpdate":"subagent_update","sessionId":"worker","state":{"type":"working"}}}),
+            ),
+            None
+        );
+        assert_eq!(
+            activity.observe("chat", "child_disconnected", &json!({"childId":"worker"})),
+            None
+        );
+        assert_eq!(activity.active_sessions(), ["chat"]);
     }
 }
