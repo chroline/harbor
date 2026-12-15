@@ -948,6 +948,7 @@ it("opens an existing failed connection with its prompt preserved instead of sen
     (screen.getByRole("textbox", { name: "Chat draft" }) as HTMLTextAreaElement)
       .value,
   ).toBe("Inspect the handler");
+  expect(localStorage.getItem(`harbor.root-draft.${session.id}`)).toBe("Inspect the handler");
   expect(mocks.call.mock.calls.map(([command]) => command)).toEqual([
     "prepare_session",
     "start_session",

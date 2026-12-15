@@ -4,6 +4,13 @@ use crate::{
     types::{AgentCapabilities, SessionRecord},
 };
 use serde_json::{json, Value};
+
+pub fn mark_disconnected(session: &mut SessionRecord) {
+    if session.status != "error" {
+        session.status = "disconnected".into();
+    }
+}
+
 pub fn request(
     session: &SessionRecord,
     caps: &AgentCapabilities,
@@ -119,6 +126,29 @@ pub fn external_turn_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disconnect_keeps_failed_chats_marked_as_errors() {
+        let mut session: SessionRecord = serde_json::from_value(json!({
+            "id":"chat","title":"Saved","providerId":"opencode","cwd":"/tmp",
+            "status":"error","mode":"gui","createdAt":0,"updatedAt":0,
+            "configOptions":[],"models":null,"modes":null,"capabilities":AgentCapabilities::default(),
+            "draft":"","scrollTop":0,"reviewOpen":false,"archived":false,
+            "error":"Internal service failure (-32603)"
+        })).unwrap();
+        mark_disconnected(&mut session);
+        assert_eq!(session.status, "error");
+
+        session.status = "disconnected".into();
+        session.error = Some("Cancellation timed out; reconnect to continue.".into());
+        mark_disconnected(&mut session);
+        assert_eq!(session.status, "disconnected");
+
+        session.status = "idle".into();
+        session.error = Some("Selected model unavailable".into());
+        mark_disconnected(&mut session);
+        assert_eq!(session.status, "disconnected");
+    }
+
     #[test]
     fn resume_never_replaces_identity() {
         assert_eq!(identity(&json!({}), Some("saved"), true).unwrap(), "saved");
