@@ -29,6 +29,14 @@ pub(crate) fn brain_dir(home: &Path, sid: &str) -> Option<PathBuf> {
     Some(home.join(".gemini/antigravity-cli/brain").join(sid))
 }
 impl Adapter for Antigravity {
+    fn configure_text_generation(
+        &self,
+        command: &mut tokio::process::Command,
+        args: &[String],
+    ) -> Result<(), String> {
+        command.args(args).args(["--sandbox", "--include-default-customizations=false"]);
+        Ok(())
+    }
     fn project_orchestration(&self) -> ProjectOrchestration {
         crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
     }

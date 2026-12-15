@@ -23,6 +23,16 @@ pub(crate) fn terminal_command(command: &str) -> tokio::process::Command {
     process
 }
 impl Adapter for GrokBuild {
+    fn configure_text_generation(
+        &self,
+        command: &mut tokio::process::Command,
+        args: &[String],
+    ) -> Result<(), String> {
+        command
+            .args(["--tools", "", "--disable-web-search", "--permission-mode", "dontAsk"])
+            .args(args);
+        Ok(())
+    }
     fn project_orchestration(&self) -> ProjectOrchestration {
         crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
     }

@@ -3,6 +3,13 @@ import { ProcessTerminal } from "./ProcessTerminal";
 import type { ToolProcess } from "../hooks/use-tool-processes";
 import { PromptQueue } from "./PromptQueue";
 import { usePromptQueue } from "../lib/prompt-queue";
+import { useFollowupSuggestion } from "../lib/followup-suggestion";
+import {
+  availableProviders,
+  isSupportedProvider,
+  preferredAvailableProvider,
+  readDefaultAgent,
+} from "../lib/providers";
 import type { QueueSnapshot } from "../lib/bindings/QueueSnapshot";
 import type { PromptAttachment } from "../lib/bindings/PromptAttachment";
 import { WakeupTool } from "./WakeupTool";
@@ -982,6 +989,22 @@ export function Chat({
   ]);
   const detachedActive =
     !standaloneTab && taskTabs.detached.includes(activeTab);
+  const settings = record(data.settings);
+  const { providerId: preferredAgent } = readDefaultAgent(settings);
+  const defaultAgent = isSupportedProvider(str(settings.defaultProvider))
+    ? availableProviders(data).find((provider) => provider.id === preferredAgent)
+    : preferredAvailableProvider(data, preferredAgent);
+  const followup = useFollowupSuggestion(
+    connected && !preparing && !edit && !activeProcess && !detachedActive &&
+    !visibleRequests.length && !promptQueue.snapshot.items.length &&
+    (child
+      ? workerConnected && !workerWorking && !(workerViaParent && working)
+      : !working)
+      ? fileKey
+      : null,
+    entries,
+    defaultAgent && isSupportedProvider(defaultAgent.id) ? defaultAgent.id : null,
+  );
   const openedWorkerTabs = workerTabs.flatMap((id) => {
     const workerRecord = transcript.children[id];
     const sessionChild = childSessions.find((item) => item.id === id && !item.archived);
@@ -1755,6 +1778,7 @@ export function Chat({
                     onFilesChange={(value) => edit ? setQueuedEdit(previous => previous ? { ...previous, files: value } : previous) : setFiles(value)}
                     busy={preparing}
                     value={composerText}
+                    followup={composerFiles.length ? undefined : followup}
                     onValueChange={(value) =>
                       edit ? setQueuedEdit(previous => previous ? { ...previous, text: value } : previous) : child ? setChildDraft(child, value) : setDraft(value)
                     }

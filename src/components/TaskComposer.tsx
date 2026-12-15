@@ -10,6 +10,7 @@ import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
 import { ModePicker, type ModePickerProps } from "./ModePicker";
 import { nextMode } from "../lib/chat-mode";
+import type { FollowupSuggestion } from "../lib/followup-suggestion";
 
 type TaskComposerProps = Pick<
   InputMessageProps,
@@ -22,6 +23,7 @@ type TaskComposerProps = Pick<
   | "onFilesChange"
 > & {
   catalog?: CommandCatalog;
+  followup?: FollowupSuggestion;
   context?: ReactNode;
   modelMenu: ReactNode;
   modePicker?: ModePickerProps;
@@ -35,6 +37,7 @@ type TaskComposerProps = Pick<
 /** Shared input, context, model picker, and action layout for every conversation entry point. */
 export function TaskComposer({
   catalog,
+  followup,
   context,
   modelMenu,
   modePicker,
@@ -109,6 +112,7 @@ export function TaskComposer({
           <CommandEditor
             {...input}
             catalog={catalog}
+            followup={followup}
             onSubmit={(intent) => {
               if (
                 !input.disabled &&

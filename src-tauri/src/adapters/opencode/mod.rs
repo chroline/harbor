@@ -14,6 +14,14 @@ mod workers;
 pub struct OpenCode;
 pub(crate) const ACP_ARGS: &[&str] = &["acp"];
 impl Adapter for OpenCode {
+    fn configure_text_generation(
+        &self,
+        command: &mut tokio::process::Command,
+        args: &[String],
+    ) -> Result<(), String> {
+        command.args(args).env("OPENCODE_PERMISSION", r#"{"*":"deny"}"#);
+        Ok(())
+    }
     fn project_orchestration(&self) -> ProjectOrchestration {
         crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
     }

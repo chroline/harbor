@@ -3,6 +3,65 @@ use super::contract::*;
 use crate::types::SupportedProviderId;
 use serde_json::{json, Value};
 mod updates;
+fn text_generation_config() -> Result<Value, String> {
+    let mut configs = Vec::new();
+    #[cfg(unix)]
+    configs.push(std::path::PathBuf::from("/etc/codex/config.toml"));
+    if let Some(dir) = std::env::var_os("CODEX_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|dir| dir.join(".codex")))
+    {
+        configs.push(dir.join("config.toml"));
+    }
+    // Codex merges config tables. An empty map would leave inherited servers enabled.
+    let mut servers = serde_json::Map::new();
+    for path in configs {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("Could not read Codex tool settings for text generation".into()),
+        };
+        let config: toml::Table = toml::from_str(&text)
+            .map_err(|_| "Could not parse Codex tool settings for text generation")?;
+        if let Some(configured) = config.get("mcp_servers").and_then(toml::Value::as_table) {
+            for name in configured.keys() {
+                servers.insert(name.clone(), json!({"enabled": false}));
+            }
+        }
+    }
+    Ok(json!({
+        "hooks": {},
+        "mcp_servers": servers,
+        "project_doc_max_bytes": 0,
+        "tools": {
+            "update_plan": {"enabled": false},
+            "experimental_request_user_input": {"enabled": false}
+        },
+        "web_search": "disabled",
+        "features": {
+            "shell_tool": false,
+            "apps": false,
+            "plugins": false,
+            "browser_use": false,
+            "browser_use_external": false,
+            "code_mode": false,
+            "code_mode_only": false,
+            "hooks": false,
+            "image_generation": false,
+            "view_image": false,
+            "multi_agent": false,
+            "multi_agent_v2": false,
+            "multi_agent_v2_dynamic_tools": false,
+            "skill_mcp_dependency_install": false,
+            "skill_search": false,
+            "sleep_tool": false,
+            "tool_suggest": false,
+            "default_mode_request_user_input": false
+        },
+        "suppress_unstable_features_warning": true
+    }))
+}
+
 /// Process-local overrides inherited by project workers.
 pub(crate) fn project_codex_config(existing: Option<&str>) -> Result<Value, String> {
     let mut config: Value = existing
@@ -50,6 +109,18 @@ static ASYNC_QUESTIONS: AsyncQuestions = AsyncQuestions {
 
 pub struct Codex;
 impl Adapter for Codex {
+    fn configure_text_generation(
+        &self,
+        command: &mut tokio::process::Command,
+        args: &[String],
+    ) -> Result<(), String> {
+        command
+            .args(args)
+            .env("CODEX_CONFIG", text_generation_config()?.to_string())
+            .env("INITIAL_AGENT_MODE", "read-only")
+            .env_remove("DEFAULT_AUTH_REQUEST");
+        Ok(())
+    }
     fn project_orchestration(&self) -> ProjectOrchestration {
         crate::projects::communication(FeatureSupport::Implemented, Some("Ordinary Codex chats and Harbor MCP messaging are available."))
     }

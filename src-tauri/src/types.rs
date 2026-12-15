@@ -2,6 +2,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+#[derive(Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct FollowupMessage {
+    #[ts(type = "\"user\" | \"assistant\"")]
+    pub role: String,
+    pub text: String,
+}
+
 /// Public command payloads generated together with the record/event boundary.
 #[allow(dead_code)]
 #[derive(TS)]
@@ -88,6 +96,11 @@ pub enum CommandRequest {
         #[ts(rename = "providerId")]
         provider_id: SupportedProviderId,
         cwd: Option<String>,
+    },
+    SuggestFollowup {
+        #[ts(rename = "providerId")]
+        provider_id: SupportedProviderId,
+        transcript: Vec<FollowupMessage>,
     },
     CreateSession {
         #[ts(rename = "workspaceId")]

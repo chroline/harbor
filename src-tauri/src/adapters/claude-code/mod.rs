@@ -5,6 +5,15 @@ pub(crate) mod turns;
 const HANDOFF_REASON:&str="Claude Code native handoff is unverified: the tested CLI did not complete the ACP-to-terminal-to-ACP acceptance check. Continue in Chat or use a separate shell tab.";
 pub struct ClaudeCode;
 impl Adapter for ClaudeCode {
+    fn text_generation_metadata(&self) -> Option<Value> {
+        Some(serde_json::json!({
+            "disableBuiltInTools": true,
+            "claudeCode": {"options": {
+                "tools": [], "settingSources": [], "strictMcpConfig": true,
+                "allowDangerouslySkipPermissions": false
+            }}
+        }))
+    }
     fn project_orchestration(&self) -> ProjectOrchestration {
         crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
     }

@@ -7,6 +7,12 @@ fn model_option(o: &Value) -> bool {
     o["category"] == "model" || o["id"] == "model"
 }
 
+pub(crate) fn is_model_selection(config: &ProviderConfiguration, id: &str) -> bool {
+    id == "__legacy_model" || config.config_options.as_array().is_some_and(|options| {
+        options.iter().any(|option| option["id"] == id && model_option(option))
+    })
+}
+
 pub fn model_selection(config_options: &Value, models: &Value) -> Value {
     let option = config_options
         .as_array()

@@ -21,6 +21,12 @@ use tokio::{
 };
 type Reply = Result<Value, String>;
 pub type Sink = Arc<dyn Fn(&str, Value) + Send + Sync>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClientPolicy {
+    Interactive,
+    Background,
+    TextOnly,
+}
 struct ToolTerminal {
     command: String,
     cwd: String,
@@ -139,36 +145,43 @@ impl Rpc {
         cwd: &str,
         sink: Sink,
     ) -> Result<Arc<Self>, String> {
-        Self::start_with_policy(provider, cwd, sink, false, false, None).await
+        Self::start_with_policy(provider, cwd, sink, ClientPolicy::Interactive, false, None).await
     }
     pub async fn start_project_server(provider:&ProviderDefinition,cwd:&str,sink:Sink,server:Value)->Result<Arc<Self>,String> {
-        Self::start_with_policy(provider,cwd,sink,false,true,Some(server)).await
+        Self::start_with_policy(provider,cwd,sink,ClientPolicy::Interactive,true,Some(server)).await
     }
     pub async fn start_discovery(
         provider: &ProviderDefinition,
         cwd: &str,
     ) -> Result<Arc<Self>, String> {
-        Self::start_with_policy(provider, cwd, Arc::new(|_, _| {}), true, false, None).await
+        Self::start_with_policy(provider, cwd, Arc::new(|_, _| {}), ClientPolicy::Background, false, None).await
     }
     pub async fn start_catalog_discovery(
         provider: &ProviderDefinition,
         cwd: &str,
         sink: Sink,
     ) -> Result<Arc<Self>, String> {
-        Self::start_with_policy(provider, cwd, sink, true, false, None).await
+        Self::start_with_policy(provider, cwd, sink, ClientPolicy::Background, false, None).await
     }
     pub async fn start_title_generation(
         provider: &ProviderDefinition,
         cwd: &str,
         sink: Sink,
     ) -> Result<Arc<Self>, String> {
-        Self::start_with_policy(provider, cwd, sink, true, false, None).await
+        Self::start_with_policy(provider, cwd, sink, ClientPolicy::Background, false, None).await
+    }
+    pub async fn start_text_generation(
+        provider: &ProviderDefinition,
+        cwd: &str,
+        sink: Sink,
+    ) -> Result<Arc<Self>, String> {
+        Self::start_with_policy(provider, cwd, sink, ClientPolicy::TextOnly, false, None).await
     }
     async fn start_with_policy(
         provider: &ProviderDefinition,
         cwd: &str,
         sink: Sink,
-        discovery: bool,
+        policy: ClientPolicy,
         project: bool,
         project_server: Option<Value>,
     ) -> Result<Arc<Self>, String> {
@@ -180,8 +193,13 @@ impl Rpc {
             )
         })?;
         let mut cmd = Command::new(&exe);
-        cmd.args(&provider.args)
-            .current_dir(cwd)
+        let provider_id = adapter.descriptor().id;
+        if policy == ClientPolicy::TextOnly {
+            adapter.configure_text_generation(&mut cmd, &provider.args)?;
+        } else {
+            cmd.args(&provider.args);
+        }
+        cmd.current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -208,8 +226,8 @@ impl Rpc {
             unsupported=>unsupported,
         };
         let rpc = Arc::new(Self {
-            discovery,
-            provider_id: adapter.descriptor().id,
+            discovery: policy != ClientPolicy::Interactive,
+            provider_id,
             runtime,
             async_question_bridge: AtomicBool::new(false),
             project,
@@ -504,6 +522,7 @@ impl Rpc {
         if let Some(id) = msg.get("id") {
             if self.discovery {
                 let _ = self.send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Client requests are unavailable in this background session"}})).await;
+                (self.sink)("background-request", json!({"method":method}));
                 return;
             }
             if let Some(protocol)=self.plan_protocol.supported().filter(|protocol|protocol.method()==method) {
@@ -874,7 +893,7 @@ mod tests {
             &provider,
             temp.path().to_str().unwrap(),
             Arc::new(move |kind, v| copy.lock().unwrap().push((kind.into(), v))),
-            false, project, None,
+            ClientPolicy::Interactive, project, None,
         )
         .await
         .unwrap();

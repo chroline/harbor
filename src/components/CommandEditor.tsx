@@ -14,6 +14,7 @@ import {
   useEffect,
   useMemo,
   useImperativeHandle,
+  useId,
   useSyncExternalStore,
   type RefObject,
   useLayoutEffect,
@@ -50,6 +51,7 @@ import {
   type AvailableCommand,
 } from "../lib/commands";
 import type { CommandCatalog } from "../lib/command-catalog";
+import type { FollowupSuggestion } from "../lib/followup-suggestion";
 
 type PickerControls = { move: (direction: 1 | -1) => void; select: () => void };
 type PickerState = { listId: string; activeId?: string };
@@ -98,6 +100,7 @@ type Props = {
     "value" | "onChange" | "onKeyDown" | "disabled" | "placeholder"
   >;
   catalog?: CommandCatalog;
+  followup?: FollowupSuggestion;
   onSubmit: (intent?: "send" | "steer") => void;
 };
 function replaceText(editor: LexicalEditor, text: string, caret?: number) {
@@ -124,6 +127,7 @@ function Editor({
   disabled,
   textareaProps,
   catalog = emptyCatalog,
+  followup,
   onSubmit,
 }: Props) {
   const [editor] = useLexicalComposerContext();
@@ -134,7 +138,13 @@ function Editor({
   const [focused, setFocused] = useState(false);
   const [composing, setComposing] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const [dismissedFollowup, setDismissedFollowup] = useState<string>();
+  const followupHintId = useId();
   const readOnly = disabled || textareaProps?.readOnly;
+  const hint =
+    !value && !readOnly && !composing && followup?.key !== dismissedFollowup
+      ? followup
+      : undefined;
   const query = caret === null ? null : commandQuery(value, caret);
   const queryKey = query ? `${query.start}:${query.query}` : "";
   const matches = useMemo(
@@ -247,6 +257,13 @@ function Editor({
     setDismissed(queryKey);
     editor.focus();
   }
+  function acceptFollowup() {
+    if (!hint || editor.getEditorState().read(() => $getRoot().getTextContent()))
+      return;
+    replaceText(editor, hint.text, hint.text.length);
+    editor.focus();
+    setDismissedFollowup(hint.key);
+  }
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (
       event.nativeEvent.isComposing ||
@@ -275,6 +292,13 @@ function Editor({
         else pickerControls.current?.select();
         return;
       }
+    }
+    if (hint && plain && (event.key === "Tab" || event.key === "Escape")) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Tab") acceptFollowup();
+      else setDismissedFollowup(hint.key);
+      return;
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -320,20 +344,26 @@ function Editor({
                 <ContentEditable
                   className={`command-editor ${textareaProps?.className ?? ""}`}
                   aria-label={textareaProps?.["aria-label"] ?? "Message"}
-                  aria-describedby={textareaProps?.["aria-describedby"]}
+                  aria-describedby={
+                    [textareaProps?.["aria-describedby"], hint && followupHintId]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
                   aria-readonly={!!readOnly}
                   aria-disabled={!!disabled}
-                  aria-autocomplete="list"
+                  aria-autocomplete={hint ? "both" : "list"}
                   aria-haspopup="listbox"
                   aria-controls={open ? pickerState.listId : undefined}
                   aria-activedescendant={
                     open && matches.length ? pickerState.activeId : undefined
                   }
-                  aria-placeholder={placeholder ?? "Message"}
-                  placeholder={
-                    <div className="command-editor-placeholder">
-                      {placeholder}
-                    </div>
+                  aria-placeholder={hint?.text ?? placeholder ?? "Message"}
+                  placeholder={() =>
+                    hint ? null : (
+                      <div className="command-editor-placeholder">
+                        {placeholder}
+                      </div>
+                    )
                   }
                   tabIndex={disabled ? -1 : 0}
                   autoCorrect="off"
@@ -359,6 +389,24 @@ function Editor({
                 />
               }
             />
+            {hint && (
+              <>
+                <button
+                  type="button"
+                  className="command-editor-placeholder command-editor-followup"
+                  tabIndex={-1}
+                  aria-label={`Use suggested message: ${hint.text}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={acceptFollowup}
+                >
+                  <span>{hint.text}</span>
+                  <kbd aria-hidden="true">Tab</kbd>
+                </button>
+                <span id={followupHintId} className="sr-only">
+                  Suggested message. Press Tab to insert it, or Escape to dismiss.
+                </span>
+              </>
+            )}
             <HistoryPlugin />
           </div>
         </Popover.Anchor>

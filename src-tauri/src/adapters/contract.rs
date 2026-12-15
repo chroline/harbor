@@ -433,6 +433,17 @@ pub trait Adapter: Send + Sync {
     fn descriptor(&self) -> AdapterDescriptor;
     fn extra_path_entries(&self, home: &Path) -> Vec<PathBuf>;
     fn version_args(&self) -> &'static [&'static str];
+    fn configure_text_generation(
+        &self,
+        command: &mut tokio::process::Command,
+        args: &[String],
+    ) -> Result<(), String> {
+        command.args(args);
+        Ok(())
+    }
+    fn text_generation_metadata(&self) -> Option<Value> {
+        None
+    }
     fn client_extensions(&self) -> ClientExtensions;
     fn plan_protocol(&self) -> Capability<&'static dyn PlanProtocol>;
     fn fork_protocol(&self) -> Capability<&'static dyn ForkProtocol>;
