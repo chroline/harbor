@@ -231,6 +231,17 @@ fn manifest(root: &Path) -> Result<Value, String> {
     }
     Ok(Value::Object(entries))
 }
+pub fn archive_if_present(
+    tree: &WorktreeRecord,
+    session: &str,
+    destination: &Path,
+) -> Result<Option<ArchiveRecord>, String> {
+    if !Path::new(&tree.path).try_exists().map_err(err)? {
+        return Ok(None);
+    }
+    archive(tree, session, destination).map(Some)
+}
+
 pub fn archive(
     tree: &WorktreeRecord,
     session: &str,
@@ -429,11 +440,16 @@ pub fn restore(archive: &ArchiveRecord) -> Result<WorktreeRecord, String> {
     Ok(tree)
 }
 pub fn has_uncommitted_changes(cwd: &str) -> Result<bool, String> {
-    Ok(!run(
-        Path::new(cwd),
+    let path = Path::new(cwd);
+    match run(
+        path,
         "git",
         &["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=no"],
-    )?.is_empty())
+    ) {
+        Ok(status) => Ok(!status.is_empty()),
+        Err(_) if matches!(path.try_exists(), Ok(false)) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 pub fn review(cwd: &str) -> Result<Value, String> {
     let p = Path::new(cwd);
@@ -508,7 +524,7 @@ mod tests {
         assert!(has_uncommitted_changes(cwd).unwrap());
         fs::remove_file(tree.join("new.txt")).unwrap();
         assert!(!has_uncommitted_changes(cwd).unwrap());
-        assert!(has_uncommitted_changes("/harbor/nonexistent/worktree").is_err());
+        assert!(has_uncommitted_changes(tree_dir.path().to_str().unwrap()).is_err());
     }
     #[test]
     fn base_branch_choices_include_local_and_remote_branches_without_symbolic_aliases() {
@@ -558,13 +574,20 @@ mod tests {
         let tree = create(None, repo.to_str().unwrap(), "harbor-test", "main").unwrap();
         assert!(tree.project_id.is_none());
         let p = Path::new(&tree.path);
+        let archives = temp.path().join("archives");
+        let offline = temp.path().join("offline-worktree");
+        fs::rename(p, &offline).unwrap();
+        assert!(!has_uncommitted_changes(&tree.path).unwrap());
+        assert!(archive_if_present(&tree, "s", &archives).unwrap().is_none());
+        assert!(!archives.exists());
+        fs::rename(&offline, p).unwrap();
         fs::write(p.join("tracked.txt"), "staged\n").unwrap();
         run(p, "git", &["add", "tracked.txt"]).unwrap();
         fs::write(p.join("tracked.txt"), "unstaged\n").unwrap();
         fs::write(p.join("new.txt"), "untracked").unwrap();
         fs::write(p.join("ignored.txt"), "ignored data").unwrap();
         let before = run(p, "git", &["status", "--porcelain=v1"]).unwrap();
-        let a = archive(&tree, "s", &temp.path().join("archives")).unwrap();
+        let a = archive_if_present(&tree, "s", &archives).unwrap().unwrap();
         let mut external = tree.clone();
         external.owned = false;
         assert!(archive(&external, "s", &temp.path().join("archives")).is_err());
