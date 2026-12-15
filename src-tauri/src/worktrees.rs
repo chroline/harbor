@@ -231,15 +231,60 @@ fn manifest(root: &Path) -> Result<Value, String> {
     }
     Ok(Value::Object(entries))
 }
+fn ensure_repo_available(repo: &str) -> Result<(), String> {
+    let path = Path::new(repo);
+    if !path.is_dir() {
+        return Err(
+            "Repository folder is unavailable; reconnect its storage before archiving".into(),
+        );
+    }
+    run(path, "git", &["rev-parse", "--git-dir"])?;
+    Ok(())
+}
+
 pub fn archive_if_present(
     tree: &WorktreeRecord,
     session: &str,
     destination: &Path,
 ) -> Result<Option<ArchiveRecord>, String> {
+    if !tree.owned {
+        return Err("Harbor does not own this worktree".into());
+    }
     if !Path::new(&tree.path).try_exists().map_err(err)? {
+        ensure_repo_available(&tree.repo)?;
         return Ok(None);
     }
     archive(tree, session, destination).map(Some)
+}
+
+pub fn prune_missing(tree: &WorktreeRecord) -> Result<(), String> {
+    if !tree.owned {
+        return Err("Externally owned worktrees are never removed".into());
+    }
+    if Path::new(&tree.path).try_exists().map_err(err)? {
+        return Err(
+            "Worktree folder reappeared during archival; retry to preserve its files".into(),
+        );
+    }
+    ensure_repo_available(&tree.repo)?;
+    let rows = list(&tree.repo)?;
+    let Some(found) = rows
+        .as_array()
+        .ok_or("Invalid Worktrunk list")?
+        .iter()
+        .find(|w| w["path"] == tree.path)
+    else {
+        return Ok(());
+    };
+    if found["is_main"] == true {
+        return Err("The main checkout cannot be removed".into());
+    }
+    run(
+        Path::new(&tree.repo),
+        "git",
+        &["worktree", "remove", "--force", "--", &tree.path],
+    )?;
+    Ok(())
 }
 
 pub fn archive(
@@ -439,7 +484,7 @@ pub fn restore(archive: &ArchiveRecord) -> Result<WorktreeRecord, String> {
     tree.state = "active".into();
     Ok(tree)
 }
-pub fn has_uncommitted_changes(cwd: &str) -> Result<bool, String> {
+pub fn has_uncommitted_changes(cwd: &str, repo: &str) -> Result<bool, String> {
     let path = Path::new(cwd);
     match run(
         path,
@@ -447,7 +492,10 @@ pub fn has_uncommitted_changes(cwd: &str) -> Result<bool, String> {
         &["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=no"],
     ) {
         Ok(status) => Ok(!status.is_empty()),
-        Err(_) if matches!(path.try_exists(), Ok(false)) => Ok(false),
+        Err(_) if matches!(path.try_exists(), Ok(false)) => {
+            ensure_repo_available(repo)?;
+            Ok(false)
+        }
         Err(error) => Err(error),
     }
 }
@@ -512,19 +560,25 @@ mod tests {
         let tree = tree_dir.path().join("tree");
         run(repo, "git", &["worktree", "add", "-b", "test-changes", tree.to_str().unwrap()]).unwrap();
         let cwd = tree.to_str().unwrap();
-        assert!(!has_uncommitted_changes(cwd).unwrap());
+        let repo_path = repo.to_str().unwrap();
+        assert!(!has_uncommitted_changes(cwd, repo_path).unwrap());
         fs::write(tree.join("ignored.txt"), "ignored\n").unwrap();
-        assert!(!has_uncommitted_changes(cwd).unwrap());
+        assert!(!has_uncommitted_changes(cwd, repo_path).unwrap());
         fs::write(tree.join("tracked.txt"), "modified\n").unwrap();
-        assert!(has_uncommitted_changes(cwd).unwrap());
+        assert!(has_uncommitted_changes(cwd, repo_path).unwrap());
         run(&tree, "git", &["add", "tracked.txt"]).unwrap();
-        assert!(has_uncommitted_changes(cwd).unwrap());
+        assert!(has_uncommitted_changes(cwd, repo_path).unwrap());
         run(&tree, "git", &["reset", "--hard", "HEAD"]).unwrap();
         fs::write(tree.join("new.txt"), "new\n").unwrap();
-        assert!(has_uncommitted_changes(cwd).unwrap());
+        assert!(has_uncommitted_changes(cwd, repo_path).unwrap());
         fs::remove_file(tree.join("new.txt")).unwrap();
-        assert!(!has_uncommitted_changes(cwd).unwrap());
-        assert!(has_uncommitted_changes(tree_dir.path().to_str().unwrap()).is_err());
+        assert!(!has_uncommitted_changes(cwd, repo_path).unwrap());
+        assert!(has_uncommitted_changes(tree_dir.path().to_str().unwrap(), repo_path).is_err());
+        assert!(has_uncommitted_changes(
+            "/harbor/nonexistent/worktree",
+            "/harbor/nonexistent/repository"
+        )
+        .is_err());
     }
     #[test]
     fn base_branch_choices_include_local_and_remote_branches_without_symbolic_aliases() {
@@ -591,7 +645,7 @@ mod tests {
         fs::remove_file(p.join("after-archive.txt")).unwrap();
         remove_verified(&a).unwrap();
         assert!(!p.exists());
-        assert!(!has_uncommitted_changes(&tree.path).unwrap());
+        assert!(!has_uncommitted_changes(&tree.path, &tree.repo).unwrap());
         assert!(archive_if_present(&tree, "s", &archives).unwrap().is_none());
         let r = restore(&a).unwrap();
         assert!(r.project_id.is_none());
@@ -618,6 +672,39 @@ mod tests {
             ],
         )
         .unwrap();
+    }
+    #[test]
+    fn missing_worktree_prunes_registration_and_requires_available_repo() {
+        if executable().is_none() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        run(&repo, "git", &["init", "-b", "main"]).unwrap();
+        run(&repo, "git", &["config", "user.email", "test@harbor.local"]).unwrap();
+        run(&repo, "git", &["config", "user.name", "Harbor Test"]).unwrap();
+        run(&repo, "git", &["commit", "--allow-empty", "-m", "initial"]).unwrap();
+        let tree = create(None, repo.to_str().unwrap(), "harbor-missing", "main").unwrap();
+        fs::remove_dir_all(&tree.path).unwrap();
+        // Before pruning, Git still treats the branch as checked out at the deleted path.
+        assert!(run(&repo, "git", &["checkout", "harbor-missing"]).is_err());
+        let archives = temp.path().join("archives");
+        assert!(!has_uncommitted_changes(&tree.path, &tree.repo).unwrap());
+        assert!(archive_if_present(&tree, "s", &archives).unwrap().is_none());
+        prune_missing(&tree).unwrap();
+        // Pruning is idempotent once unregistered, and the branch is usable again.
+        prune_missing(&tree).unwrap();
+        run(&repo, "git", &["checkout", "harbor-missing"]).unwrap();
+
+        let unavailable = WorktreeRecord {
+            repo: temp.path().join("unmounted-repo").to_string_lossy().into(),
+            path: temp.path().join("unmounted-tree").to_string_lossy().into(),
+            ..tree
+        };
+        assert!(has_uncommitted_changes(&unavailable.path, &unavailable.repo).is_err());
+        assert!(archive_if_present(&unavailable, "s", &archives).is_err());
+        assert!(prune_missing(&unavailable).is_err());
     }
     #[test]
     fn reject_paths_outside_workspace() {

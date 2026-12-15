@@ -1710,7 +1710,7 @@ async fn session_has_uncommitted_changes(
         return Ok(false);
     };
     let tree: WorktreeRecord = state.db.get("worktree", &tree_id)?;
-    tokio::task::spawn_blocking(move || worktrees::has_uncommitted_changes(&tree.path))
+    tokio::task::spawn_blocking(move || worktrees::has_uncommitted_changes(&tree.path, &tree.repo))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1779,6 +1779,19 @@ async fn archive_session_locked(state: &Arc<AppState>, session_id: &str, remove_
                         })?;
                         return Err(e);
                     }
+                } else {
+                    let tree_copy = tree.clone();
+                    if let Err(e) =
+                        tokio::task::spawn_blocking(move || worktrees::prune_missing(&tree_copy))
+                            .await
+                            .map_err(|e| e.to_string())?
+                    {
+                        state.update(&session_id, |s| {
+                            s.status = "cleanup_pending".into();
+                            s.error = Some(e.clone())
+                        })?;
+                        return Err(e);
+                    }
                 }
                 tree.state = "archived".into();
                 state.db.put("worktree", tree_id, &tree)?;
@@ -1822,6 +1835,19 @@ async fn restore_archive(
         s.error = None;
     })
 }
+fn ensure_chat_restorable(db: &db::Database, session: &SessionRecord) -> Result<(), String> {
+    if !Path::new(&session.cwd).is_dir() {
+        let has_unrestored_archive = db.list::<ArchiveRecord>("archive")?.iter().any(|a| {
+            !a.restored
+                && (a.session_id == session.id
+                    || session.worktree_id.as_deref() == Some(a.worktree.id.as_str()))
+        });
+        if has_unrestored_archive {
+            return Err("Restore the worktree archive first".into());
+        }
+    }
+    Ok(())
+}
 #[tauri::command]
 async fn restore_chat(
     state: tauri::State<'_, Arc<AppState>>,
@@ -1830,12 +1856,11 @@ async fn restore_chat(
     let _guard = state.operations.session(&session_id).await;
     let s: SessionRecord = state.db.get("session", &session_id)?;
     let _workspace_guard = state.operations.workspace(&s.cwd).await;
-    if !Path::new(&s.cwd).is_dir() {
-        return Err("Restore the worktree archive first".into());
-    }
+    ensure_chat_restorable(&state.db, &s)?;
     state.update(&session_id, |s| {
         s.archived = false;
-        s.status = "disconnected".into()
+        s.status = "disconnected".into();
+        s.error = None;
     })
 }
 #[tauri::command]
@@ -2881,5 +2906,70 @@ mod freeform_tests {
         });
         std::fs::remove_dir_all(&root_dir).ok();
         result.unwrap();
+    }
+    #[test]
+    fn restore_chat_allows_missing_folder_without_archive_and_blocks_unrestored_archive() {
+        let data = tempfile::tempdir().unwrap();
+        let db = db::Database::open(&data.path().join("db.sqlite")).unwrap();
+        let missing = data.path().join("missing-worktree").to_string_lossy().into_owned();
+        let session = SessionRecord {
+            parent_session_id: None,
+            is_orchestrator: false,
+            id: "session-1".into(),
+            title: "Missing folder chat".into(),
+            project_id: None,
+            workspace_id: None,
+            is_git: false,
+            provider_id: "claude".into(),
+            cwd: missing.clone(),
+            acp_session_id: None,
+            native_session_id: None,
+            worktree_id: Some("tree-1".into()),
+            status: "archived".into(),
+            mode: "default".into(),
+            created_at: 0.0,
+            updated_at: 0.0,
+            last_activity_at: 0.0,
+            config_options: json!([]),
+            modes: json!([]),
+            models: json!([]),
+            capabilities: AgentCapabilities::default(),
+            error: None,
+            draft: String::new(),
+            scroll_top: 0.0,
+            review_open: false,
+            sidebar_section: "changes".into(),
+            archived: true,
+        };
+        assert!(ensure_chat_restorable(&db, &session).is_ok());
+
+        let mut archive = ArchiveRecord {
+            id: "archive-1".into(),
+            session_id: session.id.clone(),
+            worktree: WorktreeRecord {
+                id: "tree-1".into(),
+                project_id: None,
+                repo: data.path().to_string_lossy().into(),
+                path: missing,
+                branch: "feat".into(),
+                owned: true,
+                state: "archived".into(),
+            },
+            bundle: String::new(),
+            snapshot: String::new(),
+            index: String::new(),
+            head: String::new(),
+            created_at: 0.0,
+            restored: false,
+        };
+        db.put("archive", &archive.id, &archive).unwrap();
+        assert_eq!(
+            ensure_chat_restorable(&db, &session).unwrap_err(),
+            "Restore the worktree archive first"
+        );
+
+        archive.restored = true;
+        db.put("archive", &archive.id, &archive).unwrap();
+        assert!(ensure_chat_restorable(&db, &session).is_ok());
     }
 }
