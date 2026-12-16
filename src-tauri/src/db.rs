@@ -204,6 +204,22 @@ impl Database {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+    pub fn save_followup(
+        &self,
+        session_id: &str,
+        key: &str,
+        suggestion: &Option<String>,
+    ) -> Result<(), String> {
+        let data = serde_json::to_string(suggestion).map_err(|e| e.to_string())?;
+        self.0.lock().map_err(|e| e.to_string())?.execute(
+            "INSERT INTO records(kind,id,data)
+             SELECT 'followup-suggestion', ?1, ?2
+             WHERE EXISTS(SELECT 1 FROM records WHERE kind='session' AND id=?3)
+             ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",
+            params![key, data, session_id],
+        ).map_err(|e| e.to_string())?;
+        Ok(())
+    }
     /// Remove a project's application history atomically after filesystem cleanup succeeds.
     pub fn purge_project(&self, project: &str, sessions: &[String], trees: &[String]) -> Result<(), String> {
         let mut c = self.0.lock().map_err(|e| e.to_string())?;
@@ -212,7 +228,7 @@ impl Database {
         tx.execute("DELETE FROM records WHERE kind='project-message' AND json_extract(data,'$.projectId')=?1",[project]).map_err(|e|e.to_string())?;
         for session in sessions {
             tx.execute("DELETE FROM events WHERE session_id=?1", [session]).map_err(|e| e.to_string())?;
-            tx.execute("DELETE FROM records WHERE (kind IN ('session','project-start','provider-title','prompt-queue') AND id=?1) OR (kind IN ('subagent','agent-request','preference') AND substr(id,1,length(?2))=?2) OR (kind IN ('archive','shell-tab') AND json_extract(data,'$.sessionId')=?1)", params![session, format!("{session}:")]).map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM records WHERE (kind IN ('session','project-start','provider-title','prompt-queue') AND id=?1) OR (kind IN ('subagent','agent-request','preference','followup-suggestion') AND substr(id,1,length(?2))=?2) OR (kind IN ('archive','shell-tab') AND json_extract(data,'$.sessionId')=?1)", params![session, format!("{session}:")]).map_err(|e| e.to_string())?;
         }
         for tree in trees {
             tx.execute("DELETE FROM records WHERE kind='worktree' AND id=?1", [tree]).map_err(|e| e.to_string())?;

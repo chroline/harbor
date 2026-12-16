@@ -7,6 +7,7 @@ import type { TimelineEntry } from "./protocol";
 export type FollowupSuggestion = { key: string; text: string };
 
 export function useFollowupSuggestion(
+  sessionId: string,
   scope: string | null,
   entries: TimelineEntry[],
   providerId: SupportedProviderId | null,
@@ -55,6 +56,7 @@ export function useFollowupSuggestion(
     // Let turn completion and the message queue settle before starting the agent.
     const timer = window.setTimeout(async () => {
       const text = await call<string | null>("suggest_followup", {
+        sessionId,
         providerId,
         transcript: JSON.parse(transcript) as FollowupMessage[],
       }).catch(() => null);
@@ -64,7 +66,7 @@ export function useFollowupSuggestion(
       current = false;
       window.clearTimeout(timer);
     };
-  }, [key, providerId, resolved, transcript]);
+  }, [key, providerId, resolved, sessionId, transcript]);
 
   return resolved && result.text ? { key, text: result.text } : undefined;
 }

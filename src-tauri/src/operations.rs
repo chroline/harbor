@@ -26,6 +26,10 @@ impl Operations {
         self.lock("provider", id).await
     }
 
+    pub async fn followup(&self, key: &str) -> OwnedMutexGuard<()> {
+        self.lock("followup-suggestion", key).await
+    }
+
     pub async fn workspace(&self, path: &str) -> OwnedMutexGuard<()> {
         let key = crate::workspaces::canonical_folder(path).unwrap_or_else(|_| path.into());
         self.lock("workspace", &key).await
