@@ -11,12 +11,13 @@ const imagePath = path.join(fixtureDir, "preview.png");
 await fs.writeFile(notesPath, "Attachment smoke test: read this file.");
 await fs.writeFile(
   imagePath,
+  // A 10 × 2 PNG makes a square lightbox easy to detect.
   Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "iVBORw0KGgoAAAANSUhEUgAAAAoAAAACCAYAAABhYU3QAAAAGElEQVR4AYzKMQ0AAACAIGf/0FaQG5l2DAAA//+4I3W3AAAABklEQVQDAAFIAAUAPST8AAAAAElFTkSuQmCC",
     "base64",
   ),
 );
-const task = await taskSpace("Harbor file attachments QA");
+const task = await createTaskSpace("Harbor file attachments QA");
 const page = task.page("p1");
 await page.goto("http://127.0.0.1:1420/tests/ui.html?empty");
 await page.waitForSelector('loc=role:button[name="Attach files"]');
@@ -77,8 +78,20 @@ await page.cdp("Emulation.setDeviceMetricsOverride", {
   mobile: false,
 });
 await page.waitForFunction(
-  () => document.querySelector(".task-composer img")?.complete,
+  () => document.querySelector(".task-composer img")?.naturalWidth === 10,
 );
+async function checkLightboxRatio() {
+  await page.waitForSelector('[data-slot="lightbox-zoom"] img');
+  const ratio = await page.evaluate(() => {
+    const frame = document.querySelector('[data-slot="lightbox-zoom"]');
+    return frame.offsetWidth / frame.offsetHeight;
+  });
+  assert.ok(Math.abs(ratio - 5) < 0.05, `Expected a 5:1 lightbox, got ${ratio}:1`);
+}
+await page.click('button[aria-label="Open preview.png"]');
+await checkLightboxRatio();
+await page.keyboard.press("Escape");
+await page.waitForSelector('[role="dialog"]', { state: "detached" });
 assert.equal(
   await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
   false,
@@ -144,7 +157,7 @@ if (await page.evaluate(() => !!document.querySelector('.harbor-toaster .ui-tsc_
 }
 await page.click('[aria-label="Attachments"] button[data-slot="lightbox-photo"]');
 await page.waitForSelector('[role="dialog"]');
-await page.waitForSelector('[data-slot="lightbox-zoom"] img');
+await checkLightboxRatio();
 assert.equal(await page.evaluate(() => document.querySelector('[role="dialog"] img').alt), "preview.png");
 await page.keyboard.press("Escape");
 await page.waitForSelector('[role="dialog"]', { state: "detached" });
