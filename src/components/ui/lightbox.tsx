@@ -799,13 +799,15 @@ function LightboxPhotoComponent({
       let i = m.current;
       if (!i || h.current) return;
       let a = i.getBoundingClientRect(),
-        o = i.querySelector(`img`);
-      // A cropped thumbnail's bounds cannot stand in for an unloaded image.
-      if (o && !(n && r) && !(o.naturalWidth && o.naturalHeight)) return;
+        o = i.querySelector(`img`),
+        hasNatural = !!(o?.naturalWidth && o?.naturalHeight),
+        hasBounds = !!(a.width && a.height);
       ((h.current = {
         from: a,
         radius: Number.parseFloat(getComputedStyle(i).borderTopLeftRadius) || 0,
-        still: window.matchMedia(`(prefers-reduced-motion: reduce)`).matches,
+        still:
+          window.matchMedia(`(prefers-reduced-motion: reduce)`).matches ||
+          !hasBounds,
         closing: !1,
       }),
         (g.current = i),
@@ -813,8 +815,9 @@ function LightboxPhotoComponent({
         l({
           src: e,
           alt: t,
-          width: n ?? (o?.naturalWidth || a.width),
-          height: r ?? (o?.naturalHeight || a.height),
+          width: n ?? (hasNatural ? o.naturalWidth : hasBounds ? a.width : 1),
+          height:
+            r ?? (hasNatural ? o.naturalHeight : hasBounds ? a.height : 1),
         }));
     },
     v = (0, React.useCallback)((e) => {
@@ -1050,6 +1053,17 @@ function LightboxPhotoComponent({
         },
         launch: v,
         returnFocus: g,
+        onImageLoad: (width, height) => {
+          if (h.current?.closing) return;
+          l((prev) => {
+            if (!prev) return prev;
+            let nextWidth = n ?? width,
+              nextHeight = r ?? height;
+            return prev.width === nextWidth && prev.height === nextHeight
+              ? prev
+              : { ...prev, width: nextWidth, height: nextHeight };
+          });
+        },
         onSettle: () => {
           (h.current?.animation?.finish(), h.current?.photoFade?.finish());
         },
@@ -1824,6 +1838,7 @@ function LightboxDialog({
   onStep: p,
   onSettle: m,
   onReveal: h,
+  onImageLoad,
 }) {
   let g = u !== void 0 && d !== void 0,
     [_, v] = useDirection() === `rtl` ? [1, -1] : [-1, 1],
@@ -1953,6 +1968,19 @@ function LightboxDialog({
                                 alt: e === 0 ? r.alt : ``,
                                 decoding: e === 0 ? `sync` : `async`,
                                 draggable: !1,
+                                onLoad:
+                                  e === 0 && onImageLoad
+                                    ? (event) => {
+                                        let { naturalWidth, naturalHeight } =
+                                          event.currentTarget;
+                                        naturalWidth &&
+                                          naturalHeight &&
+                                          onImageLoad(
+                                            naturalWidth,
+                                            naturalHeight,
+                                          );
+                                      }
+                                    : void 0,
                                 className: `absolute inset-0 size-full object-contain`,
                               }),
                               e === 0 && n && r.srcSet
