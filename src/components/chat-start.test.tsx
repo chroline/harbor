@@ -271,17 +271,25 @@ it("closes a worker tab and selects the parent conversation", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open Worker conversation" }));
   expect(taskTabs().getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
 });
-it("shows transcript activity while a worker is active after the parent turn ends", () => {
+it("keeps the parent tab marked working when subagent activity is in the background", () => {
   mock.activeSubagentSessions.add(session.id);
   const completed = { ...session, status: "completed", error: null };
-  const view = render(<Chat session={completed} />);
+  const tabsTarget = document.createElement("div");
+  tabsTarget.className = "test-chat-actions";
+  document.body.appendChild(tabsTarget);
+  const view = render(<Chat session={completed} tabsTarget={tabsTarget} />);
+  const tab = () => within(tabsTarget).getByRole("tab", { name: session.title });
 
-  expect(screen.getByText("Working...")).toBeTruthy();
+  expect(tab().querySelector('[data-status="working"]')).toBeTruthy();
+  expect(screen.queryByText("Working...")).toBeNull();
   expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
 
   mock.activeSubagentSessions.clear();
-  view.rerender(<Chat session={completed} />);
-  expect(screen.queryByText("Working...")).toBeNull();
+  view.rerender(<Chat session={completed} tabsTarget={tabsTarget} />);
+  expect(tab().querySelector('[data-status="working"]')).toBeNull();
+
+  view.rerender(<Chat session={{ ...completed, status: "working" }} tabsTarget={tabsTarget} />);
+  expect(screen.getByText("Working...")).toBeTruthy();
 });
 
 it("omits the history notice when the rendering window is trimmed", () => {
