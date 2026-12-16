@@ -795,13 +795,24 @@ function LightboxPhotoComponent({
     m = (0, React.useRef)(null),
     h = (0, React.useRef)(null),
     g = (0, React.useRef)(null),
+    pendingSource = React.useRef(null),
+    cancelPending = () => {
+      pendingSource.current = null;
+    },
     _ = () => {
       let i = m.current;
       if (!i || h.current) return;
-      let a = i.getBoundingClientRect(),
-        o = i.querySelector(`img`);
-      // A cropped thumbnail's bounds cannot stand in for an unloaded image.
-      if (o && !(n && r) && !(o.naturalWidth && o.naturalHeight)) return;
+      let o = i.querySelector(`img`);
+      if (o && !(n && r) && !(o.naturalWidth && o.naturalHeight)) {
+        // Keep a single request until this preview loads or loses focus.
+        if (!o.complete) {
+          pendingSource.current = e;
+          i.focus({ preventScroll: true });
+        }
+        return;
+      }
+      cancelPending();
+      let a = i.getBoundingClientRect();
       ((h.current = {
         from: a,
         radius: Number.parseFloat(getComputedStyle(i).borderTopLeftRadius) || 0,
@@ -1031,6 +1042,15 @@ function LightboxPhotoComponent({
         "aria-label": `Open ${t}`,
         "aria-haspopup": `dialog`,
         onClick: _,
+        onLoadCapture: () => {
+          if (pendingSource.current === e) _();
+          else cancelPending();
+        },
+        onErrorCapture: cancelPending,
+        onBlur: cancelPending,
+        onKeyDown: (event) => {
+          if (event.key === "Escape") cancelPending();
+        },
         className: cn(
           `block cursor-zoom-in rounded-[inherit] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid`,
           i,

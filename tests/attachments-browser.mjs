@@ -88,8 +88,42 @@ async function checkLightboxRatio() {
   });
   assert.ok(Math.abs(ratio - 5) < 0.05, `Expected a 5:1 lightbox, got ${ratio}:1`);
 }
-await page.click('button[aria-label="Open preview.png"]');
+// Restart the thumbnail load and click in the same task, before the browser
+// can populate the dimensions. No network timing or artificial delay needed.
+async function clickWhileLoading(cancel) {
+  const { width, src } = await page.evaluate(async (cancel) => {
+    const button = document.querySelector('button[aria-label="Open preview.png"]');
+    const img = button.querySelector("img");
+    const response = await fetch(img.src);
+    const src = URL.createObjectURL(await response.blob());
+    img.removeAttribute("src");
+    img.src = src;
+    const width = img.naturalWidth;
+    button.click();
+    if (cancel) {
+      button.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    }
+    return { width, src };
+  }, cancel);
+  assert.equal(width, 0);
+  await page.waitForFunction(
+    () => document.querySelector(".task-composer img")?.complete,
+  );
+  return src;
+}
+const canceledUrl = await clickWhileLoading(true);
+assert.equal(
+  await page.evaluate(() => !!document.querySelector('[role="dialog"]')),
+  false,
+);
+const openedUrl = await clickWhileLoading(false);
 await checkLightboxRatio();
+await page.evaluate(
+  (urls) => urls.forEach((url) => URL.revokeObjectURL(url)),
+  [canceledUrl, openedUrl],
+);
 await page.keyboard.press("Escape");
 await page.waitForSelector('[role="dialog"]', { state: "detached" });
 assert.equal(
