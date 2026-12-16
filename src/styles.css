@@ -5551,9 +5551,6 @@ html:not(.desktop) body {
   align-items: center;
   gap: 0.375rem;
   max-width: 100%;
-  pointer-events: auto;
-  text-align: left;
-  cursor: pointer;
 }
 .command-editor-followup > span {
   overflow: hidden;

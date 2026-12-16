@@ -391,17 +391,13 @@ function Editor({
             />
             {hint && (
               <>
-                <button
-                  type="button"
+                <div
                   className="command-editor-placeholder command-editor-followup"
-                  tabIndex={-1}
-                  aria-label={`Use suggested message: ${hint.text}`}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={acceptFollowup}
+                  aria-hidden="true"
                 >
                   <span>{hint.text}</span>
-                  <kbd aria-hidden="true">Tab</kbd>
-                </button>
+                  <kbd>Tab</kbd>
+                </div>
                 <span id={followupHintId} className="sr-only">
                   Suggested message. Press Tab to insert it, or Escape to dismiss.
                 </span>

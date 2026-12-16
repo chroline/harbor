@@ -1654,9 +1654,11 @@ async fn answer_request(
 #[tauri::command]
 async fn suggest_followup(
     state: tauri::State<'_, Arc<AppState>>,
+    session_id: String,
     provider_id: SupportedProviderId,
     transcript: Vec<FollowupMessage>,
 ) -> Result<Option<String>, String> {
+    state.db.get::<SessionRecord>("session", &session_id)?;
     let provider = state.provider(provider_id.as_str())?;
     let settings: Value = state.db.get("settings", "app").unwrap_or(Value::Null);
     let model = if settings["defaultProvider"] == provider_id.as_str() {
@@ -1667,7 +1669,7 @@ async fn suggest_followup(
     };
     state
         .background_generator
-        .suggest_followup(&provider, &transcript, model)
+        .suggest_followup(&state.db, &session_id, &provider, &transcript, model)
         .await
 }
 

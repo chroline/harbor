@@ -999,17 +999,24 @@ export function Chat({
   const detachedActive =
     !standaloneTab && taskTabs.detached.includes(activeTab);
   const settings = record(data.settings);
-  const { providerId: preferredAgent } = readDefaultAgent(settings);
+  const { providerId: preferredAgent, model: preferredModel } = readDefaultAgent(settings);
   const defaultAgent = isSupportedProvider(str(settings.defaultProvider))
     ? availableProviders(data).find((provider) => provider.id === preferredAgent)
     : preferredAvailableProvider(data, preferredAgent);
   const followup = useFollowupSuggestion(
+    session.id,
     connected && !preparing && !edit && !activeProcess && !detachedActive &&
     !visibleRequests.length && !promptQueue.snapshot.items.length &&
     (child
       ? workerConnected && !workerWorking && !(workerViaParent && working)
       : !working)
-      ? fileKey
+      ? JSON.stringify([
+          fileKey,
+          defaultAgent?.command,
+          defaultAgent?.args,
+          defaultAgent?.id === preferredAgent ? preferredModel?.optionId : null,
+          defaultAgent?.id === preferredAgent ? preferredModel?.value : null,
+        ])
       : null,
     entries,
     defaultAgent && isSupportedProvider(defaultAgent.id) ? defaultAgent.id : null,

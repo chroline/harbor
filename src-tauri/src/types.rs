@@ -98,6 +98,8 @@ pub enum CommandRequest {
         cwd: Option<String>,
     },
     SuggestFollowup {
+        #[ts(rename = "sessionId")]
+        session_id: String,
         #[ts(rename = "providerId")]
         provider_id: SupportedProviderId,
         transcript: Vec<FollowupMessage>,
