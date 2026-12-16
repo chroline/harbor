@@ -800,6 +800,8 @@ function LightboxPhotoComponent({
       if (!i || h.current) return;
       let a = i.getBoundingClientRect(),
         o = i.querySelector(`img`);
+      // A cropped thumbnail's bounds cannot stand in for an unloaded image.
+      if (o && !(n && r) && !(o.naturalWidth && o.naturalHeight)) return;
       ((h.current = {
         from: a,
         radius: Number.parseFloat(getComputedStyle(i).borderTopLeftRadius) || 0,
@@ -2211,8 +2213,8 @@ export type LightboxPhotoProps =
   React.ButtonHTMLAttributes<HTMLButtonElement> & {
     src: string;
     alt: string;
-    width: number;
-    height: number;
+    width?: number;
+    height?: number;
   };
 export const Lightbox = LightboxComponent as React.ComponentType<LightboxProps>;
 export const LightboxPhoto =

@@ -113,7 +113,6 @@ function useSavedPreview(file: AttachmentFile) {
 }
 
 function MessageImage({ file }: { file: AttachmentFile }) {
-  const [dimensions, setDimensions] = useState({ width: 1, height: 1 });
   const { url: previewUrl, failed } = useSavedPreview(file);
   if (failed) return <FileChip file={file} />;
   if (!previewUrl) {
@@ -128,18 +127,12 @@ function MessageImage({ file }: { file: AttachmentFile }) {
       src={previewUrl}
       alt={file.name}
       title={file.name}
-      width={dimensions.width}
-      height={dimensions.height}
       className="block max-w-full overflow-hidden rounded-[var(--shell-card-radius)]"
     >
       <img
         src={previewUrl}
         alt={file.name}
         className="block h-auto max-h-[22rem] w-auto max-w-80 rounded-[var(--shell-card-radius)]"
-        onLoad={(event) => {
-          const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
-          if (width && height) setDimensions({ width, height });
-        }}
       />
     </LightboxPhoto>
   );
@@ -208,8 +201,6 @@ export function DraftAttachment({
         <LightboxPhoto
           src={previewUrl}
           alt={file.name}
-          width={1}
-          height={1}
           className="block size-full overflow-hidden rounded-[inherit] outline -outline-offset-1 outline-foreground/10"
         >
           <img

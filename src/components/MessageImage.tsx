@@ -62,11 +62,6 @@ export function MessageImage({
   const local = !!localPath;
   const source = localPath ?? src;
   const key = `${context?.sessionId}:${context?.childId}:${source}`;
-  const [dimensions, setDimensions] = useState({
-    key: "",
-    width: 1,
-    height: 1,
-  });
   const [loaded, setLoaded] = useState<{
     key: string;
     url?: string;
@@ -118,8 +113,6 @@ export function MessageImage({
       key={resolved}
       src={resolved}
       alt={alt || "Image"}
-      width={dimensions.key === key ? dimensions.width : 1}
-      height={dimensions.key === key ? dimensions.height : 1}
       className="max-w-full rounded-lg"
     >
       <img
@@ -127,11 +120,6 @@ export function MessageImage({
         alt={alt ?? ""}
         title={title}
         className="max-h-[40rem] max-w-full rounded-lg object-contain"
-        onLoad={(event) => {
-          const { naturalWidth: width, naturalHeight: height } =
-            event.currentTarget;
-          if (width && height) setDimensions({ key, width, height });
-        }}
         onError={() => setLoaded({ key, failed: true })}
       />
     </LightboxPhoto>
