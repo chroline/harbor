@@ -176,6 +176,10 @@ function ToastCard({
   closeButton: c,
   onHeight: l,
 }) {
+  const id = toastKey(e);
+  const titleOnly = hasContent(e.title) && !hasContent(e.description);
+  const titleRef = React.useRef<HTMLDivElement>(null);
+  const [compactTitle, setCompactTitle] = React.useState(false);
   let [u, d] = (0, React.useState)(!1),
     [f, p] = (0, React.useState)(!1),
     [m, g] = (0, React.useState)(null),
@@ -201,14 +205,26 @@ function ToastCard({
       return () => cancelAnimationFrame(e);
     }, []),
     (0, React.useLayoutEffect)(() => {
-      let t = _.current;
-      if (!t) return;
-      let n = toastKey(e),
-        r = () => l(n, t.offsetHeight);
-      r();
-      let i = new ResizeObserver(r);
-      return (i.observe(t), () => i.disconnect());
-    }, []),
+      const content = _.current;
+      if (!content) return;
+      const title = titleRef.current;
+      const measure = () => {
+        const titleHeight = title?.offsetHeight ?? 0;
+        const lineHeight = title && titleOnly
+          ? parseFloat(getComputedStyle(title).lineHeight)
+          : 0;
+        setCompactTitle(titleHeight > 0 && titleHeight < lineHeight * 1.5);
+        if (title && !titleOnly) {
+          content.style.setProperty("--ui-tsc-title-height", `${titleHeight}px`);
+        }
+        l(id, content.offsetHeight);
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(content, { box: "border-box" });
+      if (title) observer.observe(title);
+      return () => observer.disconnect();
+    }, [id, e.version, l, titleOnly]),
     (0, React.useLayoutEffect)(() => {
       let t = y.current;
       t.version !== e.version &&
@@ -328,8 +344,9 @@ function ToastCard({
       : (0, jsxRuntime.jsx)(StatusIcon, { type: e.type }, e.type);
   return (0, jsxRuntime.jsx)(`li`, {
     className: `ui-tsc__toast`,
-    "data-toast-id": toastKey(e),
+    "data-toast-id": id,
     "data-type": e.type,
+    "data-compact-title": (titleOnly && compactTitle) || void 0,
     "data-behind": t.behind || void 0,
     "data-removing": k || void 0,
     "data-swiping": f || void 0,
@@ -408,6 +425,7 @@ function ToastCard({
                           hasContent(e.title) &&
                             (0, jsxRuntime.jsx)(`div`, {
                               className: `ui-tsc__title`,
+                              ref: titleRef,
                               dir: `auto`,
                               children: e.title,
                             }),
