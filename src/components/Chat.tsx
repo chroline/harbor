@@ -1224,7 +1224,10 @@ export function Chat({
             onOpen={(id) => openWorkerTabRef.current(id)}
           />
         )}
-        working={(child ? workerWorking : parentWorking) && !visibleRequests.length}
+        working={
+          (child ? workerWorking : session.status === "working") &&
+          !visibleRequests.length
+        }
       >
         {!child && transcript.plan.length > 0 && (
           <TranscriptRow id="plan">
@@ -1280,7 +1283,6 @@ export function Chat({
       transcript,
       child,
       workerWorking,
-      parentWorking,
       session.status,
       session.id,
       session.providerId,
