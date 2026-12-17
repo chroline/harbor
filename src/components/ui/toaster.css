@@ -210,7 +210,7 @@
 }
 .ui-tsc__desc {
   font-size: var(--fs-caption);
-  line-height: 1;
+  line-height: var(--lh-caption);
   color: var(--muted-foreground);
 }
 .ui-tsc__title + .ui-tsc__desc {
