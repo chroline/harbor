@@ -198,3 +198,33 @@ it("truncates paths from the start while keeping the full path on the heading", 
   expect(heading.getAttribute("dir")).toBe("rtl");
   expect(heading.querySelector("bdi")?.getAttribute("dir")).toBe("ltr");
 });
+
+it("highlights bash snippets with strings, keywords, variables, numbers, and comments", () => {
+  const lines = [
+    { kind: "context" as const, text: "# inspect vars" },
+    {
+      kind: "context" as const,
+      text: 'if rg -n "accent" $TARGET 2>/dev/null || true; then echo \'ok\'; fi',
+    },
+  ];
+  const { container } = render(
+    <FileDiff filename="Input" language="bash" mode="read" lines={lines} />,
+  );
+  const code = container.querySelector("code.language-bash")!;
+  expect(code.textContent).toBe(
+    '# inspect vars\nif rg -n "accent" $TARGET 2>/dev/null || true; then echo \'ok\'; fi\n',
+  );
+  const rows = code.querySelectorAll(":scope > div");
+  expect(rows[0].querySelector(".text-muted-foreground")?.textContent).toBe(
+    "# inspect vars",
+  );
+  expect(
+    [...rows[1].querySelectorAll(".text-success")].map((el) => el.textContent),
+  ).toEqual(['"accent"', "'ok'"]);
+  expect(
+    [...rows[1].querySelectorAll(".text-info")].map((el) => el.textContent),
+  ).toEqual(["if", "$TARGET", ">", "||", "true", ";", "then", ";", "fi"]);
+  expect(
+    [...rows[1].querySelectorAll(".text-warning")].map((el) => el.textContent),
+  ).toEqual(["2"]);
+});

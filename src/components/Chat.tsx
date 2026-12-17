@@ -2188,7 +2188,7 @@ export function ToolCard({
         </p>
       )}
       {presentation.command && !presentation.commandInTitle && (
-        <ToolCode heading="Input" language="sh" text={presentation.command} />
+        <ToolCode heading="Input" language="bash" text={presentation.command} />
       )}
       {presentation.task && <RichText text={presentation.task} />}
       {presentation.context && (
