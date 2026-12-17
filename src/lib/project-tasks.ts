@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { call, desktop } from "./api";
 import { array, record, sessionActivityGroup, str } from "./protocol";
@@ -90,7 +90,10 @@ export function useTaskProgress(
       .map((s) => [s.id, s.acpSessionId ?? null] as const)
       .sort((a, b) => a[0].localeCompare(b[0])),
   );
-  const subagentKey = JSON.stringify([...new Set(knownSubagents)].sort());
+  const subagentsRef = useRef(new Set<string>());
+  for (const id of knownSubagents) {
+    if (id) subagentsRef.current.add(baseStreamId(id));
+  }
   const [progress, setProgress] = useState<ProgressMap>({});
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "failed">(
@@ -101,7 +104,6 @@ export function useTaskProgress(
     setState("loading");
     const entries: [string, string | null][] = JSON.parse(key);
     const wires = new Map<string, string | null>(entries);
-    const subagents = new Set<string>(JSON.parse(subagentKey));
     // Pre-populate buffers before subscribing so early live events arriving
     // before reads launch are never dropped or overwritten by stale reads.
     const loading = new Map<string, SessionEvent[]>(
@@ -118,12 +120,12 @@ export function useTaskProgress(
             const update = record(record(event.payload).update);
             if (update.sessionUpdate === "subagent_update") {
               const childStream = str(update.sessionId);
-              if (childStream) subagents.add(baseStreamId(childStream));
+              if (childStream) subagentsRef.current.add(baseStreamId(childStream));
               return;
             }
           }
           const wireId = wires.get(event.sessionId);
-          if (!taskUpdate(undefined, event, wireId, subagents)) return;
+          if (!taskUpdate(undefined, event, wireId, subagentsRef.current)) return;
           const buffer = loading.get(event.sessionId);
           if (buffer) buffer.push(event);
           else
@@ -132,7 +134,7 @@ export function useTaskProgress(
                 current[event.sessionId],
                 event,
                 wireId,
-                subagents,
+                subagentsRef.current,
               );
               return next ? { ...current, [event.sessionId]: next } : current;
             });
@@ -153,7 +155,7 @@ export function useTaskProgress(
             if (!disposed && (saved.length || buffer.length)) {
               setProgress((current) => {
                 const next = [...saved, ...buffer].reduce<Progress | undefined>(
-                  (acc, ev) => taskUpdate(acc, ev, wireId, subagents),
+                  (acc, ev) => taskUpdate(acc, ev, wireId, subagentsRef.current),
                   saved.length ? undefined : current[sessionId],
                 );
                 return next ? { ...current, [sessionId]: next } : current;
@@ -175,7 +177,7 @@ export function useTaskProgress(
       disposed = true;
       off?.();
     };
-  }, [key, subagentKey, attempt]);
+  }, [key, attempt]);
   return { progress, state, retry: () => setAttempt((value) => value + 1) };
 }
 
