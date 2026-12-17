@@ -715,7 +715,12 @@ export function Chat({
   }, [draft, review, section, session.id, ownsParent]);
   useEffect(() => {
     if (standaloneTab) return;
-    if (openSections.length > 0 || review) saveSidebarTabs(session.id, openSections);
+    if (
+      openSections.length > 0 ||
+      review ||
+      readSidebarTabs(session.id) !== null
+    )
+      saveSidebarTabs(session.id, openSections);
   }, [session.id, openSections, review, standaloneTab]);
   useEffect(
     () => () => {

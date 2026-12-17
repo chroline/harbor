@@ -386,3 +386,43 @@ it("reconciles an open Context tab without crashing when projectsEnabled turns o
   });
   expect(within(sidebar).getByRole("group", { name: "Open a sidebar view" })).toBeTruthy();
 });
+
+it("persists removal of a reconciled Context tab even when the sidebar is closed", async () => {
+  const projectSession = {
+    ...session,
+    projectId: "billing",
+    isOrchestrator: true,
+  };
+  const { unmount } = render(<Chat session={projectSession} />);
+  fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+  const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  const launcher = within(sidebar).getByRole("group", { name: "Open a sidebar view" });
+  fireEvent.click(within(launcher).getByRole("button", { name: "Context" }));
+  expect(within(sidebar).getByRole("tab", { name: "Context" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
+  expect(screen.queryByRole("complementary", { name: "Chat sidebar" })).toBeNull();
+
+  applyFeatureFlags({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: true,
+    projectsEnabled: false,
+  });
+
+  await waitFor(() => {
+    expect(localStorage.getItem("harbor.sidebar-tabs.chat")).toBe("[]");
+  });
+
+  unmount();
+  applyFeatureFlags({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: true,
+    projectsEnabled: true,
+  });
+
+  render(<Chat session={projectSession} />);
+  fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+  const reopenedSidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  expect(within(reopenedSidebar).queryByRole("tab", { name: "Context" })).toBeNull();
+  expect(within(reopenedSidebar).getByRole("group", { name: "Open a sidebar view" })).toBeTruthy();
+});
