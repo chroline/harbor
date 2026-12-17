@@ -14,6 +14,12 @@ import {
 import { Chat } from "./Chat";
 import { emptyTranscript } from "../lib/protocol";
 import { setDraftFiles } from "../lib/attachments";
+import {
+  readTaskTabSelection,
+  readWorkerTabs,
+  saveTaskTabSelection,
+  saveWorkerTabs,
+} from "../lib/task-tab-selection";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 
 const mock = vi.hoisted(() => ({
@@ -462,6 +468,49 @@ it("opens a project agent's own chat from the Agents panel", async () => {
   rerender(<Chat {...props} />);
   fireEvent.click(await screen.findByRole("button", { name: "Open Research conversation" }));
   expect(onOpenProjectAgent).toHaveBeenCalledWith("agent");
+  expect(onConversationChange).not.toHaveBeenCalled();
+});
+
+it("redirects saved project agent tabs to the agent's own chat without calling open_subagent", async () => {
+  const tabsTarget = document.createElement("div");
+  document.body.appendChild(tabsTarget);
+  const onOpenProjectAgent = vi.fn();
+  const onConversationChange = vi.fn();
+  mock.sessions = [{ ...session, id: "agent", title: "Research", parentSessionId: session.id }];
+  saveTaskTabSelection(session.id, "worker:agent");
+  saveWorkerTabs(session.id, ["agent"]);
+  const { unmount } = render(
+    <Chat
+      session={{ ...session, isOrchestrator: true }}
+      tabsTarget={tabsTarget}
+      onOpenProjectAgent={onOpenProjectAgent}
+      onConversationChange={onConversationChange}
+    />,
+  );
+  await waitFor(() => expect(onOpenProjectAgent).toHaveBeenCalledWith("agent"));
+  expect(mock.call).not.toHaveBeenCalledWith("open_subagent", expect.anything());
+  expect(onConversationChange).not.toHaveBeenCalled();
+  expect(readTaskTabSelection(session.id)).toBe("parent");
+  expect(readWorkerTabs(session.id)).toEqual([]);
+  expect(within(tabsTarget).queryByRole("tab", { name: "Research" })).toBeNull();
+  unmount();
+  tabsTarget.remove();
+});
+
+it("redirects a saved project agent child view instead of embedding it", async () => {
+  const onOpenProjectAgent = vi.fn();
+  const onConversationChange = vi.fn();
+  mock.sessions = [{ ...session, id: "agent", title: "Research", parentSessionId: session.id }];
+  render(
+    <Chat
+      session={{ ...session, isOrchestrator: true }}
+      selectedWorker="agent"
+      onOpenProjectAgent={onOpenProjectAgent}
+      onConversationChange={onConversationChange}
+    />,
+  );
+  await waitFor(() => expect(onOpenProjectAgent).toHaveBeenCalledWith("agent"));
+  expect(mock.call).not.toHaveBeenCalledWith("open_subagent", expect.anything());
   expect(onConversationChange).not.toHaveBeenCalled();
 });
 

@@ -362,15 +362,21 @@ export default function App() {
     ...archiving.values(),
   ];
   const workspaceChats = sidebarSessions.filter((s) => !isProjectSession(s));
+  const runningSubagentTitle = (
+    session: SessionRecord,
+    worker: { title: string; description?: string | null },
+  ) => {
+    const genericTitle = findAdapter(session.providerId)?.behavior.workers.titleFromDescription;
+    return (worker.title === genericTitle && worker.description?.trim()) || worker.title || "Subagent";
+  };
   const runningAgents = useMemo(() => {
     const groups = new Map<string, { title: string; target: { session: string; child: string }; parentId?: string }[]>();
     for (const session of data.sessions) {
       if (session.archived || isProjectSession(session)) continue;
       const workers = activeSubagents[session.id]?.filter((w) => traceStatus(w.status) === "running");
       if (!workers?.length) continue;
-      const genericTitle = findAdapter(session.providerId)?.behavior.workers.titleFromDescription;
       groups.set(session.id, workers.map((worker) => ({
-        title: (worker.title === genericTitle && worker.description?.trim()) || worker.title || "Subagent",
+        title: runningSubagentTitle(session, worker),
         target: { session: session.id, child: worker.sessionId },
         parentId: workers.find((w) => sameWorker(worker.parentId, w.sessionId))?.sessionId,
       })));
@@ -797,6 +803,17 @@ export default function App() {
   const selectedAgent = active && runningAgents.get(active.id)?.find((agent) =>
     selectedChild && agent.target.child === selectedChild
   );
+  const selectedRunningSubagent =
+    active && selectedChild
+      ? activeSubagents[active.id]?.find(
+          (w) => traceStatus(w.status) === "running" && w.sessionId === selectedChild,
+        )
+      : undefined;
+  const selectedSubagentTitle =
+    selectedAgent?.title ??
+    (active && selectedRunningSubagent
+      ? runningSubagentTitle(active, selectedRunningSubagent)
+      : undefined);
   const agentRows = (sessionId: string, label: string, depth: number, parentId?: string): React.ReactNode => {
     const agents = runningAgents.get(sessionId)?.filter((agent) => agent.parentId === parentId);
     if (!agents?.length) return null;
@@ -834,7 +851,7 @@ export default function App() {
     </SidebarConversationRow>);
   };
   const title =
-    startingProject?.name ?? selectedAgent?.title ?? active?.title ??
+    startingProject?.name ?? selectedSubagentTitle ?? active?.title ??
     (view === "worktrees"
       ? "Worktrees"
       : view === "settings"

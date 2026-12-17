@@ -367,6 +367,11 @@ export function Chat({
   };
   const { width: reviewWidth, setWidth: setReviewWidth } = useChatSidebarWidth();
   const [reviewResizing, setReviewResizing] = useState(false);
+  const childSessions = session.isOrchestrator
+    ? (data.sessions ?? []).filter((item) => item.parentSessionId === session.id && !item.archived)
+    : [];
+  const isProjectAgent = (id: string) =>
+    !transcript.children[id] && childSessions.some((item) => item.id === id);
   const initialChild = standaloneTab?.startsWith("worker:")
     ? standaloneTab.slice(7)
     : initialTab.startsWith("worker:")
@@ -374,8 +379,10 @@ export function Chat({
       : null;
   const [workerTabs, setWorkerTabs] = useState<string[]>(() => {
     if (standaloneTab) return initialChild ? [initialChild] : [];
-    const saved = readWorkerTabs(session.id);
-    return initialChild && !saved.includes(initialChild) ? [...saved, initialChild] : saved;
+    const saved = readWorkerTabs(session.id).filter((id) => !isProjectAgent(id));
+    return initialChild && !isProjectAgent(initialChild) && !saved.includes(initialChild)
+      ? [...saved, initialChild]
+      : saved;
   });
   const [child, setChild] = useState<string | null>(initialChild);
   // Transcript rows are memoized; cards call the latest opener through this.
@@ -582,7 +589,9 @@ export function Chat({
     previousSelection.current = { selectedWorker, chatSelectionVersion };
     if (previous.selectedWorker === selectedWorker && previous.chatSelectionVersion === chatSelectionVersion) return;
     if (selectedWorker) {
-      setWorkerTabs((tabs) => (tabs.includes(selectedWorker) ? tabs : [...tabs, selectedWorker]));
+      if (!isProjectAgent(selectedWorker)) {
+        setWorkerTabs((tabs) => (tabs.includes(selectedWorker) ? tabs : [...tabs, selectedWorker]));
+      }
       setChild(selectedWorker);
     } else setChild(null);
     terminals.setActive(null);
@@ -614,9 +623,6 @@ export function Chat({
     if (seenPullRequest.current === false && hasPullRequest) openSidebar("pull_request");
     seenPullRequest.current = hasPullRequest;
   }, [pullSnapshot, session.id]);
-  const childSessions = session.isOrchestrator
-    ? (data.sessions ?? []).filter((item) => item.parentSessionId === session.id && !item.archived)
-    : [];
   const agentKey = [
     ...Object.keys(transcript.children),
     ...childSessions.map((item) => item.id),
@@ -693,7 +699,7 @@ export function Chat({
   useEffect(() => {
     // Connection events own readiness. Selecting an attached worker must not
     // start a redundant request or block its composer waiting for that request.
-    if (!child || !connected || (workerConnected && (!session.isOrchestrator || !refreshProjectWorkerHistory || (record(worker?.capabilities).harborHistoryLoaded === true && record(worker?.capabilities).harborHistoryDirty !== true) || workerWorking || working))) return;
+    if (!child || isProjectAgent(child) || !connected || (workerConnected && (!session.isOrchestrator || !refreshProjectWorkerHistory || (record(worker?.capabilities).harborHistoryLoaded === true && record(worker?.capabilities).harborHistoryDirty !== true) || workerWorking || working))) return;
     void openWorker(child);
   }, [child, connected, workerConnected, session.id, session.isOrchestrator, refreshProjectWorkerHistory, workerWorking, working, record(worker?.capabilities).harborHistoryLoaded, record(worker?.capabilities).harborHistoryDirty]);
   const promptQueue = usePromptQueue(session.id, child, setError);
@@ -973,13 +979,23 @@ export function Chat({
         ? `worker:${child}`
         : "parent";
   useEffect(() => {
+    if (standaloneTab || !child || !isProjectAgent(child)) return;
+    const target = child;
+    const nextTabs = workerTabs.filter((id) => !isProjectAgent(id));
+    setChild(null);
+    setWorkerTabs(nextTabs);
+    saveWorkerTabs(session.id, nextTabs);
+    saveTaskTabSelection(session.id, "parent");
+    if (onOpenProjectAgent) onOpenProjectAgent(target);
+    else if (selectedWorker) onConversationChange?.(null);
+  }, [child, standaloneTab, session.id, agentKey]);
+  useEffect(() => {
     // Wait for both sources before validating a saved selection. Otherwise
     // the initial empty tab list would overwrite it during startup.
     if (standaloneTab || activeProcess || !terminals.loaded || !historyLoaded) return;
-    const known = (id: string) =>
-      !!transcript.children[id] ||
-      childSessions.some((item) => item.id === id);
+    const known = (id: string) => !!transcript.children[id];
     if (child && !known(child)) {
+      if (isProjectAgent(child)) return;
       setChild(null);
       setWorkerTabs((tabs) => tabs.filter((id) => id !== child));
       if (selectedWorker) onConversationChange?.(null);
@@ -1027,15 +1043,15 @@ export function Chat({
     defaultAgent && isSupportedProvider(defaultAgent.id) ? defaultAgent.id : null,
   );
   const openedWorkerTabs = workerTabs.flatMap((id) => {
+    if (isProjectAgent(id)) return [];
     const workerRecord = transcript.children[id];
-    const sessionChild = childSessions.find((item) => item.id === id);
-    if (historyLoaded && !workerRecord && !sessionChild) return [];
+    if (historyLoaded && !workerRecord) return [];
     return [{
       id: `worker:${id}`,
-      title: workerRecord?.title ?? sessionChild?.title ?? "Worker",
+      title: workerRecord?.title ?? "Worker",
       status: workerRecord
         ? str(record(workerRecord.state).type, str(record(workerRecord.state).state, "unknown"))
-        : sessionChild?.status ?? "",
+        : "",
       shellId: "",
     }];
   });
@@ -1329,13 +1345,17 @@ export function Chat({
       terminals.setActive(null);
       setNativeTerminal(false);
       const nextChild = value === "parent" ? null : value.slice("worker:".length);
+      if (nextChild && isProjectAgent(nextChild)) {
+        if (onOpenProjectAgent) onOpenProjectAgent(nextChild);
+        return;
+      }
       setChild(nextChild);
       if (nextChild !== child) onConversationChange?.(nextChild);
       if (session.mode === "terminal" || nativeTerminal) void reconnect();
     }
   };
   openWorkerTabRef.current = (id: string) => {
-    if (onOpenProjectAgent && childSessions.some((item) => item.id === id)) {
+    if (onOpenProjectAgent && isProjectAgent(id)) {
       onOpenProjectAgent(id);
       return;
     }

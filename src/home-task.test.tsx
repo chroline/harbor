@@ -1387,6 +1387,23 @@ it.each(["idle", "working"])("hides a %s project agent and its running subagents
   expect(screen.queryByTestId("selected-worker")).toBeNull();
 });
 
+it("uses a running native subagent's title as the window title inside a project agent", async () => {
+  const root = { ...session, id: "lead", title: "Project orchestrator", isOrchestrator: true, projectId: "repo" };
+  const agent = { ...session, id: "agent", title: "API work", parentSessionId: root.id, projectId: "repo", status: "working" };
+  mocks.initialSessions = [root, agent];
+  mocks.projectActiveId = root.id;
+  mocks.activeSubagents = {
+    [agent.id]: [{ sessionId: "native", parentId: "wire", title: "Check headers", status: "running", description: null }],
+  };
+  localStorage.setItem("harbor.last-view", JSON.stringify({ session: agent.id, child: "native" }));
+  render(<App />);
+  await waitFor(() => expect(document.title).toBe("Check headers — Harbor"));
+  for (const name of ["Projects", "Workspaces"]) {
+    const section = within(screen.getByRole("region", { name }));
+    expect(section.queryByRole("button", { name: /Check headers/ })).toBeNull();
+  }
+});
+
 it("keeps previous orchestrators in project history instead of rendering them as agents", async () => {
   const old = { ...session, id: "old-project-chat", title: "Previous project conversation", isOrchestrator: true, projectId: "repo", workspaceId: "workspace" };
   mocks.initialSessions = [old];
