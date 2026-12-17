@@ -3,7 +3,7 @@ import Balancer from "react-wrap-balancer";
 import { rem } from "@/lib/units";
 import { Bolt, CheckCheck, CircleAlert, Folder } from "@/lib/icons";
 import { ProviderIcon, SpinnerIcon } from "./shared";
-import { sessionNeedsAttention } from "../lib/protocol";
+import { sessionActivityGroup } from "../lib/protocol";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 import type { Workspace } from "../lib/bindings/Workspace";
 
@@ -19,6 +19,12 @@ export function shortAgo(since: number, now = Date.now()) {
 }
 
 type Tone = "attention" | "working" | "success" | "neutral";
+
+export const activityCards = {
+  attention: { icon: <CircleAlert size={rem(16)} />, tone: "attention", title: "Needs you" },
+  working: { icon: <Bolt size={rem(16)} />, tone: "working", title: "Working now" },
+  success: { icon: <CheckCheck size={rem(16)} />, tone: "success", title: "Recently finished" },
+} as const;
 
 function Card({
   icon,
@@ -110,13 +116,13 @@ export function HomeDashboard({
   const top = sessions.filter((s) => !s.isOrchestrator && !s.parentSessionId);
 
   const needs = sessions
-    .filter((s) => sessionNeedsAttention(s.status))
+    .filter((s) => sessionActivityGroup(s.status) === "attention")
     .sort(newest);
   const working = top
-    .filter((s) => ["working", "connecting"].includes(s.status))
+    .filter((s) => sessionActivityGroup(s.status) === "working")
     .sort(newest);
   const finished = top
-    .filter((s) => ["completed", "idle"].includes(s.status))
+    .filter((s) => sessionActivityGroup(s.status) === "success")
     .sort(newest);
   const recent = [...workspaces]
     .filter((w) => w.available)
@@ -126,9 +132,7 @@ export function HomeDashboard({
   return (
     <div className="home-dashboard">
       <Card
-        icon={<CircleAlert size={rem(16)} />}
-        tone="attention"
-        title="Needs you"
+        {...activityCards.attention}
         count={needs.length}
         empty={{
           title: "Nothing needs you",
@@ -150,9 +154,7 @@ export function HomeDashboard({
         ))}
       </Card>
       <Card
-        icon={<Bolt size={rem(16)} />}
-        tone="working"
-        title="Working now"
+        {...activityCards.working}
         count={working.length}
         empty={{
           title: "No agent is working",
@@ -170,9 +172,7 @@ export function HomeDashboard({
         ))}
       </Card>
       <Card
-        icon={<CheckCheck size={rem(16)} />}
-        tone="success"
-        title="Recently finished"
+        {...activityCards.success}
         count={finished.length}
         empty={{
           title: "Nothing finished yet",

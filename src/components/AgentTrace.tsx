@@ -140,18 +140,26 @@ export function TraceStep({
   );
 }
 
-export function PlanTrace({ entries }: { entries: unknown[] }) {
+export function PlanTrace({
+  entries,
+  taskTitle,
+  ...disclosure
+}: { entries: unknown[]; taskTitle?: string } & (
+  | { open?: undefined }
+  | { open: boolean; onOpenChange: (open: boolean) => void }
+)) {
+  const completed = entries.filter((p) => record(p).status === "completed").length;
   return (
-    <TraceCollapsible className="agent-plan" defaultOpen>
-      <TraceCollapsibleTrigger>
+    <TraceCollapsible className="agent-plan" defaultOpen {...disclosure}>
+      <TraceCollapsibleTrigger
+        aria-label={taskTitle ? `Plan for ${taskTitle}, ${completed} of ${entries.length} complete` : undefined}
+      >
         <TraceLine>
           <TraceIcon>
             <Check />
           </TraceIcon>
           <TraceTitle>
-            Plan ·{" "}
-            {entries.filter((p) => record(p).status === "completed").length} of{" "}
-            {entries.length}
+            Plan · {completed} of {entries.length}
           </TraceTitle>
         </TraceLine>
       </TraceCollapsibleTrigger>
@@ -178,9 +186,11 @@ export function PlanTrace({ entries }: { entries: unknown[] }) {
 export function SubagentCard({
   worker,
   onOpen,
+  current,
 }: {
-  worker: SubagentRecord;
-  onOpen: (id: string) => void;
+  worker: Pick<SubagentRecord, "title" | "sessionId" | "description" | "state">;
+  onOpen?: (id: string) => void;
+  current?: boolean;
 }) {
   const state = record(worker.state);
   const status = str(state.type, str(state.state, "unknown"));
@@ -208,7 +218,9 @@ export function SubagentCard({
       data-status={tone}
       data-worker-state={status}
       title={full}
-      onClick={() => onOpen(worker.sessionId)}
+      disabled={!onOpen}
+      aria-current={current || undefined}
+      onClick={() => onOpen?.(worker.sessionId)}
       aria-label={`Open ${worker.title} conversation`}
       aria-description={status.replaceAll("_", " ")}
     >

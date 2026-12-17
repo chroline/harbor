@@ -96,6 +96,7 @@ import { DiscoveryModelMenu } from "./components/ModelMenu";
 import { useCommandCatalog } from "./lib/command-catalog";
 import { useProviderConfig } from "./lib/provider-config";
 import { Chat } from "./components/Chat";
+import type { TaskView } from "./components/ProjectTasks";
 import { Settings } from "./components/Settings";
 import { Worktrees } from "./components/Worktrees";
 import { findAdapter } from "./adapters";
@@ -426,9 +427,11 @@ export default function App() {
       snapshot: !chatSwitch,
     });
   };
-  const go = (next: View) => {
+  const [taskView, setTaskView] = useState<TaskView>();
+  const go = (next: View, tasks?: TaskView) => {
     navigationGeneration.current++;
     changePage(next, () => {
+      setTaskView(tasks);
       if (typeof next === "object")
         setChatSelectionVersion((version) => version + 1);
       setHistory((current) => visit(current, next));
@@ -994,7 +997,7 @@ export default function App() {
                   { label: "Edit project…", icon: Settings2, onSelect: () => setProjectDialog(project) },
                   { label: "Delete project…", icon: Trash2, destructive: true, onSelect: () => void requestProjectDelete(project) },
                 ]}>
-                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectGlyph(project.icon)} isActive={active?.id === current?.id && !!current} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
+                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectGlyph(project.icon)} isActive={!!current && (active?.id === current.id || active?.parentSessionId === current.id)} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
                 </SidebarRowMenu>
               </SidebarMenuItem>;
               })}</SidebarMenu>
@@ -1246,7 +1249,8 @@ export default function App() {
                 warmChatSwitch={warmChatSwitch}
                 selectedWorker={active.isOrchestrator ? null : selectedChild}
                 chatSelectionVersion={chatSelectionVersion}
-                onOpenProjectAgent={(id) => go({ session: id })}
+                initialTasks={taskView?.root === (active.parentSessionId ?? active.id) ? taskView : undefined}
+                onOpenProjectAgent={(id, tasks, child) => go({ session: id, ...(child ? { child } : {}) }, tasks)}
                 onConversationChange={(child) => go({ session: active.id, ...(child ? { child } : {}) })}
                 tabsTarget={chatTabsTarget}
                 sidebarTabsTarget={sidebarTabsTarget}

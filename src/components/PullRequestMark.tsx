@@ -1,4 +1,5 @@
-import { GitMerge, GitPullRequest } from "@/lib/icons";
+import { rem } from "@/lib/units";
+import { ExternalLink, GitMerge, GitPullRequest } from "@/lib/icons";
 import { Tooltip } from "./ui/tooltip";
 import type { PullRequestDetails } from "../lib/bindings/PullRequestDetails";
 import type { PullRequestMark as PullRequestMarkState } from "../lib/bindings/PullRequestMark";
@@ -39,5 +40,28 @@ export function PullRequestMark({ details }: { details: PullRequestDetails }) {
         <Icon size={16} />
       </span>
     </Tooltip>
+  );
+}
+
+export function PullRequestNumber({
+  details,
+  label,
+  onOpen,
+}: {
+  details: PullRequestDetails;
+  label?: string;
+  onOpen: (url: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="sidebar-link pr-number-link"
+      title={label}
+      aria-label={label ?? `Open pull request #${details.number} in the browser`}
+      onClick={() => onOpen(details.url)}
+    >
+      #{details.number}
+      <ExternalLink size={rem(11)} aria-hidden="true" />
+    </button>
   );
 }

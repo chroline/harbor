@@ -17,6 +17,7 @@ import type { PullRequestSnapshot } from "../lib/bindings/PullRequestSnapshot";
 import type { PullRequestCheck } from "../lib/bindings/PullRequestCheck";
 import type { PullRequestDetails } from "../lib/bindings/PullRequestDetails";
 import type { PullRequestMark as PullRequestMarkState } from "../lib/bindings/PullRequestMark";
+import { PullRequestNumber } from "./PullRequestMark";
 import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
 import { ThinkingIndicatorGlyph } from "./ui/thinking-indicator";
@@ -221,15 +222,7 @@ export function PullRequestPanel({
               <StatusIcon size={rem(12)} aria-hidden="true" />
               <span>{MARK_LABEL[details.mark]}</span>
             </span>
-            <button
-              type="button"
-              className="sidebar-link pr-number-link"
-              aria-label={`Open pull request #${details.number} in the browser`}
-              onClick={() => open(details.url)}
-            >
-              #{details.number}
-              <ExternalLink size={rem(11)} aria-hidden="true" />
-            </button>
+            <PullRequestNumber details={details} onOpen={open} />
             {onRefresh && (
               <Tooltip content="Refresh pull request" side="left">
                 <Button

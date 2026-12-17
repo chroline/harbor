@@ -18,6 +18,7 @@ import type { SessionRecord } from "../lib/bindings/SessionRecord";
 
 const mock = vi.hoisted(() => ({
   sessions: [] as SessionRecord[],
+  activeSubagents: {} as Record<string, unknown[]>,
   children: {} as ReturnType<typeof emptyTranscript>["children"],
   requests: [] as ReturnType<typeof emptyTranscript>["requests"],
   messages: [] as ReturnType<typeof emptyTranscript>["messages"],
@@ -64,6 +65,7 @@ vi.mock("./ModelMenu", () => ({
 }));
 vi.mock("../lib/store", () => ({
   useStore: () => ({
+    activeSubagents: mock.activeSubagents,
     data: { providers: [{ id: "codex", name: "Codex" }], projects: [], sessions: mock.sessions },
     transcripts: {
       chat: {
@@ -116,6 +118,7 @@ beforeEach(() => {
 afterEach(() => {
   setDraftFiles("chat:root", []);
   mock.sessions = [];
+  mock.activeSubagents = {};
   mock.children = {};
   mock.messages = [];
   mock.requests = [];
@@ -463,15 +466,23 @@ it("discards obsolete project agent tabs and saved tab selections in the lead ch
   expect(mock.call.mock.calls.some(([command]) => command === "open_subagent")).toBe(false);
 });
 
-it("opens a project agent's own chat from the Agents panel", async () => {
+it("opens a project agent's own chat from Tasks", async () => {
   const onOpenProjectAgent = vi.fn();
   const onConversationChange = vi.fn();
-  const props = { session: { ...session, isOrchestrator: true }, onOpenProjectAgent, onConversationChange };
+  const props = { session: { ...session, projectId: "project", isOrchestrator: true }, onOpenProjectAgent, onConversationChange };
   const { rerender } = render(<Chat {...props} />);
-  mock.sessions = [{ ...session, id: "agent", title: "Research", parentSessionId: session.id }];
+  mock.sessions = [props.session, { ...session, projectId: "project", id: "agent", status: "working", title: "Research", parentSessionId: session.id }];
+  mock.activeSubagents = {
+    agent: [{ sessionId: "worker", title: "Check headers", status: "running" }],
+    unrelated: [{ sessionId: "other", title: "Other project", status: "running" }],
+  };
   rerender(<Chat {...props} />);
+  expect(await screen.findByRole("tab", { name: "Tasks" })).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Open Research conversation" }));
-  expect(onOpenProjectAgent).toHaveBeenCalledWith("agent");
+  expect(onOpenProjectAgent).toHaveBeenCalledWith("agent", expect.objectContaining({ root: session.id }));
+  expect(screen.queryByText("Other project")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open Check headers conversation" }));
+  expect(onOpenProjectAgent).toHaveBeenCalledWith("agent", expect.objectContaining({ root: session.id }), "worker");
   expect(onConversationChange).not.toHaveBeenCalled();
 });
 
