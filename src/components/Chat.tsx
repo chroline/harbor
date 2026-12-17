@@ -116,11 +116,7 @@ import { PullRequestPanel } from "./PullRequestPanel";
 import { NativeTerminal } from "./NativeTerminal";
 import { useStore } from "../lib/store";
 import { call, desktop, json } from "../lib/api";
-import {
-  chatSidebarEnabled,
-  projectsEnabled,
-  sidebarPullRequestIconsEnabled,
-} from "../lib/feature-flags";
+import { getFeatureFlags, useFeatureFlags } from "../lib/feature-flags";
 import {
   toolImageSource,
   emptyTranscript,
@@ -162,7 +158,7 @@ const PROJECT_SECTIONS = SIDEBAR_SECTIONS.map(item =>
 );
 function hasProjectContext(session: SessionRecord): boolean {
   return (
-    projectsEnabled &&
+    getFeatureFlags().projectsEnabled &&
     Boolean(session.projectId) &&
     (session.isOrchestrator || Boolean(session.parentSessionId))
   );
@@ -251,6 +247,7 @@ export function Chat({
     pullRequests = {},
     rememberPullRequest = () => {},
   } = useStore();
+  const { chatSidebarEnabled, sidebarPullRequestIconsEnabled } = useFeatureFlags();
   const project = hasProjectContext(session);
   const projectRoot = session.parentSessionId ?? session.id;
   const projectSessions = project ? (data.sessions ?? []).filter(
@@ -641,7 +638,7 @@ export function Chat({
   useEffect(() => {
     if (!desktop || !(chatSidebarEnabled || sidebarPullRequestIconsEnabled)) return;
     void loadPullRequest().catch((error) => setError(String(error)));
-  }, [session.id]);
+  }, [session.id, chatSidebarEnabled, sidebarPullRequestIconsEnabled]);
   const seenPullRequest = useRef<boolean | null>(null);
   const seenAgents = useRef<string | null>(null);
   const seenSession = useRef(session.id);

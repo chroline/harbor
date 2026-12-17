@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StoreProvider, useStore } from "./store";
+import { getFeatureFlags, resetFeatureFlags } from "./feature-flags";
 import type { SessionEvent } from "./bindings/SessionEvent";
 import type { SessionRecord } from "./bindings/SessionRecord";
 import { emptyTranscript, reduceEvent } from "./protocol";
@@ -71,6 +72,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetFeatureFlags();
   mock.handlers.clear();
 });
 async function setup(autoReconnect = false) {
@@ -427,4 +429,47 @@ it("keeps independently loading chats and retries a failed history read", async 
       ["get_events", "get_recent_events"].includes(name),
     ),
   ).toHaveLength(3);
+});
+
+it("applies feature flags from bootstrap and live change events", async () => {
+  mock.call.mockResolvedValueOnce({
+    sessions: [],
+    providers: [],
+    projects: [],
+    workspaces: [],
+    featureFlags: {
+      flags: {
+        chatSidebarEnabled: false,
+        sidebarPullRequestIconsEnabled: true,
+        projectsEnabled: false,
+      },
+      path: "/tmp/feature-flags.yaml",
+    },
+  });
+  const { result } = await setup();
+  expect(getFeatureFlags()).toEqual({
+    chatSidebarEnabled: false,
+    sidebarPullRequestIconsEnabled: true,
+    projectsEnabled: false,
+  });
+  expect(result.current.data.featureFlags?.path).toBe("/tmp/feature-flags.yaml");
+
+  act(() =>
+    mock.handlers.get("feature-flags-changed")!({
+      payload: {
+        flags: {
+          chatSidebarEnabled: true,
+          sidebarPullRequestIconsEnabled: false,
+          projectsEnabled: true,
+        },
+        path: "/tmp/feature-flags.yaml",
+      },
+    }),
+  );
+  expect(getFeatureFlags()).toEqual({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: false,
+    projectsEnabled: true,
+  });
+  expect(result.current.data.featureFlags?.flags.projectsEnabled).toBe(true);
 });

@@ -132,7 +132,7 @@ import {
 import { TopbarHistory } from "./components/TopbarHistory";
 import { ReorderableWorkspaceItem, SidebarRowMenu } from "./components/SidebarRowMenu";
 import { ColumnResizeHandle } from "./components/ColumnResizeHandle";
-import { chatSidebarEnabled, projectsEnabled } from "./lib/feature-flags";
+import { useFeatureFlags } from "./lib/feature-flags";
 import { MIN_SIDEBAR_WIDTH, sidebarWidthCeiling } from "./lib/shell-layout";
 
 function SidebarResizeHandle({
@@ -197,6 +197,7 @@ const isProjectSession = (s: SessionRecord) =>
   s.isOrchestrator || !!s.parentSessionId;
 
 export default function App() {
+  const { chatSidebarEnabled, projectsEnabled } = useFeatureFlags();
   const {
     data, ready, refresh, error, setError, updateSession, loadedTranscripts,
     pullRequests = {}, activeSubagents = {},

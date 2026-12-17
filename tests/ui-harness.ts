@@ -60,6 +60,14 @@ const data: Bootstrap = {
     skylineTimeOfDay: skylineTimeOfDay(new URLSearchParams(location.search).get("skyline")),
   },
   linearConnected: false,
+  featureFlags: {
+    flags: {
+      chatSidebarEnabled: true,
+      sidebarPullRequestIconsEnabled: true,
+      projectsEnabled: true,
+    },
+    path: "~/Library/Application Support/dev.harbor.desktop/feature-flags.yaml",
+  },
 };
 if (showcase) populateShowcase(data);
 const archiveAlignment = new URLSearchParams(location.search).has("archive-alignment");
@@ -263,6 +271,12 @@ mockIPC(
       case "disconnect_linear":
         data.linearConnected = false;
         return;
+      case "save_feature_flags":
+        data.featureFlags = {
+          flags: structuredClone(args.flags),
+          path: data.featureFlags.path,
+        };
+        return structuredClone(data.featureFlags);
       case "probe_provider":
         return {
           status: "ready",

@@ -4,27 +4,16 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { browserBootstrap } from "./lib/api";
 import type { Project } from "./lib/bindings/Project";
 import type { SessionRecord } from "./lib/bindings/SessionRecord";
+import { applyFeatureFlags, resetFeatureFlags } from "./lib/feature-flags";
 import { PINNED_CHATS_KEY } from "./lib/pinned-chats";
 
 const mocks = vi.hoisted(() => ({
   call: vi.fn(),
-  projectsEnabled: false,
   ready: true,
   sessions: [] as SessionRecord[],
   projects: [] as Project[],
 }));
 
-vi.mock("./lib/feature-flags", () => ({
-  get chatSidebarEnabled() {
-    return true;
-  },
-  get sidebarPullRequestIconsEnabled() {
-    return true;
-  },
-  get projectsEnabled() {
-    return mocks.projectsEnabled;
-  },
-}));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("./lib/api", async (original) => ({
   ...(await original<typeof import("./lib/api")>()),
@@ -137,7 +126,11 @@ beforeAll(() => {
 beforeEach(() => {
   localStorage.clear();
   mocks.call.mockReset();
-  mocks.projectsEnabled = false;
+  applyFeatureFlags({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: true,
+    projectsEnabled: false,
+  });
   mocks.ready = true;
   mocks.projects = [
     {
@@ -165,7 +158,10 @@ beforeEach(() => {
   ];
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetFeatureFlags();
+});
 
 it("hides projects UI and project sessions when projectsEnabled is false", async () => {
   localStorage.setItem(
@@ -201,13 +197,32 @@ it("hides projects UI and project sessions when projectsEnabled is false", async
 });
 
 it("shows projects UI when projectsEnabled is true", () => {
-  mocks.projectsEnabled = true;
+  applyFeatureFlags({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: true,
+    projectsEnabled: true,
+  });
 
   render(<App />);
 
   expect(screen.getByRole("region", { name: "Projects" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Create project" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Secret Project" })).toBeTruthy();
+});
+
+it("applies live feature flag updates immediately without remounting", async () => {
+  render(<App />);
+  expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
+
+  applyFeatureFlags({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: true,
+    projectsEnabled: true,
+  });
+
+  await waitFor(() => {
+    expect(screen.getByRole("region", { name: "Projects" })).toBeTruthy();
+  });
 });
 
 it("does not show archived state while restoring a hidden project view", () => {

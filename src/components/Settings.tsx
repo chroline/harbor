@@ -39,8 +39,16 @@ import { skylineCities, skylineCity } from "../lib/skyline-city";
 import { skylineTimesOfDay, skylineTimeOfDay } from "../lib/skyline-period";
 import { timeForTheme, useSkylineTheme } from "../lib/skyline-theme";
 import type { EditorChoice } from "../lib/bindings/EditorChoice";
+import type { FeatureFlags } from "../lib/bindings/FeatureFlags";
+import type { FeatureFlagsState } from "../lib/bindings/FeatureFlagsState";
 import type { GithubAccount } from "../lib/bindings/GithubAccount";
 import type { LinearAccount } from "../lib/bindings/LinearAccount";
+import {
+  FEATURE_FLAG_DEFINITIONS,
+  applyFeatureFlags,
+  equalFeatureFlags,
+  useFeatureFlags,
+} from "../lib/feature-flags";
 
 function errorText(error: unknown): string {
   if (typeof error === "string") return error;
@@ -251,6 +259,141 @@ function Connections() {
           </div>
         </div>
       </SurfaceProvider>
+    </section>
+  );
+}
+
+function FeatureFlagsSection() {
+  const { data, refresh, updateFeatureFlags } = useStore();
+  const liveFlags = useFeatureFlags();
+  const state = data.featureFlags;
+  const applied = state?.flags ?? liveFlags;
+  const yamlPath = state?.path ?? "feature-flags.yaml";
+  const stateError = state?.error ?? null;
+  const [draft, setDraft] = useState<FeatureFlags>(() => ({ ...applied }));
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const lastApplied = useRef<FeatureFlags>(applied);
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    if (equalFeatureFlags(lastApplied.current, applied)) return;
+    const hadUneditedDraft = equalFeatureFlags(draft, lastApplied.current);
+    lastApplied.current = applied;
+    if (hadUneditedDraft) setDraft({ ...applied });
+  }, [applied, draft]);
+
+  const dirty = !equalFeatureFlags(draft, applied);
+
+  const applyAndSave = async () => {
+    if (saving || inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setSaveError(null);
+    setSavedNotice(false);
+    try {
+      if (desktop) {
+        const saved = await call<FeatureFlagsState>("save_feature_flags", {
+          flags: draft,
+        });
+        const next: FeatureFlagsState = saved ?? {
+          flags: { ...draft },
+          path: yamlPath,
+        };
+        lastApplied.current = next.flags;
+        setDraft({ ...next.flags });
+        updateFeatureFlags?.(next);
+        applyFeatureFlags(next.flags);
+        await refresh();
+      } else {
+        const next: FeatureFlagsState = {
+          flags: { ...draft },
+          path: yamlPath,
+        };
+        lastApplied.current = next.flags;
+        setDraft({ ...next.flags });
+        updateFeatureFlags?.(next);
+        applyFeatureFlags(next.flags);
+      }
+      setSavedNotice(true);
+    } catch (error) {
+      setSaveError(errorText(error));
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="settings-section">
+      <div className="settings-section-head">
+        <h2>Feature flags</h2>
+        <p className="settings-flag-path">
+          <code>{yamlPath}</code>
+        </p>
+      </div>
+      <SurfaceProvider value={2}>
+        <div className="settings-card">
+          {FEATURE_FLAG_DEFINITIONS.map((flag) => (
+            <div key={flag.key} className="setting-row">
+              <div className="setting-row-copy">
+                <div className="setting-row-heading">
+                  <strong>{flag.label}</strong>
+                  <code className="settings-flag-key">{flag.key}</code>
+                </div>
+                <p>{flag.description}</p>
+              </div>
+              <Switch
+                label={flag.label}
+                labelHidden
+                checked={draft[flag.key]}
+                disabled={saving}
+                onToggle={() => {
+                  setSavedNotice(false);
+                  setSaveError(null);
+                  setDraft((current) => ({
+                    ...current,
+                    [flag.key]: !current[flag.key],
+                  }));
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      </SurfaceProvider>
+      <div className="settings-flag-bar">
+        {saveError || stateError ? (
+          <div role="alert" className="settings-flag-error">
+            {saveError ?? stateError}
+          </div>
+        ) : savedNotice ? (
+          <span role="status" className="settings-flag-status">
+            Saved &amp; applied
+          </span>
+        ) : null}
+        <div className="settings-flag-actions">
+          <Button
+            variant="secondary"
+            size="compact"
+            disabled={saving || !dirty}
+            onClick={() => {
+              setDraft({ ...applied });
+              setSaveError(null);
+              setSavedNotice(false);
+            }}
+          >
+            Discard
+          </Button>
+          <Button
+            size="compact"
+            disabled={saving || (!dirty && !stateError)}
+            onClick={() => void applyAndSave()}
+          >
+            {saving ? "Saving…" : "Save & apply"}
+          </Button>
+        </div>
+      </div>
     </section>
   );
 }
@@ -652,6 +795,7 @@ export function Settings() {
           </div>
         </SurfaceProvider>
       </section>
+      <FeatureFlagsSection />
       <div className="settings-footnote">
         <PlugZap size={rem(14)} />
         <span>
