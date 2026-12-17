@@ -4,6 +4,7 @@ mod commands;
 mod db;
 mod diagnostics;
 mod editors;
+mod feature_flags;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]
@@ -425,6 +426,7 @@ async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Bootstrap, 
                 .get("settings", "app")
                 .unwrap_or(json!({"theme":"dark","notifications":false})),
             linear_connected: pull_requests::linear_connected(&state.db),
+            feature_flags: Some(feature_flags::load(&state.data)),
         })
     })
     .await
@@ -493,6 +495,15 @@ async fn save_provider(
 #[tauri::command]
 fn save_settings(state: tauri::State<'_, Arc<AppState>>, settings: Value) -> Result<(), String> {
     state.db.put("settings", "app", &settings)
+}
+#[tauri::command]
+fn save_feature_flags(
+    state: tauri::State<'_, Arc<AppState>>,
+    flags: feature_flags::FeatureFlags,
+) -> Result<feature_flags::FeatureFlagsState, String> {
+    let saved = feature_flags::save(&state.data, flags)?;
+    let _ = state.app.emit("feature-flags-changed", &saved);
+    Ok(saved)
 }
 #[tauri::command]
 async fn probe_provider(
@@ -2618,6 +2629,7 @@ pub fn run() {
             save_workspace,
             save_provider,
             save_settings,
+            save_feature_flags,
             pull_requests::github_account,
             pull_requests::linear_account,
             pull_requests::save_linear_key,

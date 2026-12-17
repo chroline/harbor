@@ -64,6 +64,9 @@ pub enum CommandRequest {
     SaveSettings {
         settings: Value,
     },
+    SaveFeatureFlags {
+        flags: crate::feature_flags::FeatureFlags,
+    },
     GithubAccount,
     LinearAccount,
     SaveLinearKey {
@@ -579,6 +582,9 @@ pub struct Bootstrap {
     pub settings: Value,
     // Whether a Linear API key is stored. The key itself stays in the credentials record.
     pub linear_connected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub feature_flags: Option<crate::feature_flags::FeatureFlagsState>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]

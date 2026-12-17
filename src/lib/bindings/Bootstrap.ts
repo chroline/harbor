@@ -2,10 +2,11 @@
 import type { JsonValue } from "../../../src-tauri/bindings/serde_json/JsonValue";
 import type { ActiveSubagent } from "./ActiveSubagent";
 import type { ArchiveRecord } from "./ArchiveRecord";
+import type { FeatureFlagsState } from "./FeatureFlagsState";
 import type { Project } from "./Project";
 import type { ProviderDefinition } from "./ProviderDefinition";
 import type { SessionRecord } from "./SessionRecord";
 import type { Workspace } from "./Workspace";
 import type { WorktreeRecord } from "./WorktreeRecord";
 
-export type Bootstrap = { projects: Array<Project>, workspaces: Array<Workspace>, providers: Array<ProviderDefinition>, installedProviderIds?: Array<string>, sessions: Array<SessionRecord>, activeSubagents?: { [key in string]?: Array<ActiveSubagent> }, worktrees: Array<WorktreeRecord>, archives: Array<ArchiveRecord>, settings: JsonValue, linearConnected: boolean, };
+export type Bootstrap = { projects: Array<Project>, workspaces: Array<Workspace>, providers: Array<ProviderDefinition>, installedProviderIds?: Array<string>, sessions: Array<SessionRecord>, activeSubagents?: { [key in string]?: Array<ActiveSubagent> }, worktrees: Array<WorktreeRecord>, archives: Array<ArchiveRecord>, settings: JsonValue, linearConnected: boolean, featureFlags?: FeatureFlagsState, };
