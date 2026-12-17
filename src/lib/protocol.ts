@@ -891,6 +891,26 @@ export function reduceEvent(
           : bounded;
       };
       const content = boundResult(nextContent);
+      const rawInput = record(u.rawInput);
+      const rawDescription =
+        str(rawInput.description) ||
+        recordedBehaviors
+          .map(({ tools }) =>
+            tools.descriptionInput === null
+              ? ""
+              : str(rawInput[tools.descriptionInput]).trim(),
+          )
+          .find(Boolean) ||
+        "";
+      const rawCommand =
+        str(rawInput.command) ||
+        str(rawInput.cmd) ||
+        recordedBehaviors
+          .map(({ tools }) =>
+            tools.commandInput === null ? "" : str(rawInput[tools.commandInput]),
+          )
+          .find(Boolean) ||
+        "";
       t.tools = {
         ...t.tools,
         [id]: {
@@ -904,17 +924,10 @@ export function reduceEvent(
             typeof content === "string"
               ? [{ type: "content", content: { type: "text", text: content } }]
               : array(content),
-          description: str(record(u.rawInput).description)
-            ? str(boundValue(record(u.rawInput).description))
+          description: rawDescription
+            ? str(boundValue(rawDescription))
             : details?.description,
-          command:
-            str(record(u.rawInput).command) || str(record(u.rawInput).cmd)
-              ? str(
-                  boundValue(
-                    record(u.rawInput).command ?? record(u.rawInput).cmd,
-                  ),
-                )
-              : details?.command,
+          command: rawCommand ? str(boundValue(rawCommand)) : details?.command,
           name:
             str(u.name) ||
             providerToolMetadata.map((metadata) => str(metadata.toolName)).find(Boolean) ||

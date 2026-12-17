@@ -214,7 +214,205 @@ transcript.terminals["failed-terminal"] = {
 };
 // The baseline reducer discarded metadata but kept the same input/output/content.
 const params = new URLSearchParams(location.search);
-const codex = params.get("provider") === "codex";
+const providerParam = params.get("provider");
+if (providerParam === "all-commands") {
+  type ProviderDemo = {
+    id: "antigravity" | "claude" | "grok" | "codex" | "opencode";
+    label: string;
+    events: SessionEvent[];
+    working?: boolean;
+  };
+  const makeEvent = (
+    seq: number,
+    update: Record<string, unknown>,
+  ): SessionEvent => ({
+    sequence: seq,
+    sessionId: "all-commands",
+    kind: "session/update",
+    timestamp: 1000 + seq * 500,
+    payload: { sessionId: "root", update },
+  });
+  const demos: ProviderDemo[] = [
+    {
+      id: "antigravity",
+      label: "Google Antigravity (run_command)",
+      working: true,
+      events: [
+        makeEvent(1, {
+          sessionUpdate: "tool_call",
+          toolCallId: "ag-1",
+          name: "run_command",
+          kind: "execute",
+          status: "completed",
+          title:
+            'rg -n "shell-card-radius|--accent|--hover|--muted" src/index.css src/App.css 2>/dev/null || rg -n "accent" src/',
+          rawInput: {
+            CommandLine:
+              'rg -n "shell-card-radius|--accent|--hover|--muted" src/index.css src/App.css 2>/dev/null || rg -n "accent" src/',
+            WaitMsBeforeAsync: 5000,
+            BypassSandbox: false,
+            toolSummary: "Check theme CSS variables",
+          },
+          content: [
+            text(
+              "Command exited with code 0.\n\nCommand output:\nsrc/components/project-context.css\n9:  border-radius: var(--shell-card-radius);",
+            ),
+          ],
+        }),
+        makeEvent(2, {
+          sessionUpdate: "tool_call",
+          toolCallId: "ag-2",
+          name: "run_command",
+          kind: "execute",
+          status: "in_progress",
+          title: "npm run test -- --reporter=verbose",
+          rawInput: {
+            CommandLine: "npm run test -- --reporter=verbose",
+            WaitMsBeforeAsync: 10000,
+            toolSummary: "Run unit tests",
+          },
+        }),
+      ],
+    },
+    {
+      id: "claude",
+      label: "Claude Code (Bash)",
+      events: [
+        makeEvent(1, {
+          sessionUpdate: "tool_call",
+          toolCallId: "cl-1",
+          name: "Bash",
+          kind: "execute",
+          status: "completed",
+          title:
+            "cat openwiki/quickstart.md | head -80 && find openwiki -name '*.md'",
+          rawInput: {
+            command:
+              "cat openwiki/quickstart.md | head -80 && find openwiki -name '*.md'",
+            description: "Read wiki quickstart and find extraction pages",
+            timeout: 120000,
+            run_in_background: false,
+          },
+          content: [
+            text(
+              "```console\n# OpenWiki Quickstart\nopenwiki/architecture/issue-extraction.md\n```",
+            ),
+          ],
+        }),
+      ],
+    },
+    {
+      id: "grok",
+      label: "Grok Build (Bash)",
+      events: [
+        makeEvent(1, {
+          sessionUpdate: "tool_call",
+          toolCallId: "gr-1",
+          kind: "execute",
+          status: "completed",
+          title:
+            "Execute `npx vitest run src/components/tool-card.test.tsx --reporter=verbose`",
+          rawInput: {
+            command:
+              "npx vitest run src/components/tool-card.test.tsx --reporter=verbose",
+            description: "Run tool card unit tests",
+            variant: "Bash",
+            is_background: false,
+            block_until_ms: 5000,
+          },
+          content: [text("Test Files  1 passed (1)\nTests  17 passed (17)")],
+        }),
+      ],
+    },
+    {
+      id: "codex",
+      label: "OpenAI Codex (exec_command)",
+      events: [
+        makeEvent(1, {
+          sessionUpdate: "tool_call",
+          toolCallId: "cx-1",
+          name: "exec_command",
+          kind: "execute",
+          status: "completed",
+          title: "git status --short --branch",
+          rawInput: {
+            command: "/bin/zsh -lc 'git status --short --branch'",
+            cwd: "/workspace/project",
+          },
+          _meta: {
+            terminal_info: { cwd: "/workspace/project", terminal_id: "cx-1" },
+            terminal_output: {
+              data: "## main...origin/main\n M src/lib/tool-presentation.ts\n",
+              terminal_id: "cx-1",
+            },
+            terminal_exit: { exit_code: 0, signal: null, terminal_id: "cx-1" },
+          },
+          content: [{ type: "terminal", terminalId: "cx-1" }],
+        }),
+      ],
+    },
+    {
+      id: "opencode",
+      label: "OpenCode (shell)",
+      events: [
+        makeEvent(1, {
+          sessionUpdate: "tool_call",
+          toolCallId: "oc-1",
+          name: "shell",
+          kind: "execute",
+          status: "completed",
+          title: 'echo "checking workspace" && ls -la src/ | head -5',
+          rawInput: {
+            command: 'echo "checking workspace" && ls -la src/ | head -5',
+            cwd: "/workspace/project",
+            workdir: "/workspace/project",
+            timeout: 25000,
+            background: false,
+          },
+          content: [text("checking workspace\ndrwxr-xr-x adapters\ndrwxr-xr-x components")],
+        }),
+      ],
+    },
+  ];
+  document.documentElement.classList.add("dark");
+  document.title = "All 5 agents · Command tool presentation";
+  createRoot(document.getElementById("root")!).render(
+    <main className="fixture-main conversation-content">
+      <header>
+        <p>HARBOR · COMMAND TOOL VERIFICATION</p>
+        <h1>All 5 Agents</h1>
+      </header>
+      {demos.map((demo) => {
+        const state = demo.events.reduce(reduceEvent, emptyTranscript());
+        return (
+          <section
+            key={demo.id}
+            data-provider={demo.id}
+            style={{ marginBottom: "1.5rem" }}
+          >
+            <h2 style={{ fontSize: "0.875rem", opacity: 0.7, marginBottom: "0.5rem" }}>
+              {demo.label}
+            </h2>
+            <ChatTranscript
+              providerId={demo.id}
+              entries={timeline(state)}
+              working={demo.working}
+              renderTool={(tool: Tool) => (
+                <ToolCard
+                  providerId={demo.id}
+                  detailsOnly
+                  tool={tool}
+                  terminals={state.terminals}
+                />
+              )}
+            />
+          </section>
+        );
+      })}
+    </main>,
+  );
+} else {
+const codex = providerParam === "codex";
 if (codex)
   transcript = (codexEvents as SessionEvent[]).reduce(
     reduceEvent,
@@ -268,3 +466,4 @@ createRoot(document.getElementById("root")!).render(
     />
   </main>,
 );
+}

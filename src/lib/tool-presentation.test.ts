@@ -369,12 +369,76 @@ it("normalizes Google Antigravity tool inputs and write_file activity kinds", ()
       name: "run_command",
       kind: "execute",
       status: "completed",
+      title: 'rg -n "shell-card-radius" src/index.css',
+      rawInput: {
+        CommandLine: 'rg -n "shell-card-radius" src/index.css',
+        WaitMsBeforeAsync: 5000,
+        NotificationTimeoutSeconds: 30,
+        IsDaemon: false,
+        toolSummary: "Check theme CSS variables",
+      },
+    }),
+  );
+  expect(presented.title).toBe("Check theme CSS variables");
+  expect(presented.command).toBe('rg -n "shell-card-radius" src/index.css');
+  expect(presented.commandInTitle).toBe(false);
+  expect(presented.parameters).toEqual({});
+  expect(
+    toolActivityLabel(
+      tool({
+        name: "run_command",
+        kind: "execute",
+        status: "in_progress",
+        title: 'rg -n "shell-card-radius" src/index.css',
+        rawInput: {
+          CommandLine: 'rg -n "shell-card-radius" src/index.css',
+          WaitMsBeforeAsync: 5000,
+          toolSummary: "Check theme CSS variables",
+        },
+      }),
+    ),
+  ).toBe("Check theme CSS variables");
+  expect(
+    toolActivityLabel(
+      tool({
+        name: "run_command",
+        kind: "execute",
+        status: "completed",
+        title: 'rg -n "shell-card-radius" src/index.css',
+        rawInput: {
+          CommandLine: 'rg -n "shell-card-radius" src/index.css',
+          WaitMsBeforeAsync: 5000,
+          toolSummary: "Check theme CSS variables",
+        },
+      }),
+    ),
+  ).toBe("Check theme CSS variables");
+  expect(
+    toolActivityLabel(
+      tool({
+        name: "run_command",
+        kind: "execute",
+        status: "in_progress",
+        title: "npm test",
+        rawInput: {
+          CommandLine: "npm test",
+          WaitMsBeforeAsync: 5000,
+          toolSummary: "Run unit tests",
+        },
+      }),
+    ),
+  ).toBe("Running unit tests");
+  const withoutSummary = toolPresentation(
+    tool({
+      name: "run_command",
+      kind: "execute",
+      status: "completed",
       title: "echo hello",
       rawInput: { CommandLine: "echo hello", WaitMsBeforeAsync: 5000 },
     }),
   );
-  expect(presented.command).toBe("echo hello");
-  expect(presented.parameters).toEqual({ WaitMsBeforeAsync: 5000 });
+  expect(withoutSummary.command).toBe("echo hello");
+  expect(withoutSummary.parameters).toEqual({});
   expect(
     toolActivityLabel(
       tool({
@@ -386,6 +450,80 @@ it("normalizes Google Antigravity tool inputs and write_file activity kinds", ()
       }),
     ),
   ).toBe("Ran echo hello");
+});
+
+it("hides shell control metadata from command parameters across providers", () => {
+  expect(
+    toolPresentation(
+      tool({
+        name: "run_command",
+        kind: "execute",
+        title: "git status",
+        rawInput: {
+          CommandLine: "git status",
+          BypassSandbox: false,
+          WaitMsBeforeAsync: 5000,
+          toolSummary: "Check git status",
+        },
+      }),
+    ).parameters,
+  ).toEqual({});
+
+  expect(
+    toolPresentation(
+      tool({
+        name: "Bash",
+        kind: "execute",
+        title: "npm test",
+        rawInput: {
+          command: "npm test",
+          description: "Run test suite",
+          timeout: 120000,
+          run_in_background: false,
+        },
+      }),
+    ).parameters,
+  ).toEqual({});
+
+  expect(
+    toolPresentation(
+      tool({
+        kind: "execute",
+        title: "Execute `npm test`",
+        rawInput: {
+          command: "npm test",
+          description: "Run test suite",
+          variant: "Bash",
+          is_background: false,
+          block_until_ms: 5000,
+          timeout_ms: 30000,
+          persistent: false,
+        },
+      }),
+    ),
+  ).toMatchObject({
+    title: "Run test suite",
+    command: "npm test",
+    commandInTitle: false,
+    parameters: {},
+  });
+
+  expect(
+    toolPresentation(
+      tool({
+        name: "shell",
+        kind: "execute",
+        title: "ls -la",
+        rawInput: {
+          command: "ls -la",
+          cwd: "/repo",
+          workdir: "/repo",
+          timeout: 25000,
+          background: false,
+        },
+      }),
+    ).parameters,
+  ).toEqual({});
 });
 
 it("formats Google Antigravity file reads, writes, edits, and image reads like Codex", () => {

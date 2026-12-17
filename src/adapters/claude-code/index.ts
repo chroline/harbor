@@ -28,6 +28,8 @@ export const claudeCode = {
       icons: { skill: "skill", task: "worker", taskoutput: "result", toolsearch: "search" },
       namePrefix: null,
       commandInput: null,
+      descriptionInput: null,
+      hiddenCommandInputs: ["timeout", "run_in_background"],
       promptInput: null,
       pathInput: null,
       responseMetadata: "claudeCode",

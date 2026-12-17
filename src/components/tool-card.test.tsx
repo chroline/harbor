@@ -739,3 +739,55 @@ it("renders large Antigravity write_file diffs even when rawInput exceeds the di
   expect(container.textContent).not.toContain("Previous contents unavailable");
   expect(container.querySelector("code.language-json")).toBeNull();
 });
+
+it("renders Antigravity run_command using toolSummary as the title and the command as bash input", () => {
+  const command =
+    'rg -n "shell-card-radius|--accent" src/index.css 2>/dev/null || rg -n "accent" src/';
+  const { container } = render(
+    <ToolCard
+      tool={write({
+        name: "run_command",
+        title: command,
+        kind: "execute",
+        status: "completed",
+        rawInput: {
+          CommandLine: command,
+          WaitMsBeforeAsync: 5000,
+          toolSummary: "Check theme CSS variables",
+        },
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "Command exited with code 0.\n\nCommand output:\nsrc/index.css:1: --accent: blue;",
+            },
+          },
+        ],
+        rawOutput: null,
+      })}
+    />,
+  );
+  const trigger = screen.getByRole("button", {
+    name: /Check theme CSS variables.*completed/i,
+  });
+  expect(trigger.textContent).not.toContain("rg -n");
+  fireEvent.click(trigger);
+
+  const inputFigure = screen.getByText("Input").closest("figure");
+  expect(inputFigure?.getAttribute("data-language")).toBe("bash");
+  const bashCode = inputFigure?.querySelector("code.language-bash");
+  expect(bashCode?.textContent).toBe(`${command}\n`);
+  expect(bashCode?.querySelector(".text-success")?.textContent).toBe(
+    '"shell-card-radius|--accent"',
+  );
+  expect(bashCode?.querySelector(".text-info")?.textContent).toBe(">");
+  expect(bashCode?.querySelector(".text-warning")?.textContent).toBe("2");
+  expect(container.querySelector("code.language-json")).toBeNull();
+  expect(container.textContent).not.toContain("WaitMsBeforeAsync");
+  expect(container.textContent).not.toContain('"toolSummary"');
+  expect(
+    screen.getByText("Output").closest("figure")?.querySelector("code")
+      ?.textContent,
+  ).toContain("Command exited with code 0.");
+});

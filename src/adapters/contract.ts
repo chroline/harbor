@@ -54,6 +54,8 @@ export type FrontendBehavior = {
     icons: Readonly<Partial<Record<string, ToolIconKind>>>;
     namePrefix: string | null;
     commandInput: string | null;
+    descriptionInput: string | null;
+    hiddenCommandInputs: readonly string[];
     promptInput: string | null;
     pathInput: string | null;
     responseMetadata: string | null;
