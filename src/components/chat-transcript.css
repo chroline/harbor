@@ -298,6 +298,12 @@
 .subagent-card:hover {
   background: linear-gradient(var(--hover), var(--hover)), var(--shell-card);
 }
+.dark .subagent-card {
+  background: var(--border);
+}
+.dark .subagent-card:hover {
+  background: linear-gradient(var(--hover), var(--hover)), var(--border);
+}
 .subagent-card:focus-visible {
   outline: 1px solid var(--primary);
   outline-offset: 1px;

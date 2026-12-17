@@ -10,6 +10,9 @@
   box-shadow: var(--shell-card-shadow);
   color: var(--card-foreground, var(--foreground));
 }
+.dark .harbor-agent-card {
+  background: var(--border);
+}
 .harbor-agent-card-header {
   display: flex;
   align-items: center;
