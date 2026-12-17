@@ -503,8 +503,8 @@ export function Chat({
       session.mode,
     ],
   );
-  // A warm switch already prepares the transcript in a React transition.
-  // Other entry points defer the initial mount so the tab can open first.
+  // Include cached messages in the incoming page snapshot. Other entry
+  // points defer the initial mount so the tab can open first.
   const deferredConversation = useDeferredValue(
     conversation,
     warmChatSwitch ? undefined : null,
@@ -1612,7 +1612,6 @@ export function Chat({
     >
       <div
         className="chat-layout"
-        data-warm-switch={warmChatSwitch || undefined}
         data-resizing={reviewResizing || undefined}
         style={{ "--review-open-width": pixelsToRem(reviewWidth) } as CSSProperties}
       >

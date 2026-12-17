@@ -55,7 +55,6 @@ import { WorkspacePicker } from "./components/WorkspacePicker";
 import { WorktreePicker } from "./components/WorktreePicker";
 import { AppNotifications } from "./components/AppNotifications";
 import {
-  startTransition,
   useEffect,
   useLayoutEffect,
   useState,
@@ -417,19 +416,15 @@ export default function App() {
   const changePage = (next: View, update: () => void) => {
     const chatSwitch =
       typeof next === "object" && !!active && next.session !== active.id;
-    const warm = chatSwitch && loadedTranscripts.has(next.session);
-    const render = () => {
-      setWarmChatSwitch(warm);
+    transitionPage(() => {
+      setWarmChatSwitch(chatSwitch && loadedTranscripts.has(next.session));
       update();
-    };
-    // Leave the outgoing chat visible while React prepares a cached transcript.
-    // A cold chat still opens straight away with its loading indicator.
-    transitionPage(warm ? () => startTransition(render) : render, {
-      snapshot: !chatSwitch,
     });
   };
   const [taskView, setTaskView] = useState<TaskView>();
   const go = (next: View, tasks?: TaskView) => {
+    setSearch(false);
+    if (typeof next === "object" && viewKey(next) === viewKey(view)) return;
     navigationGeneration.current++;
     changePage(next, () => {
       setTaskView(tasks);
@@ -437,7 +432,6 @@ export default function App() {
         setChatSelectionVersion((version) => version + 1);
       setHistory((current) => visit(current, next));
     });
-    setSearch(false);
     setStartingProject(null);
   };
   const newTask = () => {
