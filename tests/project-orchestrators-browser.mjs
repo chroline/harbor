@@ -18,9 +18,10 @@ assert.equal(initial.data.sessions[0].isOrchestrator,true);
 const original = initial.data.projects[0].activeOrchestratorSessionId;
 assert.equal(await page.evaluate(() => [...document.querySelectorAll('[aria-label="Workspaces"] button')].some(b => b.textContent.includes("UI test repository"))),false);
 await page.evaluate(() => window.__harborFixture.addProjectWorker("Billing investigator"));
-await page.waitForSelector('loc=css:[aria-label="Projects"] button:has-text("Billing investigator")');
+await page.waitForSelector('loc=role:button[name="Open Billing investigator conversation"]');
+assert.equal(await page.evaluate(() => document.querySelector('[aria-label="Projects"]').textContent.includes("Billing investigator")),false);
 assert.equal(await page.evaluate(() => [...document.querySelectorAll('[role="tab"]')].some(b => b.textContent.includes("Billing investigator"))),false);
-await page.click('loc=css:[aria-label="Projects"] button:has-text("Billing investigator")');
+await page.click('loc=role:button[name="Open Billing investigator conversation"]');
 await page.waitForSelector('text="Saved project worker findings"');
 assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("harbor.last-view")).session),"sidebar-worker");
 

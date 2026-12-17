@@ -1362,21 +1362,28 @@ it("nests running subagents under pinned and workspace chats until each one fini
   expect(screen.getByTestId("selected-worker").textContent).toBe("two");
 });
 
-it("opens a running project agent in its own chat and the project in its parent chat", async () => {
-  const root={...session,id:"project-chat",title:"Project orchestrator",isOrchestrator:true,projectId:"repo",workspaceId:"workspace"};
-  const child={...session,id:"worker-a",title:"Billing implementation",parentSessionId:root.id,isOrchestrator:false,projectId:"repo",workspaceId:"workspace",status:"working"};
-  mocks.initialSessions=[root,child,{...session,id:"ordinary",title:"Ordinary workspace chat",workspaceId:"workspace"}];mocks.projectActiveId=root.id;mocks.call.mockResolvedValue(root);
+it.each(["idle", "working"])("hides a %s project agent and its running subagents throughout the sidebar", async (status) => {
+  const root = { ...session, id: "lead", title: "Project orchestrator", isOrchestrator: true, projectId: "repo" };
+  const agent = { ...session, id: "agent", title: "API work", parentSessionId: root.id, projectId: "repo", status };
+  const ordinary = { ...session, id: "ordinary", title: "Ordinary workspace chat" };
+  mocks.initialSessions = [ordinary, root, agent];
+  mocks.projectActiveId = root.id;
+  mocks.call.mockResolvedValue(root);
+  localStorage.setItem(PINNED_CHATS_KEY, JSON.stringify([ordinary.id, agent.id]));
+  mocks.activeSubagents = {
+    [agent.id]: [{ sessionId: "native", parentId: "wire", title: "Check headers", status: "running", description: null }],
+  };
   render(<App />);
-  const projects=within(screen.getByRole("region",{name:"Projects"}));const workspaces=within(screen.getByRole("region",{name:"Workspaces"}));
-  expect(workspaces.queryByRole("button",{name:child.title})).toBeNull();
-  expect(workspaces.queryByRole("button",{name:root.title})).toBeNull();
-  expect(projects.getByRole("button", { name: "Harbor" }).getAttribute("aria-busy")).toBeNull();
-  const agents = within(projects.getByRole("list", { name: "Agents in Harbor" }));
-  fireEvent.click(agents.getByRole("button", { name: /Billing implementation/ }));
-  expect(screen.getByLabelText("Active chat").textContent).toBe(child.title);
-  expect(workspaces.getByRole("button",{name:"Ordinary workspace chat"})).toBeTruthy();
-  fireEvent.click(projects.getByRole("button",{name:"Harbor"}));
-  await waitFor(()=>expect(screen.getByLabelText("Active chat").textContent).toBe(root.title));
+  for (const name of ["Projects", "Pinned", "Workspaces"]) {
+    const section = within(screen.getByRole("region", { name }));
+    expect(section.queryByRole("button", { name: /API work|Check headers|Project orchestrator/ })).toBeNull();
+  }
+  const projects = within(screen.getByRole("region", { name: "Projects" }));
+  const project = projects.getByRole("button", { name: "Harbor" });
+  expect(project.getAttribute("aria-busy")).toBeNull();
+  expect(projects.queryByRole("list", { name: "Agents in Harbor" })).toBeNull();
+  fireEvent.click(project);
+  await waitFor(() => expect(screen.getByLabelText("Active chat").textContent).toBe(root.title));
   expect(screen.queryByTestId("selected-worker")).toBeNull();
 });
 
@@ -1394,7 +1401,7 @@ it("keeps previous orchestrators in project history instead of rendering them as
   expect(mocks.call).not.toHaveBeenCalledWith("start_project", expect.anything());
 });
 
-it("shows only actual agents beneath the active project after starting fresh", () => {
+it("shows only the active project row after starting fresh", () => {
   const current = { ...session, id: "current-root", title: "Harbor", isOrchestrator: true, projectId: "repo", workspaceId: "workspace" };
   const previous = { ...current, id: "previous-root" };
   const child = { ...current, id: "actual-agent", title: "Implementation", isOrchestrator: false, parentSessionId: current.id };

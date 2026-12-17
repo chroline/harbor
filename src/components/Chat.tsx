@@ -182,6 +182,7 @@ export function Chat({
   onProcessOpened,
   selectedWorker,
   chatSelectionVersion = 0,
+  onOpenProjectAgent,
   onConversationChange,
   starting,
   warmChatSwitch = false,
@@ -192,6 +193,7 @@ export function Chat({
   warmChatSwitch?: boolean;
   selectedWorker?: string | null;
   chatSelectionVersion?: number;
+  onOpenProjectAgent?: (id: string) => void;
   onConversationChange?: (child: string | null) => void;
   tabsTarget?: HTMLDivElement | null;
   /** Top-bar strip aligned with this chat's sidebar. Section tabs render here. */
@@ -612,12 +614,12 @@ export function Chat({
     if (seenPullRequest.current === false && hasPullRequest) openSidebar("pull_request");
     seenPullRequest.current = hasPullRequest;
   }, [pullSnapshot, session.id]);
-  const childSessions = session.isOrchestrator ? data.sessions ?? [] : [];
+  const childSessions = session.isOrchestrator
+    ? (data.sessions ?? []).filter((item) => item.parentSessionId === session.id && !item.archived)
+    : [];
   const agentKey = [
     ...Object.keys(transcript.children),
-    ...childSessions
-      .filter((item) => item.parentSessionId === session.id && !item.archived)
-      .map((item) => item.id),
+    ...childSessions.map((item) => item.id),
   ]
     .sort()
     .join("\0");
@@ -976,7 +978,7 @@ export function Chat({
     if (standaloneTab || activeProcess || !terminals.loaded || !historyLoaded) return;
     const known = (id: string) =>
       !!transcript.children[id] ||
-      childSessions.some((item) => item.id === id && !item.archived);
+      childSessions.some((item) => item.id === id);
     if (child && !known(child)) {
       setChild(null);
       setWorkerTabs((tabs) => tabs.filter((id) => id !== child));
@@ -1026,7 +1028,7 @@ export function Chat({
   );
   const openedWorkerTabs = workerTabs.flatMap((id) => {
     const workerRecord = transcript.children[id];
-    const sessionChild = childSessions.find((item) => item.id === id && !item.archived);
+    const sessionChild = childSessions.find((item) => item.id === id);
     if (historyLoaded && !workerRecord && !sessionChild) return [];
     return [{
       id: `worker:${id}`,
@@ -1333,6 +1335,10 @@ export function Chat({
     }
   };
   openWorkerTabRef.current = (id: string) => {
+    if (onOpenProjectAgent && childSessions.some((item) => item.id === id)) {
+      onOpenProjectAgent(id);
+      return;
+    }
     setWorkerTabs((tabs) => (tabs.includes(id) ? tabs : [...tabs, id]));
     const leavingTerminal = nativeTerminal || session.mode === "terminal";
     terminals.setActive(null);
@@ -1345,12 +1351,7 @@ export function Chat({
   const agents: SubagentRecord[] = [
     ...Object.values(transcript.children),
     ...childSessions
-      .filter(
-        (item) =>
-          item.parentSessionId === session.id &&
-          !item.archived &&
-          !transcript.children[item.id],
-      )
+      .filter((item) => !transcript.children[item.id])
       .map(
         (item): SubagentRecord => ({
           sessionId: item.id,

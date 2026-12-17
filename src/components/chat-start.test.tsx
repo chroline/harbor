@@ -17,6 +17,7 @@ import { setDraftFiles } from "../lib/attachments";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 
 const mock = vi.hoisted(() => ({
+  sessions: [] as SessionRecord[],
   children: {} as ReturnType<typeof emptyTranscript>["children"],
   requests: [] as ReturnType<typeof emptyTranscript>["requests"],
   messages: [] as ReturnType<typeof emptyTranscript>["messages"],
@@ -63,7 +64,7 @@ vi.mock("./ModelMenu", () => ({
 }));
 vi.mock("../lib/store", () => ({
   useStore: () => ({
-    data: { providers: [{ id: "codex", name: "Codex" }], projects: [] },
+    data: { providers: [{ id: "codex", name: "Codex" }], projects: [], sessions: mock.sessions },
     transcripts: {
       chat: {
         ...emptyTranscript(),
@@ -114,6 +115,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   setDraftFiles("chat:root", []);
+  mock.sessions = [];
   mock.children = {};
   mock.messages = [];
   mock.requests = [];
@@ -451,6 +453,18 @@ it.each(["codex", "claude", "grok", "opencode"])(
     ).toBe("parent draft");
   },
 );
+it("opens a project agent's own chat from the Agents panel", async () => {
+  const onOpenProjectAgent = vi.fn();
+  const onConversationChange = vi.fn();
+  const props = { session: { ...session, isOrchestrator: true }, onOpenProjectAgent, onConversationChange };
+  const { rerender } = render(<Chat {...props} />);
+  mock.sessions = [{ ...session, id: "agent", title: "Research", parentSessionId: session.id }];
+  rerender(<Chat {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Research conversation" }));
+  expect(onOpenProjectAgent).toHaveBeenCalledWith("agent");
+  expect(onConversationChange).not.toHaveBeenCalled();
+});
+
 it("lists arriving workers and opens a tab when one is clicked", async () => {
   const tabsTarget = document.createElement("div");
   tabsTarget.className = "test-chat-actions";
