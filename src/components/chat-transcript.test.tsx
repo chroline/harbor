@@ -109,6 +109,16 @@ it("aligns user turns to the end and assistant turns to the start", () => {
   ).toBe("start");
 });
 
+it("leaves an idle chat empty when there are no messages or requests", () => {
+  const { container } = render(
+    <ChatTranscript entries={[]} renderTool={renderTool}>
+      {false}
+      {[]}
+    </ChatTranscript>,
+  );
+  expect(container.querySelector(".chat-transcript")?.childElementCount).toBe(0);
+});
+
 it("keeps the project greeting and activity in the same column as later replies", () => {
   const view = render(
     <ChatTranscript entries={[]} working renderTool={renderTool} />,

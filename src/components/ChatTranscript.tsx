@@ -1,6 +1,6 @@
 import { WakeupTool } from "./WakeupTool";
 import { findAdapter } from "@/adapters";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Children, Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Clock } from "@/lib/icons";
 import { Message, MessageContent } from "./ui/message";
 import { Bubble, BubbleContent } from "./ui/bubble";
@@ -606,7 +606,8 @@ export function ChatTranscript({
   // A project can start with a working indicator, tools or a greeting.
   // Give these the same response column without a sticky prompt.
   const first = groups[0];
-  if (first?.type !== "message" || first.entry.message.role !== "user") {
+  const startsWithPrompt = first?.type === "message" && first.entry.message.role === "user";
+  if (!startsWithPrompt && (first || working || Children.toArray(children).length)) {
     turns.push({ id: "leading-activity", rows: [] });
   }
   groups.forEach((group, index) => {
