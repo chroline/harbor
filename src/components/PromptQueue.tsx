@@ -14,12 +14,10 @@ import {
   useReducedMotion,
 } from "framer-motion";
 import {
-  ArrowDown,
-  ArrowUp,
   CornerDownRight,
-  Ellipsis,
   GripVertical,
   ListEnd,
+  Network,
   Paperclip,
   Pencil,
   Trash2,
@@ -29,8 +27,6 @@ import type { QueueSnapshot } from "../lib/bindings/QueueSnapshot";
 import { spring } from "../lib/springs";
 import { moveToSlot, slotAtPosition } from "../lib/reorder-slots";
 import { Button } from "./ui/button";
-import { DropdownContent, DropdownMenu, DropdownTrigger } from "./ui/dropdown";
-import { MenuItem } from "./ui/menu-item";
 import "./prompt-queue.css";
 
 interface QueueActions {
@@ -105,8 +101,6 @@ function PromptQueueRow({
   showMove,
   canMove,
   isDragged,
-  moveUp,
-  moveDown,
   onGrab,
   reduceMotion,
 }: QueueActions & {
@@ -115,17 +109,15 @@ function PromptQueueRow({
   showMove: boolean;
   canMove: boolean;
   isDragged: boolean;
-  moveUp?: () => void;
-  moveDown?: () => void;
   onGrab?: (event: ReactPointerEvent<HTMLSpanElement>) => void;
   reduceMotion: boolean | null;
 }) {
   const isPresent = useIsPresent();
-  const label = item.text
-    ? item.text.trim().split(/\r?\n/, 1)[0]
-    : "Attached files";
+  const text = item.text.trim().split(/\r?\n/, 1)[0];
+  const firstAttachment = item.attachments[0];
+  const extraAttachments = item.attachments.length - 1;
+  const label = text || item.attachments.join(", ") || "Attached files";
   const edit = item.senderTitle ? undefined : onEdit;
-  const attachments = item.attachments.join(", ");
 
   return (
     <motion.li
@@ -153,18 +145,39 @@ function PromptQueueRow({
       </span>
       <div className="prompt-queue-copy">
         {item.senderTitle && (
-          <span className="prompt-queue-meta" title={item.senderTitle}>
-            {item.senderTitle}
+          <span
+            className="prompt-queue-sender"
+            title={item.senderTitle}
+            role="img"
+            aria-label={`From ${item.senderTitle}`}
+          >
+            <Network size={14} aria-hidden="true" />
           </span>
         )}
-        <span className="prompt-queue-text" title={item.text || label}>
-          {label}
-        </span>
-        {attachments && (
-          <span className="prompt-queue-attachments prompt-queue-meta">
-            <Paperclip size={12} aria-hidden="true" />
-            <span title={attachments}>{attachments}</span>
+        {text && (
+          <span className="prompt-queue-text" title={item.text}>
+            {text}
           </span>
+        )}
+        {firstAttachment && (
+          <span className="prompt-queue-attachments">
+            <span className="prompt-queue-attachment" title={firstAttachment}>
+              <Paperclip size={11} aria-hidden="true" />
+              <span>{firstAttachment}</span>
+            </span>
+            {extraAttachments > 0 && (
+              <span
+                className="prompt-queue-attachment prompt-queue-attachment-count"
+                title={item.attachments.slice(1).join("\n")}
+                aria-label={`${extraAttachments} more attached ${extraAttachments === 1 ? "file" : "files"}: ${item.attachments.slice(1).join(", ")}`}
+              >
+                +{extraAttachments}
+              </span>
+            )}
+          </span>
+        )}
+        {!text && !firstAttachment && (
+          <span className="prompt-queue-text">{label}</span>
         )}
       </div>
       {item.editing ? (
@@ -185,6 +198,18 @@ function PromptQueueRow({
               Steer
             </Button>
           )}
+          {edit && (
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              disabled={editing}
+              title="Edit queued message"
+              aria-label={`Edit queued message: ${label}`}
+              onClick={() => edit(item.id)}
+            >
+              <Pencil size={14} aria-hidden="true" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon-compact"
@@ -195,50 +220,6 @@ function PromptQueueRow({
           >
             <Trash2 size={14} aria-hidden="true" />
           </Button>
-          {(edit || showMove) && (
-            <DropdownMenu size="compact">
-              <DropdownTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-compact"
-                    aria-label={`More actions for queued message: ${label}`}
-                  >
-                    <Ellipsis size={16} aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <DropdownContent align="end" side="top" className="w-36">
-                {edit && (
-                  <MenuItem
-                    index={0}
-                    icon={Pencil}
-                    label="Edit"
-                    disabled={editing}
-                    onSelect={() => edit(item.id)}
-                  />
-                )}
-                {showMove && (
-                  <>
-                    <MenuItem
-                      index={1}
-                      icon={ArrowUp}
-                      label="Move up"
-                      disabled={!moveUp}
-                      onSelect={moveUp}
-                    />
-                    <MenuItem
-                      index={2}
-                      icon={ArrowDown}
-                      label="Move down"
-                      disabled={!moveDown}
-                      onSelect={moveDown}
-                    />
-                  </>
-                )}
-              </DropdownContent>
-            </DropdownMenu>
-          )}
         </div>
       )}
     </motion.li>
@@ -428,7 +409,7 @@ export function PromptQueue({
             onLostPointerCapture={finishDrag}
           >
             <AnimatePresence initial={false} mode="popLayout">
-              {order.map((id, index) => (
+              {order.map((id) => (
                 <PromptQueueRow
                   key={id}
                   item={items.get(id)!}
@@ -437,16 +418,6 @@ export function PromptQueue({
                   canMove={canMove}
                   isDragged={id === draggedId}
                   reduceMotion={reduceMotion}
-                  moveUp={
-                    canMove && !dragging && index > 0
-                      ? () => void move(id, order[index - 1], false)
-                      : undefined
-                  }
-                  moveDown={
-                    canMove && !dragging && index + 1 < order.length
-                      ? () => void move(id, order[index + 1], true)
-                      : undefined
-                  }
                   onGrab={canMove ? (event) => startDrag(id, event) : undefined}
                 />
               ))}
