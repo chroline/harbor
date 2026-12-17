@@ -3,6 +3,7 @@ import { fillEditor } from "./test/editor";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -841,6 +842,21 @@ it("keeps startup navigation when the same project is clicked twice", async () =
   finish({ ...session, isOrchestrator: true, projectId: "repo", title: "Harbor" });
   await screen.findByLabelText("Active chat");
   expect(mocks.call.mock.calls.filter(([command]) => command === "start_project")).toHaveLength(1);
+});
+
+it("lets the current chat cancel navigation to a starting project", async () => {
+  mocks.initialSessions = [session];
+  let finish!: (session: SessionRecord) => void;
+  mocks.call.mockImplementation((command) => command === "start_project" ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve(null));
+  render(<App />);
+  const openChat = () => fireEvent.click(screen.getByRole("button", { name: session.title }));
+  openChat();
+  fireEvent.click(within(screen.getByRole("region", { name: "Projects" })).getByRole("button", { name: "Harbor" }));
+  await screen.findAllByText(/Starting Harbor/);
+  openChat();
+  expect(screen.getByLabelText("Active chat").textContent).toBe(session.title);
+  await act(async () => finish({ ...session, id: "project-chat", isOrchestrator: true, projectId: "repo", title: "Harbor" }));
+  expect(screen.getByLabelText("Active chat").textContent).toBe(session.title);
 });
 
 it("surfaces startup errors without leaving a blocked project composer", async () => {

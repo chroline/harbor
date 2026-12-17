@@ -424,15 +424,15 @@ export default function App() {
   const [taskView, setTaskView] = useState<TaskView>();
   const go = (next: View, tasks?: TaskView) => {
     setSearch(false);
-    if (typeof next === "object" && viewKey(next) === viewKey(view)) return;
     navigationGeneration.current++;
+    setStartingProject(null);
+    if (typeof next === "object" && viewKey(next) === viewKey(view)) return;
     changePage(next, () => {
       setTaskView(tasks);
       if (typeof next === "object")
         setChatSelectionVersion((version) => version + 1);
       setHistory((current) => visit(current, next));
     });
-    setStartingProject(null);
   };
   const newTask = () => {
     go("home");
