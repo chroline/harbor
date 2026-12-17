@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ToolCard } from "./Chat";
-import type { Tool } from "../lib/protocol";
+import { emptyTranscript, reduceEvent, type Tool } from "../lib/protocol";
 
 vi.mock("./NativeTerminal", () => ({ NativeTerminal: () => null }));
 vi.mock("./Review", () => ({ Review: () => null }));
@@ -628,6 +628,114 @@ it("renders Antigravity new write_file diffs as additions without missing-previo
     />,
   );
   expect(screen.getByText("2 added, 0 removed")).toBeTruthy();
+  expect(container.textContent).not.toContain("Previous contents unavailable");
+  expect(container.querySelector("code.language-json")).toBeNull();
+});
+
+it("renders large Antigravity edit_file diffs after reducing ACP events", () => {
+  const filler = Array.from(
+    { length: 600 },
+    (_, i) => `const line_${i} = "${"x".repeat(40)}";`,
+  ).join("\n");
+  const path = "/repo/src/lib/protocol.ts";
+  let transcript = reduceEvent(emptyTranscript(), {
+    sequence: 1,
+    sessionId: "chat",
+    timestamp: 1,
+    kind: "session/update",
+    payload: {
+      sessionId: "root",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "large-edit",
+        name: "edit_file",
+        kind: "edit",
+        title: "File ../../../repo/src/lib/protocol.ts",
+        status: "in_progress",
+        locations: [{ path }],
+        rawInput: {
+          Path: path,
+          Target: "const oldValue = 1;",
+          Replacement: "const newValue = 2;\nconst extraValue = 3;",
+        },
+      },
+    },
+  });
+  transcript = reduceEvent(transcript, {
+    sequence: 2,
+    sessionId: "chat",
+    timestamp: 2,
+    kind: "session/update",
+    payload: {
+      sessionId: "root",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "large-edit",
+        status: "completed",
+        content: [
+          {
+            type: "diff",
+            path,
+            oldText: `${filler}\nconst oldValue = 1;\n`,
+            newText: `${filler}\nconst newValue = 2;\nconst extraValue = 3;\n`,
+          },
+        ],
+        rawOutput: {},
+      },
+    },
+  });
+  const { container } = render(
+    <ToolCard detailsOnly tool={transcript.tools["root:large-edit"]} />,
+  );
+  expect(screen.getByText("2 added, 1 removed")).toBeTruthy();
+  expect(container.textContent).not.toContain("Output was truncated");
+  expect(container.querySelector("code.language-json")).toBeNull();
+});
+
+it("renders large Antigravity write_file diffs even when rawInput exceeds the display limit", () => {
+  const body = Array.from(
+    { length: 800 },
+    (_, i) => `export const value_${i} = "${"z".repeat(40)}";`,
+  ).join("\n") + "\n";
+  const path = "/repo/src/lib/generated.ts";
+  let transcript = reduceEvent(emptyTranscript(), {
+    sequence: 1,
+    sessionId: "chat",
+    timestamp: 1,
+    kind: "session/update",
+    payload: {
+      sessionId: "root",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "large-write",
+        name: "write_file",
+        kind: "edit",
+        title: "File ../../../repo/src/lib/generated.ts",
+        status: "in_progress",
+        rawInput: { Path: path, Content: body },
+      },
+    },
+  });
+  transcript = reduceEvent(transcript, {
+    sequence: 2,
+    sessionId: "chat",
+    timestamp: 2,
+    kind: "session/update",
+    payload: {
+      sessionId: "root",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "large-write",
+        status: "completed",
+        content: [{ type: "diff", path, newText: body }],
+        rawOutput: {},
+      },
+    },
+  });
+  const written = transcript.tools["root:large-write"];
+  const { container } = render(<ToolCard detailsOnly tool={written} />);
+  expect(screen.getByText("800 added, 0 removed")).toBeTruthy();
+  expect(container.textContent).not.toContain("Output was truncated");
   expect(container.textContent).not.toContain("Previous contents unavailable");
   expect(container.querySelector("code.language-json")).toBeNull();
 });
