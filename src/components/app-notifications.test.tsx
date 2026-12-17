@@ -23,6 +23,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   act(() => toast.dismiss());
+  if (vi.isFakeTimers()) vi.runOnlyPendingTimers();
   vi.useRealTimers();
 });
 const session = (status: string, id = "task") =>
@@ -41,6 +42,33 @@ const base = {
 };
 const cards = () =>
   document.querySelectorAll(".ui-tsc__toast:not([data-removing])");
+
+it("uses the notification type when the title is missing or blank", () => {
+  vi.useFakeTimers();
+  render(<Toaster visibleToasts={6} />);
+  act(() => {
+    toast({ description: "New message" });
+    toast.info();
+    toast.success(null);
+    toast.warning("   ", { description: "Review the changes" });
+    toast.error("");
+    toast.loading(undefined);
+  });
+  const titles = Array.from(cards(), (card) => [
+    card.getAttribute("data-type"),
+    card.querySelector(".ui-tsc__title")?.textContent,
+  ]);
+  expect(Object.fromEntries(titles)).toEqual({
+    default: "Notification",
+    info: "Info",
+    success: "Success",
+    warning: "Warning",
+    error: "Error",
+    loading: "Loading",
+  });
+  expect(document.querySelector('[data-type="default"] .ui-tsc__desc')?.textContent)
+    .toBe("New message");
+});
 
 it("updates the application error in one card and clears it on dismissal", () => {
   const dismiss = vi.fn();
