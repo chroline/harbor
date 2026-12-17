@@ -8,7 +8,7 @@ Children are ordinary Harbor sessions, linked to the orchestrator by nullable `p
 
 The navigation sidebar shows the project itself. Project agents and their native subagents stay out of Projects, Pinned, and Workspaces even while running. Each project agent starts in the project workspace. Worktrees are created only through existing explicit controls.
 
-Open **Tasks** in the project’s right sidebar to see the current conversation’s assignments, agent plans and open pull requests. **Needs you**, **Working now** and **Recently finished** use the same indicators as the home screen. Select an assignment to open its chat alongside the list. The current assignment is highlighted. Select **Plan** to see its steps. Search also finds plan steps and PR numbers. The pull request filter shows open PRs on the branches used by these conversations. Agents sharing a branch share one PR entry.
+Open **Tasks** in the project’s right sidebar to see the current conversation’s assignments, agent plans and open pull requests. Tasks group into **Needs you**, **Working**, **Open pull requests**, **Finished** and **Stopped**. Select an assignment to open its chat alongside the list. The current assignment is highlighted. Select a task’s **Plan** bar to see its steps. Search also finds plan steps and PR numbers. Filter by **Active** or **PRs** to focus the list; agents sharing a branch share one PR entry.
 
 ## Tools and delivery
 

@@ -38,6 +38,7 @@ afterEach(() => {
   mock.pullRequests = {};
   vi.clearAllMocks();
 });
+
 const session = (id: string, status: string) =>
   ({
     id,
@@ -45,24 +46,29 @@ const session = (id: string, status: string) =>
     providerId: "codex",
     status,
     updatedAt: Date.now(),
+    lastActivityAt: Date.now(),
     isOrchestrator: id === "root",
   }) as SessionRecord;
+
 const event = (
   sequence: number,
   kind: string,
   payload: SessionEvent["payload"],
+  sessionId = "Build",
 ): SessionEvent => ({
-  sessionId: "Build",
+  sessionId,
   sequence,
   kind,
   payload,
   timestamp: Date.now(),
 });
+
 const props = {
   onOpen: vi.fn(),
   onWorkerOpen: vi.fn(),
   workers: [],
 };
+
 const click = (name: string) =>
   fireEvent.click(screen.getByRole("button", { name }));
 
@@ -110,7 +116,7 @@ it("shows current plans, including changes arriving while saved work is loading"
   expect(screen.getByText("New assignment")).toBeTruthy();
 });
 
-it("uses dashboard groups, opens provider workers, and searches canceled work", async () => {
+it("uses task groups, opens provider workers, and searches stopped work", async () => {
   mock.call.mockImplementation(async (_, { sessionId }) =>
     sessionId === "Build"
       ? [event(4, "turn_complete", { stopReason: "cancelled" })]
@@ -122,6 +128,7 @@ it("uses dashboard groups, opens provider workers, and searches canceled work", 
       sessions={[
         session("root", "idle"),
         session("Build", "disconnected"),
+        session("Paused", "disconnected"),
         session("Question", "needs_input"),
         session("Ship", "completed"),
       ]}
@@ -137,14 +144,15 @@ it("uses dashboard groups, opens provider workers, and searches canceled work", 
       ]}
     />,
   );
-  await screen.findByText("Canceled");
+  await screen.findByText("Stopped");
   expect(
     screen
       .getByRole("button", { name: "Open Question conversation" })
       .getAttribute("aria-description"),
   ).toBe("needs input");
-  expect(screen.getByText("Working now")).toBeTruthy();
-  expect(screen.getByText("Recently finished")).toBeTruthy();
+  expect(screen.getByText("Working")).toBeTruthy();
+  expect(screen.getByText("Finished")).toBeTruthy();
+  expect(screen.queryByText("Paused")).toBeNull();
   expect(screen.queryByText("root")).toBeNull();
   click("Open Review conversation");
   expect(props.onWorkerOpen).toHaveBeenCalledWith("worker");
@@ -154,6 +162,19 @@ it("uses dashboard groups, opens provider workers, and searches canceled work", 
   });
   expect(screen.getByText("Build")).toBeTruthy();
   expect(screen.queryByText("Question")).toBeNull();
+});
+
+it("shows finished tasks open by default when no active tasks are running", async () => {
+  mock.call.mockResolvedValue([]);
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[session("root", "idle"), session("Ship", "completed")]}
+    />,
+  );
+  expect(
+    await screen.findByRole("button", { name: "Open Ship conversation" }),
+  ).toBeTruthy();
 });
 
 it("links a unique PR, lists a shared one once, and removes closed PRs", async () => {
@@ -252,7 +273,7 @@ it("keeps live updates through a failed read and a later retry", async () => {
   expect(screen.getByText("Make a build")).toBeTruthy();
 });
 
-it("restores the selected task, expanded plan and filters when opening a sibling", async () => {
+it("restores the selected task, expanded plan and active filter when opening a sibling", async () => {
   mock.call.mockResolvedValue([
     event(1, "session/update", {
       update: {
@@ -263,14 +284,14 @@ it("restores the selected task, expanded plan and filters when opening a sibling
   ]);
   const sessions = [
     { ...session("Build", "working"), parentSessionId: "root" },
-    session("Other", "working"),
+    session("Other", "completed"),
   ];
   const view = render(<ProjectTasks {...props} sessions={sessions} />);
   await screen.findByRole("button", {
     name: "Plan for Build, 0 of 1 complete",
   });
   click("Plan for Build, 0 of 1 complete");
-  click("Compact list");
+  click("Active 1");
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "Build" },
   });
@@ -293,35 +314,236 @@ it("restores the selected task, expanded plan and filters when opening a sibling
       .getAttribute("aria-current"),
   ).toBe("true");
   expect(
-    screen
-      .getByRole("button", { name: "Compact list" })
-      .getAttribute("aria-pressed"),
+    screen.getByRole("button", { name: "Active 1" }).getAttribute("aria-pressed"),
   ).toBe("true");
   expect(screen.queryByText("Other")).toBeNull();
   fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
-  expect(screen.getByText("Other")).toBeTruthy();
+  expect(screen.queryByText("Other")).toBeNull();
+  click("All 2");
+  expect(screen.getByText("Finished")).toBeTruthy();
   expect(screen.getByText("Compile")).toBeTruthy();
 });
 
-it("shows a failed PR lookup separately from an empty filter", async () => {
-  mock.call.mockResolvedValue([]);
+it("ignores native subagent plans and tool calls identified by sessionId", async () => {
+  mock.call.mockResolvedValue([
+    event(1, "agent_message", { text: "Parent task" }),
+    event(2, "session/update", {
+      sessionId: "wire-build",
+      update: {
+        sessionUpdate: "plan",
+        entries: [{ content: "Parent step", status: "in_progress" }],
+      },
+    }),
+  ]);
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[
+        { ...session("Build", "working"), acpSessionId: "wire-build" },
+      ]}
+    />,
+  );
+  expect(await screen.findByText("Parent step")).toBeTruthy();
+  act(() => {
+    mock.listener!({
+      payload: event(3, "session/update", {
+        sessionId: "worker-1",
+        update: {
+          sessionUpdate: "plan",
+          entries: [{ content: "Subagent step", status: "in_progress" }],
+        },
+      }),
+    });
+    mock.listener!({
+      payload: event(4, "session/update", {
+        sessionId: "worker-1:generation:2",
+        update: { sessionUpdate: "tool_call", title: "Subagent tool" },
+      }),
+    });
+  });
+  expect(screen.getByText("Parent step")).toBeTruthy();
+  expect(screen.queryByText("Subagent step")).toBeNull();
+  expect(screen.queryByText("Subagent tool")).toBeNull();
+});
+
+it("loads missing pull requests for sibling git sessions", async () => {
+  const siblingPr = {
+    sessionId: "Sibling",
+    repository: "example/demo",
+    branch: "feat",
+    pullRequest: null,
+    linearIssues: [],
+    error: null,
+  } as PullRequestSnapshot;
   mock.pullRequests.Build = {
     sessionId: "Build",
-    error: "Check GitHub",
+    repository: "example/demo",
+    branch: "main",
     pullRequest: null,
-  } as PullRequestSnapshot;
-  render(<ProjectTasks {...props} sessions={[session("Build", "working")]} />);
-  await waitFor(() => expect(mock.call).toHaveBeenCalledOnce());
-  click("Only open pull requests");
-  expect(screen.queryByText("No open pull requests")).toBeNull();
-  expect(screen.getByText("Couldn’t check all pull requests")).toBeTruthy();
-  const refreshed = { ...mock.pullRequests.Build, error: null };
-  mock.call.mockResolvedValueOnce(refreshed);
-  click("Retry");
-  await waitFor(() =>
-    expect(mock.rememberPullRequest).toHaveBeenCalledWith(refreshed),
+    linearIssues: [],
+    error: null,
+  };
+  mock.call.mockImplementation(async (cmd, args) =>
+    cmd === "pull_request_for_session" && args.sessionId === "Sibling"
+      ? siblingPr
+      : [],
   );
-  expect(mock.call).toHaveBeenLastCalledWith("pull_request_for_session", {
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[
+        { ...session("Build", "working"), isGit: true },
+        { ...session("Sibling", "working"), isGit: true },
+        { ...session("Notes", "idle"), isGit: false },
+      ]}
+    />,
+  );
+  await waitFor(() =>
+    expect(mock.rememberPullRequest).toHaveBeenCalledWith(siblingPr),
+  );
+  expect(mock.call).toHaveBeenCalledWith("pull_request_for_session", {
+    sessionId: "Sibling",
+  });
+  expect(mock.call).not.toHaveBeenCalledWith("pull_request_for_session", {
     sessionId: "Build",
   });
+  expect(mock.call).not.toHaveBeenCalledWith("pull_request_for_session", {
+    sessionId: "Notes",
+  });
+});
+
+it("retries all failed pull request lookups and handles combined task failures", async () => {
+  mock.call.mockRejectedValueOnce(new Error("db busy")).mockResolvedValue([]);
+  mock.pullRequests.First = {
+    sessionId: "First",
+    error: "Auth failed",
+    pullRequest: null,
+  } as PullRequestSnapshot;
+  mock.pullRequests.Second = {
+    sessionId: "Second",
+    error: "Network error",
+    pullRequest: null,
+  } as PullRequestSnapshot;
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[session("First", "working"), session("Second", "working")]}
+    />,
+  );
+  await screen.findByRole("alert");
+  click("Only open pull requests");
+  expect(
+    screen.getByText("Couldn’t load all task details or pull requests"),
+  ).toBeTruthy();
+  const recovered = { ...mock.pullRequests.Second, error: null };
+  mock.call.mockImplementation(async (cmd, args) => {
+    if (cmd === "pull_request_for_session") {
+      return args.sessionId === "First" ? mock.pullRequests.First : recovered;
+    }
+    return [];
+  });
+  click("Retry");
+  await waitFor(() =>
+    expect(mock.rememberPullRequest).toHaveBeenCalledWith(recovered),
+  );
+  expect(mock.call).toHaveBeenCalledWith("pull_request_for_session", {
+    sessionId: "First",
+  });
+  expect(mock.call).toHaveBeenCalledWith("pull_request_for_session", {
+    sessionId: "Second",
+  });
+});
+
+it("ignores live subagent updates even when acpSessionId is not set yet", async () => {
+  mock.call.mockResolvedValue([
+    event(1, "agent_message", { text: "Parent task" }),
+  ]);
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[{ ...session("Build", "working"), acpSessionId: null }]}
+      workers={[
+        {
+          sessionId: "worker-1",
+          parentId: "Build",
+          description: null,
+          title: "Reviewer",
+          state: { type: "running" },
+          capabilities: {},
+        },
+      ]}
+    />,
+  );
+  expect(await screen.findByText("Parent task")).toBeTruthy();
+  act(() => {
+    mock.listener!({
+      payload: event(2, "session/update", {
+        update: { sessionUpdate: "subagent_update", sessionId: "worker-2" },
+      }),
+    });
+    mock.listener!({
+      payload: event(3, "session/update", {
+        sessionId: "worker-1",
+        update: {
+          sessionUpdate: "plan",
+          entries: [{ content: "Worker 1 step", status: "in_progress" }],
+        },
+      }),
+    });
+    mock.listener!({
+      payload: event(4, "session/update", {
+        sessionId: "worker-2",
+        update: { sessionUpdate: "tool_call", title: "Worker 2 tool" },
+      }),
+    });
+  });
+  expect(screen.queryByText("Worker 1 step")).toBeNull();
+  expect(screen.queryByText("Worker 2 tool")).toBeNull();
+});
+
+it("retains in-flight sibling pull request results when another sibling finishes first", async () => {
+  let resolveFirst!: (snap: PullRequestSnapshot) => void;
+  let resolveSecond!: (snap: PullRequestSnapshot) => void;
+  mock.call.mockImplementation((cmd, args) => {
+    if (cmd !== "pull_request_for_session") return Promise.resolve([]);
+    return new Promise<PullRequestSnapshot>((resolve) => {
+      if (args.sessionId === "First") resolveFirst = resolve;
+      else resolveSecond = resolve;
+    });
+  });
+  const sessions = [
+    { ...session("First", "working"), isGit: true },
+    { ...session("Second", "working"), isGit: true },
+  ];
+  const view = render(<ProjectTasks {...props} sessions={sessions} />);
+  await waitFor(() =>
+    expect(mock.call).toHaveBeenCalledWith("pull_request_for_session", {
+      sessionId: "Second",
+    }),
+  );
+  const firstSnap = {
+    sessionId: "First",
+    repository: "example/demo",
+    branch: "a",
+    pullRequest: null,
+    linearIssues: [],
+    error: null,
+  } as PullRequestSnapshot;
+  const secondSnap = {
+    sessionId: "Second",
+    repository: "example/demo",
+    branch: "b",
+    pullRequest: null,
+    linearIssues: [],
+    error: null,
+  } as PullRequestSnapshot;
+  await act(async () => {
+    resolveFirst(firstSnap);
+  });
+  mock.pullRequests.First = firstSnap;
+  view.rerender(<ProjectTasks {...props} sessions={sessions} />);
+  await act(async () => {
+    resolveSecond(secondSnap);
+  });
+  expect(mock.rememberPullRequest).toHaveBeenCalledWith(secondSnap);
 });

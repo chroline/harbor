@@ -5813,8 +5813,7 @@ html.desktop .home-page.light {
 .home-card-icon[data-tone="neutral"] {
   color: light-dark(#7c3aed, #a78bfa);
 }
-.home-card-header h2,
-.home-card-header .project-section-name {
+.home-card-header h2 {
   margin: 0;
   color: var(--foreground);
   font-size: 0.8125rem;

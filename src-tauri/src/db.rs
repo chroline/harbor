@@ -307,23 +307,56 @@ impl Database {
     pub fn project_task_events(&self, session: &str) -> Result<Vec<SessionEvent>, String> {
         let c = self.0.lock().map_err(|e| e.to_string())?;
         let mut query = c.prepare(
-            "WITH latest AS (
+            "WITH session_meta AS (
+                SELECT json_extract(data,'$.acpSessionId') AS wire
+                FROM records WHERE kind='session' AND id=?1
+            ), latest AS (
                 SELECT COALESCE(MAX(sequence), 0) AS start FROM events
-                WHERE session_id=?1 AND kind IN ('user_message','agent_message','project_start')
-            ), activity AS (
-                SELECT sequence, CASE WHEN kind='session/update'
-                    THEN json_extract(payload,'$.update.sessionUpdate') ELSE kind END AS event
-                FROM events WHERE session_id=?1 AND sequence >= (SELECT start FROM latest)
-                AND (kind IN ('user_message','agent_message','turn_complete') OR
-                    (kind='session/update' AND (instr(payload, '\"plan\"')>0 OR instr(payload, '\"tool_call\"')>0)))
+                WHERE session_id=?1
+                AND kind IN ('user_message','agent_message','project_start')
                 AND json_extract(payload,'$.childId') IS NULL
+            ), activity AS (
+                SELECT e.sequence, CASE WHEN e.kind='session/update'
+                    THEN json_extract(e.payload,'$.update.sessionUpdate') ELSE e.kind END AS event
+                FROM events AS e WHERE e.session_id=?1 AND e.sequence >= (SELECT start FROM latest)
+                AND (e.kind IN ('user_message','agent_message','turn_complete') OR
+                    (e.kind='session/update' AND (instr(e.payload, '\"plan\"')>0 OR instr(e.payload, '\"tool_call\"')>0)))
+                AND json_extract(e.payload,'$.childId') IS NULL
+                AND (e.kind != 'session/update'
+                    OR json_extract(e.payload,'$.sessionId') IS NULL
+                    OR (
+                        ((SELECT wire FROM session_meta) IS NULL
+                            OR json_extract(e.payload,'$.sessionId') = (SELECT wire FROM session_meta)
+                            OR json_extract(e.payload,'$.sessionId') = ?1)
+                        AND NOT EXISTS (
+                            SELECT 1 FROM records
+                            WHERE kind='subagent' AND (
+                                id = ?1 || ':' || json_extract(e.payload,'$.sessionId')
+                                OR (instr(json_extract(e.payload,'$.sessionId'), ':generation:') > 0
+                                    AND id = ?1 || ':' || substr(json_extract(e.payload,'$.sessionId'), 1, instr(json_extract(e.payload,'$.sessionId'), ':generation:') - 1))
+                            )
+                        )
+                        AND NOT EXISTS (
+                            SELECT 1 FROM events AS sub
+                            WHERE sub.session_id=?1 AND sub.kind='session/update'
+                            AND instr(sub.payload,'subagent_update')>0
+                            AND json_extract(sub.payload,'$.update.sessionUpdate')='subagent_update'
+                            AND (
+                                json_extract(sub.payload,'$.update.sessionId') = json_extract(e.payload,'$.sessionId')
+                                OR (instr(json_extract(e.payload,'$.sessionId'), ':generation:') > 0
+                                    AND json_extract(sub.payload,'$.update.sessionId') = substr(json_extract(e.payload,'$.sessionId'), 1, instr(json_extract(e.payload,'$.sessionId'), ':generation:') - 1))
+                            )
+                        )
+                    ))
             )
             SELECT sequence,kind,timestamp,CASE kind
                 WHEN 'turn_complete' THEN json_object('stopReason',json_extract(payload,'$.stopReason'))
-                WHEN 'session/update' THEN json_object('update',json_object(
-                    'sessionUpdate',json_extract(payload,'$.update.sessionUpdate'),
-                    'entries',json_extract(payload,'$.update.entries'),
-                    'title',substr(json_extract(payload,'$.update.title'),1,240)))
+                WHEN 'session/update' THEN json_object(
+                    'sessionId',json_extract(payload,'$.sessionId'),
+                    'update',json_object(
+                        'sessionUpdate',json_extract(payload,'$.update.sessionUpdate'),
+                        'entries',json_extract(payload,'$.update.entries'),
+                        'title',substr(json_extract(payload,'$.update.title'),1,240)))
                 ELSE json_object('text',substr(json_extract(payload,'$.text'),1,240)) END
             FROM events WHERE sequence IN (
                 SELECT MAX(sequence) FROM activity
@@ -623,6 +656,27 @@ mod workspace_tests {
         assert!(events[2].payload["update"].get("rawInput").is_none());
         db.event("chat", "turn_complete", json!({"stopReason":"cancelled"})).unwrap();
         assert_eq!(db.project_task_events("chat").unwrap()[3].payload["stopReason"], "cancelled");
+    }
+    #[test]
+    fn project_task_events_ignore_native_subagent_updates() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        db.put("session", "chat", &json!({"id":"chat","acpSessionId":"wire-chat"})).unwrap();
+        db.event("chat", "agent_message", json!({"text":"Build"})).unwrap();
+        db.event("chat", "session/update", json!({
+            "sessionId": "wire-chat",
+            "update": {"sessionUpdate": "plan", "entries": [{"content": "Parent step", "status": "in_progress"}]}
+        })).unwrap();
+        db.event("chat", "session/update", json!({
+            "sessionId": "worker-1",
+            "update": {"sessionUpdate": "plan", "entries": [{"content": "Subagent step", "status": "in_progress"}]}
+        })).unwrap();
+        db.event("chat", "session/update", json!({
+            "sessionId": "worker-1:generation:2",
+            "update": {"sessionUpdate": "tool_call", "title": "Subagent tool"}
+        })).unwrap();
+        let events = db.project_task_events("chat").unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].payload["update"]["entries"][0]["content"], "Parent step");
     }
     #[test]
     fn recent_events_returns_complete_newest_turns_with_worker_context() {

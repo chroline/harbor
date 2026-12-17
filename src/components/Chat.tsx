@@ -2109,6 +2109,7 @@ export function Chat({
               )}
               {activeSection === "agents" && project && (
                 <ProjectTasks
+                  projectName={contextProject?.name}
                   sessions={projectSessions}
                   workers={agents}
                   running={projectWorkers}
