@@ -492,6 +492,8 @@ mockIPC(
         s!.status = "idle";
         await changed(s!);
         return structuredClone(s);
+      case "get_project_task_events":
+        return events.filter(e => e.sessionId === args.sessionId);
       case "get_recent_events": {
         const all = events.filter((e) => e.sessionId === args.sessionId);
         const users = all.filter((e) => e.kind === "user_message");

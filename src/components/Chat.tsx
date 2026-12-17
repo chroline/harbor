@@ -90,6 +90,7 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import {
   CircleAlert,
+  CheckCheck,
   TerminalSquare,
   Check,
   RefreshCw,
@@ -110,6 +111,7 @@ import { Button } from "./ui/button";
 import { RichText, IconButton, ChatLink } from "./shared";
 import { Review } from "./Review";
 import { ProjectContext } from "./ProjectContext";
+import { ProjectTasks, type TaskView } from "./ProjectTasks";
 import { PullRequestPanel } from "./PullRequestPanel";
 import { NativeTerminal } from "./NativeTerminal";
 import { useStore } from "../lib/store";
@@ -135,7 +137,6 @@ import {
   type ToolTerminalOutput,
 } from "../lib/protocol";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
-import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
 import type { PullRequestSnapshot } from "../lib/bindings/PullRequestSnapshot";
 type SidebarSection =
   | "context"
@@ -155,6 +156,10 @@ const SIDEBAR_SECTIONS: {
   { id: "agents", label: "Agents", icon: Network },
   { id: "processes", label: "Processes", icon: TerminalSquare },
 ];
+// Keep the saved Agents tab selection when showing the project-wide task list.
+const PROJECT_SECTIONS = SIDEBAR_SECTIONS.map(item =>
+  item.id === "agents" ? { ...item, label: "Tasks", icon: CheckCheck } : item
+);
 function hasProjectContext(session: SessionRecord): boolean {
   return (
     projectsEnabled &&
@@ -164,7 +169,7 @@ function hasProjectContext(session: SessionRecord): boolean {
 }
 function sidebarSectionsFor(session: SessionRecord) {
   return hasProjectContext(session)
-    ? SIDEBAR_SECTIONS
+    ? PROJECT_SECTIONS
     : SIDEBAR_SECTIONS.filter((section) => section.id !== "context");
 }
 function isSidebarSection(
@@ -177,19 +182,21 @@ function sidebarSectionOf(session: SessionRecord): SidebarSection {
   const value = (session as SessionRecord & { sidebarSection?: string }).sidebarSection;
   return isSidebarSection(value, session) ? value : "changes";
 }
-function initialSidebarTabs(session: SessionRecord): {
+function initialSidebarTabs(session: SessionRecord, tasks?: TaskView): {
   open: SidebarSection[];
   active: SidebarSection | null;
 } {
-  const saved = readSidebarTabs(session.id);
+  const saved = readSidebarTabs(session.id)?.filter((item): item is SidebarSection => isSidebarSection(item, session));
   const preferred = sidebarSectionOf(session);
-  if (saved !== null) {
-    const valid = saved.filter((item): item is SidebarSection =>
-      isSidebarSection(item, session),
-    );
+  if (tasks) {
+    const open = saved ?? (session.reviewOpen ? [preferred] : []);
+    if (!open.includes("agents")) open.push("agents");
+    return { open, active: "agents" };
+  }
+  if (saved) {
     return {
-      open: valid,
-      active: valid.includes(preferred) ? preferred : (valid[0] ?? null),
+      open: saved,
+      active: saved.includes(preferred) ? preferred : (saved[0] ?? null),
     };
   }
   if (session.reviewOpen) {
@@ -210,6 +217,7 @@ export function Chat({
   chatSelectionVersion = 0,
   onOpenProjectAgent,
   onConversationChange,
+  initialTasks,
   starting,
   warmChatSwitch = false,
 }: {
@@ -219,7 +227,8 @@ export function Chat({
   warmChatSwitch?: boolean;
   selectedWorker?: string | null;
   chatSelectionVersion?: number;
-  onOpenProjectAgent?: (id: string) => void;
+  onOpenProjectAgent?: (id: string, view?: TaskView, child?: string) => void;
+  initialTasks?: TaskView;
   onConversationChange?: (child: string | null) => void;
   tabsTarget?: HTMLDivElement | null;
   /** Top-bar strip aligned with this chat's sidebar. Section tabs render here. */
@@ -238,9 +247,16 @@ export function Chat({
     setActiveSession,
     setError,
     updateSession,
+    activeSubagents = {},
     pullRequests = {},
     rememberPullRequest = () => {},
   } = useStore();
+  const project = hasProjectContext(session);
+  const projectRoot = session.parentSessionId ?? session.id;
+  const projectSessions = project ? (data.sessions ?? []).filter(
+    (s) => !s.archived && s.projectId === session.projectId &&
+      (s.id === projectRoot || s.parentSessionId === projectRoot),
+  ) : [];
   const [initialTab] = useState(() => {
     if (standaloneTab) return standaloneTab;
     if (selectedWorker !== undefined) return selectedWorker ? `worker:${selectedWorker}` : "parent";
@@ -296,7 +312,7 @@ export function Chat({
     session.id,
     initialDraft ?? session.draft,
   );
-  const [review, setReview] = useState(session.reviewOpen);
+  const [review, setReview] = useState(!!initialTasks || session.reviewOpen);
   const sidebarPane = useRef<HTMLElement>(null);
   // The shell stays mounted so the first open can ease in. Section content
   // stays through the close so the column doesn't empty mid-slide.
@@ -332,10 +348,10 @@ export function Chat({
     };
   }, [review, sidebarHeld]);
   const [openSections, setOpenSections] = useState<SidebarSection[]>(
-    () => initialSidebarTabs(session).open,
+    () => initialSidebarTabs(session, initialTasks).open,
   );
   const [section, setSection] = useState<SidebarSection | null>(
-    () => initialSidebarTabs(session).active,
+    () => initialSidebarTabs(session, initialTasks).active,
   );
   // In the top-bar strip the section tabs sit far from the column in document
   // order. There they leave the Tab sequence and rejoin it at the column:
@@ -593,8 +609,8 @@ export function Chat({
     void loadTranscript(session.id);
     scrollRef.current = session.scrollTop;
     setDraft(initialDraft ?? readRootDraft(session.id) ?? session.draft);
-    setReview(session.reviewOpen);
-    const nextSidebar = initialSidebarTabs(session);
+    setReview(!!initialTasks || session.reviewOpen);
+    const nextSidebar = initialSidebarTabs(session, initialTasks);
     setOpenSections(nextSidebar.open);
     setSection(nextSidebar.active);
     setChild(initialChild);
@@ -640,12 +656,10 @@ export function Chat({
     // pull request must not pop the column open; a later appearance does.
     if (!pullSnapshot) return;
     const hasPullRequest = !!pullSnapshot.pullRequest;
-    if (seenPullRequest.current === false && hasPullRequest) openSidebar("pull_request");
+    if (seenPullRequest.current === false && hasPullRequest && !(project && review && section === "agents")) openSidebar("pull_request");
     seenPullRequest.current = hasPullRequest;
   }, [pullSnapshot, session.id]);
-  const childSessions = session.isOrchestrator
-    ? (data.sessions ?? []).filter((item) => item.parentSessionId === session.id && !item.archived)
-    : [];
+  const childSessions = session.isOrchestrator ? projectSessions.filter(s => s.id !== session.id) : [];
   const agentKey = [
     ...Object.keys(transcript.children),
     ...childSessions.map((item) => item.id),
@@ -1374,21 +1388,20 @@ export function Chat({
     if (child !== id) onConversationChange?.(id);
     if (leavingTerminal) void reconnect();
   };
-  const agents: SubagentRecord[] = [
-    ...Object.values(transcript.children),
-    ...childSessions
-      .filter((item) => !transcript.children[item.id])
-      .map(
-        (item): SubagentRecord => ({
-          sessionId: item.id,
-          parentId: item.parentSessionId ?? session.id,
-          title: item.title,
-          description: null,
-          state: { type: item.status },
-          capabilities: item.capabilities.raw,
-        }),
-      ),
-  ];
+  const agents = Object.values(transcript.children).filter(
+    worker => !projectSessions.some(s => s.id === worker.sessionId),
+  );
+  // The live roster includes workers in project chats whose transcripts aren't loaded.
+  const projectWorkers = projectSessions.flatMap(owner => {
+    const genericTitle = findAdapter(owner.providerId)?.behavior.workers.titleFromDescription;
+    return (activeSubagents[owner.id] ?? [])
+      .filter(worker => owner.id !== session.id || !agents.some(agent => sameWorker(worker.sessionId, agent.sessionId)))
+      .map(worker => ({
+        ...worker,
+        ownerId: owner.id,
+        title: (worker.title === genericTitle && worker.description?.trim()) || worker.title || "Subagent",
+      }));
+  });
   const sidebarToggle = (
     <Button
       ref={sidebarToggleButton}
@@ -1417,6 +1430,8 @@ export function Chat({
     const state = record(worker.state);
     return traceStatus(str(state.type, str(state.state, "unknown")));
   });
+  for (const item of projectSessions) agentStatuses.push(traceStatus(item.status));
+  for (const worker of projectWorkers) agentStatuses.push(traceStatus(worker.status));
   const activeAgentCount = agentStatuses.filter((status) => status === "running").length;
   const failedAgentCount = agentStatuses.filter((status) => status === "error").length;
   const sectionStatus = (id: SidebarSection): string | undefined => {
@@ -1431,8 +1446,7 @@ export function Chat({
     }
     return undefined;
   };
-  const projectContextAvailable = hasProjectContext(session);
-  const contextProject = projectContextAvailable
+  const contextProject = project
     ? data.projects.find((project) => project.id === session.projectId)
     : undefined;
   const availableSections = sidebarSectionsFor(session);
@@ -1513,7 +1527,7 @@ export function Chat({
               tabIndex={sidebarStripped ? -1 : undefined}
             >
               {openSections.map((id) => {
-                const item = SIDEBAR_SECTIONS.find((entry) => entry.id === id)!;
+                const item = availableSections.find((entry) => entry.id === id)!;
                 const Icon = item.icon;
                 return (
                   <div className="task-tab-item" key={item.id}>
@@ -2045,7 +2059,7 @@ export function Chat({
                 </div>
               )}
               {section === "context" &&
-                projectContextAvailable &&
+                project &&
                 session.projectId && (
                   <ProjectContext
                     key={session.projectId}
@@ -2070,7 +2084,18 @@ export function Chat({
                   onOpen={openProcess}
                 />
               )}
-              {section === "agents" && (
+              {section === "agents" && project && (
+                <ProjectTasks
+                  sessions={projectSessions}
+                  workers={agents}
+                  running={projectWorkers}
+                  currentId={child ?? session.id}
+                  initialView={initialTasks}
+                  onOpen={onOpenProjectAgent}
+                  onWorkerOpen={(id) => openWorkerTabRef.current(id)}
+                />
+              )}
+              {section === "agents" && !project && (
                 <div className="sidebar-section sidebar-agents">
                   {agents.length ? (
                     <>

@@ -1071,6 +1071,14 @@ export function sessionNeedsAttention(status: string) {
   return SESSION_ATTENTION.has(status);
 }
 
+/** Shared ordering and meaning for the home dashboard and project tasks. */
+export function sessionActivityGroup(status: string) {
+  if (sessionNeedsAttention(status)) return "attention";
+  if (status === "working" || status === "connecting") return "working";
+  if (status === "completed" || status === "idle") return "success";
+  return undefined;
+}
+
 export interface SessionMark {
   loading?: string;
   attention?: string;

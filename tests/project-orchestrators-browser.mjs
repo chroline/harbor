@@ -1,6 +1,6 @@
 // Run with Vite: ego-browser nodejs < tests/project-orchestrators-browser.mjs
 const assert = (await import("node:assert/strict")).default;
-const task = await taskSpace(globalThis.HARBOR_QA_SPACE ?? "Harbor project startup");
+const task = await createTaskSpace(globalThis.HARBOR_QA_SPACE ?? "Harbor project startup");
 const page = task.page("p1");
 const origin = globalThis.HARBOR_QA_URL ?? "http://127.0.0.1:1420";
 await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -18,17 +18,19 @@ assert.equal(initial.data.sessions[0].isOrchestrator,true);
 const original = initial.data.projects[0].activeOrchestratorSessionId;
 assert.equal(await page.evaluate(() => [...document.querySelectorAll('[aria-label="Workspaces"] button')].some(b => b.textContent.includes("UI test repository"))),false);
 await page.evaluate(() => window.__harborFixture.addProjectWorker("Billing investigator"));
-await page.waitForSelector('loc=role:button[name="Open Billing investigator conversation"]');
+await page.waitForSelector('loc=role:button[name="Recently finished 1"]');
 assert.equal(await page.evaluate(() => document.querySelector('[aria-label="Projects"]').textContent.includes("Billing investigator")),false);
 assert.equal(await page.evaluate(() => [...document.querySelectorAll('[role="tab"]')].some(b => b.textContent.includes("Billing investigator"))),false);
+await page.click('loc=role:button[name="Recently finished 1"]');
 await page.click('loc=role:button[name="Open Billing investigator conversation"]');
 await page.waitForSelector('text="Saved project worker findings"');
+await page.waitForSelector('loc=css:button[aria-label="Open Billing investigator conversation"][aria-current="true"]');
 assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("harbor.last-view")).session),"sidebar-worker");
 
 await page.click('loc=css:[aria-label="Projects"] button:has-text("UI test repository")');
 assert.equal(await page.evaluate(() => window.__harborFixture.snapshot().calls.filter(c=>c.command === "start_project").length),1);
-await page.click('loc=role:button[name="Toggle sidebar"]');
-await page.click('loc=role:button[name="Context"]');
+await page.click('loc=role:button[name="Open sidebar tab"]');
+await page.click('loc=role:menuitem[name="Context"]');
 await page.click('loc=css:[aria-label="Context documents"] button.fluid-action-row:has-text("decisions.md")');
 await page.waitForSelector('text="Billing belongs to organizations. Source: user discussion."');
 await page.click('loc=role:button[name="Open context document in editor"]');

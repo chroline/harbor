@@ -266,6 +266,10 @@ pub enum CommandRequest {
         #[ts(rename = "sidebarSection")]
         sidebar_section: Option<String>,
     },
+    GetProjectTaskEvents {
+        #[ts(rename = "sessionId")]
+        session_id: String,
+    },
     DeleteSession {
         #[ts(rename = "sessionId")]
         session_id: String,

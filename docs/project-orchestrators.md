@@ -6,7 +6,9 @@ Projects are ongoing areas of work. Each project has an active orchestrator conv
 
 Children are ordinary Harbor sessions, linked to the orchestrator by nullable `parentSessionId`. Project association and `isOrchestrator` are separate fields. Each child owns its ACP connection, configuration, transcript, questions, approvals, direct human input, and ordinary prompt queue. Its model initially inherits the orchestrator's selection; later model changes use normal chat controls and do not overwrite the project's default.
 
-The navigation sidebar shows the project itself. Project agents and their native subagents stay out of Projects, Pinned, and Workspaces even while running. Open project agents from the project's Agents panel and native subagents from their owning chat. Each project agent starts in the project workspace. Worktrees are created only through existing explicit controls.
+The navigation sidebar shows the project itself. Project agents and their native subagents stay out of Projects, Pinned, and Workspaces even while running. Each project agent starts in the project workspace. Worktrees are created only through existing explicit controls.
+
+Open **Tasks** in the project’s right sidebar to see the current conversation’s assignments, agent plans and open pull requests. **Needs you**, **Working now** and **Recently finished** use the same indicators as the home screen. Select an assignment to open its chat alongside the list. The current assignment is highlighted. Select **Plan** to see its steps. Search also finds plan steps and PR numbers. The pull request filter shows open PRs on the branches used by these conversations. Agents sharing a branch share one PR entry.
 
 ## Tools and delivery
 

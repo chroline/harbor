@@ -1,0 +1,327 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { ProjectTasks } from "./ProjectTasks";
+import type { SessionRecord } from "../lib/bindings/SessionRecord";
+import type { SessionEvent } from "../lib/bindings/SessionEvent";
+import type { PullRequestSnapshot } from "../lib/bindings/PullRequestSnapshot";
+
+const mock = vi.hoisted(() => ({
+  listener: null as null | ((event: { payload: SessionEvent }) => void),
+  call: vi.fn(),
+  setError: vi.fn(),
+  rememberPullRequest: vi.fn(),
+  openUrl: vi.fn(async (_url: string) => {}),
+  pullRequests: {} as Record<string, PullRequestSnapshot>,
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (_name: string, fn: typeof mock.listener) => {
+    mock.listener = fn;
+    return () => {
+      mock.listener = null;
+    };
+  },
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: mock.openUrl }));
+vi.mock("../lib/api", () => ({ desktop: true, call: mock.call }));
+vi.mock("../lib/store", () => ({ useStore: () => mock }));
+
+afterEach(() => {
+  cleanup();
+  mock.pullRequests = {};
+  vi.clearAllMocks();
+});
+const session = (id: string, status: string) =>
+  ({
+    id,
+    title: id,
+    providerId: "codex",
+    status,
+    updatedAt: Date.now(),
+    isOrchestrator: id === "root",
+  }) as SessionRecord;
+const event = (
+  sequence: number,
+  kind: string,
+  payload: SessionEvent["payload"],
+): SessionEvent => ({
+  sessionId: "Build",
+  sequence,
+  kind,
+  payload,
+  timestamp: Date.now(),
+});
+const props = {
+  onOpen: vi.fn(),
+  onWorkerOpen: vi.fn(),
+  workers: [],
+};
+const click = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+
+it("shows current plans, including changes arriving while saved work is loading", async () => {
+  let resolve!: (events: SessionEvent[]) => void;
+  mock.call.mockReturnValue(
+    new Promise<SessionEvent[]>((r) => {
+      resolve = r;
+    }),
+  );
+  render(<ProjectTasks {...props} sessions={[session("Build", "working")]} />);
+  await waitFor(() => expect(mock.call).toHaveBeenCalledOnce());
+  const plan = (content: string) => ({
+    update: {
+      sessionUpdate: "plan",
+      entries: [{ content, status: "in_progress" }],
+    },
+  });
+  await act(async () => {
+    mock.listener!({ payload: event(3, "session/update", plan("Run checks")) });
+    resolve([
+      event(1, "agent_message", { text: "Prepare release" }),
+      event(2, "session/update", plan("Old step")),
+    ]);
+  });
+  expect(await screen.findByText("Run checks")).toBeTruthy();
+  expect(screen.queryByText("Old step")).toBeNull();
+  expect(screen.queryByText("Prepare release")).toBeNull();
+  click("Plan for Build, 0 of 1 complete");
+  expect(screen.getByText("Prepare release")).toBeTruthy();
+  expect(screen.getByText("Plan · 0 of 1")).toBeTruthy();
+  expect(screen.getByText("in progress")).toBeTruthy();
+  click("Plan for Build, 0 of 1 complete");
+  click("Open Build conversation");
+  expect(props.onOpen).toHaveBeenCalledWith(
+    "Build",
+    expect.objectContaining({ root: "Build" }),
+  );
+  act(() =>
+    mock.listener!({
+      payload: event(4, "user_message", { text: "New assignment" }),
+    }),
+  );
+  expect(screen.queryByText("Run checks")).toBeNull();
+  expect(screen.getByText("New assignment")).toBeTruthy();
+});
+
+it("uses dashboard groups, opens provider workers, and searches canceled work", async () => {
+  mock.call.mockImplementation(async (_, { sessionId }) =>
+    sessionId === "Build"
+      ? [event(4, "turn_complete", { stopReason: "cancelled" })]
+      : [],
+  );
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[
+        session("root", "idle"),
+        session("Build", "disconnected"),
+        session("Question", "needs_input"),
+        session("Ship", "completed"),
+      ]}
+      workers={[
+        {
+          sessionId: "worker",
+          parentId: "root",
+          description: null,
+          title: "Review",
+          state: { type: "running" },
+          capabilities: {},
+        },
+      ]}
+    />,
+  );
+  await screen.findByText("Canceled");
+  expect(
+    screen
+      .getByRole("button", { name: "Open Question conversation" })
+      .getAttribute("aria-description"),
+  ).toBe("needs input");
+  expect(screen.getByText("Working now")).toBeTruthy();
+  expect(screen.getByText("Recently finished")).toBeTruthy();
+  expect(screen.queryByText("root")).toBeNull();
+  click("Open Review conversation");
+  expect(props.onWorkerOpen).toHaveBeenCalledWith("worker");
+  expect(screen.queryByText("Build")).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "build" },
+  });
+  expect(screen.getByText("Build")).toBeTruthy();
+  expect(screen.queryByText("Question")).toBeNull();
+});
+
+it("links a unique PR, lists a shared one once, and removes closed PRs", async () => {
+  mock.call.mockResolvedValue([]);
+  const url = "https://github.com/example/demo/pull/42";
+  const snapshot = {
+    sessionId: "Build",
+    pullRequest: {
+      title: "Release",
+      url,
+      number: 42,
+      mark: "open",
+      merged: false,
+    },
+  } as PullRequestSnapshot;
+  mock.pullRequests.Build = snapshot;
+  const sessions = [session("Build", "working"), session("Test", "working")];
+  const view = render(<ProjectTasks {...props} sessions={sessions} />);
+  click("Only open pull requests");
+  expect(screen.queryByText("Test")).toBeNull();
+  click("Open pull request #42 · Release");
+  expect(mock.openUrl).toHaveBeenCalledWith(url);
+  mock.pullRequests.Test = { ...snapshot, sessionId: "Test" };
+  view.rerender(<ProjectTasks {...props} sessions={sessions} />);
+  expect(screen.getByText("Open pull requests")).toBeTruthy();
+  expect(screen.getAllByText("#42")).toHaveLength(1);
+  snapshot.pullRequest!.mark = "closed";
+  view.rerender(<ProjectTasks {...props} sessions={sessions} />);
+  expect(await screen.findByText("No open pull requests")).toBeTruthy();
+});
+
+it("reveals a completed step only when the plan is opened or searched", async () => {
+  mock.call.mockResolvedValue([
+    event(1, "session/update", {
+      update: {
+        sessionUpdate: "plan",
+        entries: [
+          { content: "Compile", status: "completed" },
+          { content: "Test", status: "in_progress" },
+        ],
+      },
+    }),
+  ]);
+  render(<ProjectTasks {...props} sessions={[session("Build", "working")]} />);
+  const label = "Plan for Build, 1 of 2 complete";
+  expect(
+    (await screen.findByRole("button", { name: label })).getAttribute(
+      "aria-expanded",
+    ),
+  ).toBe("false");
+  expect(screen.getByText("Test")).toBeTruthy();
+  expect(screen.queryByText("Compile")).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "compile" },
+  });
+  expect(
+    screen.getByRole("button", { name: label }).getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(screen.getByText("Compile")).toBeTruthy();
+  expect(props.onOpen).not.toHaveBeenCalled();
+});
+
+it("separates pending, failed and empty lookups and retries in place", async () => {
+  mock.call.mockRejectedValueOnce(new Error("offline")).mockResolvedValue([]);
+  render(<ProjectTasks {...props} sessions={[session("root", "idle")]} />);
+  expect(screen.getByRole("status").textContent).toContain("Loading tasks…");
+  expect(screen.queryByText("No tasks yet")).toBeNull();
+  await screen.findByRole("alert");
+  expect(screen.queryByText("No tasks yet")).toBeNull();
+  click("Retry");
+  expect(await screen.findByText("No tasks yet")).toBeTruthy();
+  expect(mock.call).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps live updates through a failed read and a later retry", async () => {
+  let fail!: (err: Error) => void;
+  mock.call
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    )
+    .mockResolvedValue([]);
+  render(<ProjectTasks {...props} sessions={[session("Build", "working")]} />);
+  await waitFor(() => expect(mock.call).toHaveBeenCalledOnce());
+  await act(async () => {
+    mock.listener!({
+      payload: event(1, "agent_message", { text: "Make a build" }),
+    });
+    fail(new Error("offline"));
+  });
+  expect(await screen.findByText("Make a build")).toBeTruthy();
+  click("Retry");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByText("Make a build")).toBeTruthy();
+});
+
+it("restores the selected task, expanded plan and filters when opening a sibling", async () => {
+  mock.call.mockResolvedValue([
+    event(1, "session/update", {
+      update: {
+        sessionUpdate: "plan",
+        entries: [{ content: "Compile", status: "pending" }],
+      },
+    }),
+  ]);
+  const sessions = [
+    { ...session("Build", "working"), parentSessionId: "root" },
+    session("Other", "working"),
+  ];
+  const view = render(<ProjectTasks {...props} sessions={sessions} />);
+  await screen.findByRole("button", {
+    name: "Plan for Build, 0 of 1 complete",
+  });
+  click("Plan for Build, 0 of 1 complete");
+  click("Compact list");
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "Build" },
+  });
+  click("Open Build conversation");
+  const [id, initialView] = props.onOpen.mock.calls[0];
+  expect(initialView.root).toBe("root");
+  view.unmount();
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={sessions}
+      currentId={id}
+      initialView={initialView}
+    />,
+  );
+  expect(await screen.findByText("Compile")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "Open Build conversation" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  expect(
+    screen
+      .getByRole("button", { name: "Compact list" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(screen.queryByText("Other")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
+  expect(screen.getByText("Other")).toBeTruthy();
+  expect(screen.getByText("Compile")).toBeTruthy();
+});
+
+it("shows a failed PR lookup separately from an empty filter", async () => {
+  mock.call.mockResolvedValue([]);
+  mock.pullRequests.Build = {
+    sessionId: "Build",
+    error: "Check GitHub",
+    pullRequest: null,
+  } as PullRequestSnapshot;
+  render(<ProjectTasks {...props} sessions={[session("Build", "working")]} />);
+  await waitFor(() => expect(mock.call).toHaveBeenCalledOnce());
+  click("Only open pull requests");
+  expect(screen.queryByText("No open pull requests")).toBeNull();
+  expect(screen.getByText("Couldn’t check all pull requests")).toBeTruthy();
+  const refreshed = { ...mock.pullRequests.Build, error: null };
+  mock.call.mockResolvedValueOnce(refreshed);
+  click("Retry");
+  await waitFor(() =>
+    expect(mock.rememberPullRequest).toHaveBeenCalledWith(refreshed),
+  );
+  expect(mock.call).toHaveBeenLastCalledWith("pull_request_for_session", {
+    sessionId: "Build",
+  });
+});

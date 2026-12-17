@@ -302,6 +302,47 @@ impl Database {
         })
         .collect()
     }
+    /// Read just the current assignment, plan, last activity and outcome. A project
+    /// can have many more workers than fit in the window's transcript cache.
+    pub fn project_task_events(&self, session: &str) -> Result<Vec<SessionEvent>, String> {
+        let c = self.0.lock().map_err(|e| e.to_string())?;
+        let mut query = c.prepare(
+            "WITH latest AS (
+                SELECT COALESCE(MAX(sequence), 0) AS start FROM events
+                WHERE session_id=?1 AND kind IN ('user_message','agent_message','project_start')
+            ), activity AS (
+                SELECT sequence, CASE WHEN kind='session/update'
+                    THEN json_extract(payload,'$.update.sessionUpdate') ELSE kind END AS event
+                FROM events WHERE session_id=?1 AND sequence >= (SELECT start FROM latest)
+                AND (kind IN ('user_message','agent_message','turn_complete') OR
+                    (kind='session/update' AND (instr(payload, '\"plan\"')>0 OR instr(payload, '\"tool_call\"')>0)))
+                AND json_extract(payload,'$.childId') IS NULL
+            )
+            SELECT sequence,kind,timestamp,CASE kind
+                WHEN 'turn_complete' THEN json_object('stopReason',json_extract(payload,'$.stopReason'))
+                WHEN 'session/update' THEN json_object('update',json_object(
+                    'sessionUpdate',json_extract(payload,'$.update.sessionUpdate'),
+                    'entries',json_extract(payload,'$.update.entries'),
+                    'title',substr(json_extract(payload,'$.update.title'),1,240)))
+                ELSE json_object('text',substr(json_extract(payload,'$.text'),1,240)) END
+            FROM events WHERE sequence IN (
+                SELECT MAX(sequence) FROM activity
+                WHERE event IN ('user_message','agent_message','turn_complete','plan','tool_call')
+                GROUP BY event
+            ) ORDER BY sequence"
+        ).map_err(|e| e.to_string())?;
+        let rows = query.query_map([session], |row| {
+            Ok((row.get::<_, f64>(0)?, row.get::<_, String>(1)?, row.get::<_, f64>(2)?, row.get::<_, String>(3)?))
+        }).map_err(|e| e.to_string())?;
+        rows.map(|row| {
+            let (sequence, kind, timestamp, payload) = row.map_err(|e| e.to_string())?;
+            Ok(SessionEvent {
+                session_id: session.into(),
+                sequence, kind, timestamp,
+                payload: serde_json::from_str(&payload).map_err(|e| e.to_string())?,
+            })
+        }).collect()
+    }
     /// Read the newest complete turns first. Small setup/worker events from the
     /// prefix preserve routing; bulk prose and tool output stay off the first read.
     pub fn recent_events(&self, session: &str) -> Result<RecentEvents, String> {
@@ -562,6 +603,26 @@ mod workspace_tests {
             let s = db.update_session("s", |s| s.status = status.into()).unwrap();
             assert!(s.last_activity_at > 1., "{status} should count as activity");
         }
+    }
+    #[test]
+    fn project_task_events_only_include_current_work() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        db.event("chat", "user_message", json!({"text":"Old"})).unwrap();
+        db.event("chat", "turn_complete", json!({"stopReason":"cancelled"})).unwrap();
+        db.event("chat", "agent_message", json!({"text":"Build","projectInstructionText":"private"})).unwrap();
+        for step in ["Draft", "Test"] {
+            db.event("chat", "session/update", json!({"update":{"sessionUpdate":"plan","entries":[{"content":step}]}})).unwrap();
+        }
+        db.event("chat", "session/update", json!({"update":{"sessionUpdate":"tool_call","title":"Run tests","rawInput":"large"}})).unwrap();
+        db.event("other", "turn_complete", json!({})).unwrap();
+        let events = db.project_task_events("chat").unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].payload, json!({"text":"Build"}));
+        assert_eq!(events[1].payload["update"]["entries"][0]["content"], "Test");
+        assert_eq!(events[2].payload["update"]["title"], "Run tests");
+        assert!(events[2].payload["update"].get("rawInput").is_none());
+        db.event("chat", "turn_complete", json!({"stopReason":"cancelled"})).unwrap();
+        assert_eq!(db.project_task_events("chat").unwrap()[3].payload["stopReason"], "cancelled");
     }
     #[test]
     fn recent_events_returns_complete_newest_turns_with_worker_context() {

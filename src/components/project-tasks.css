@@ -1,0 +1,51 @@
+.project-tasks .empty-panel {
+  min-height: 100%;
+}
+.project-task-warning {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0 0.25rem 0.625rem;
+  font-size: var(--fs-caption);
+}
+.project-task-warning button {
+  margin-left: auto;
+}
+.project-tasks .project-section-heading {
+  width: 100%;
+  padding-block: 0.375rem;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+.project-section-heading:hover {
+  background: var(--hover);
+}
+.project-section-heading:focus-visible {
+  outline: 1px solid var(--focus-ring);
+}
+.project-section-heading[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.project-tasks .home-card-list {
+  gap: 0.375rem;
+  padding-block: 0.25rem;
+}
+.project-tasks .subagent-card[aria-current="true"] {
+  background: var(--active);
+}
+/* Leave the agent indicator at the same edge as its siblings. */
+.project-tasks .fluid-action-row-wrap .subagent-card-body {
+  margin-inline-end: 4rem;
+}
+.project-tasks .fluid-action-row-trailing {
+  inset-inline-end: 0.375rem;
+}
+.project-tasks
+  .fluid-action-row-wrap:has(.subagent-card-indicator)
+  .fluid-action-row-trailing {
+  inset-inline-end: 2.625rem;
+}
+.project-tasks .agent-plan {
+  margin: 0;
+  padding-inline: 0.75rem;
+}

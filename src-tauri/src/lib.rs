@@ -1696,6 +1696,16 @@ async fn export_transcript(
     Ok(path.to_string_lossy().into())
 }
 #[tauri::command]
+async fn get_project_task_events(
+    state: tauri::State<'_, Arc<AppState>>,
+    session_id: String,
+) -> Result<Vec<SessionEvent>, String> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || state.db.project_task_events(&session_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 async fn get_recent_events(
     state: tauri::State<'_, Arc<AppState>>,
     session_id: String,
@@ -2639,6 +2649,7 @@ pub fn run() {
             answer_request,
             get_events,
             get_recent_events,
+            get_project_task_events,
             save_session_ui,
             delete_session,
             session_has_uncommitted_changes,
