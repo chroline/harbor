@@ -101,6 +101,7 @@ import {
   Network,
   FileCode2,
   GitPullRequest,
+  BookOpen,
 } from "@/lib/icons";
 import type { IconComponent } from "../lib/icon-context";
 import { DropdownMenu, DropdownTrigger, DropdownContent } from "./ui/dropdown";
@@ -108,12 +109,14 @@ import { MenuItem } from "./ui/menu-item";
 import { Button } from "./ui/button";
 import { RichText, IconButton, ChatLink } from "./shared";
 import { Review } from "./Review";
+import { ProjectContext } from "./ProjectContext";
 import { PullRequestPanel } from "./PullRequestPanel";
 import { NativeTerminal } from "./NativeTerminal";
 import { useStore } from "../lib/store";
 import { call, desktop, json } from "../lib/api";
 import {
   chatSidebarEnabled,
+  projectsEnabled,
   sidebarPullRequestIconsEnabled,
 } from "../lib/feature-flags";
 import {
@@ -134,24 +137,45 @@ import {
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
 import type { PullRequestSnapshot } from "../lib/bindings/PullRequestSnapshot";
-type SidebarSection = "changes" | "pull_request" | "agents" | "processes";
+type SidebarSection =
+  | "context"
+  | "changes"
+  | "pull_request"
+  | "agents"
+  | "processes";
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 const SIDEBAR_SECTIONS: {
   id: SidebarSection;
   label: string;
   icon: IconComponent;
 }[] = [
+  { id: "context", label: "Context", icon: BookOpen },
   { id: "changes", label: "Changes", icon: FileCode2 },
   { id: "pull_request", label: "Pull request", icon: GitPullRequest },
   { id: "agents", label: "Agents", icon: Network },
   { id: "processes", label: "Processes", icon: TerminalSquare },
 ];
-function isSidebarSection(value: unknown): value is SidebarSection {
-  return SIDEBAR_SECTIONS.some((section) => section.id === value);
+function hasProjectContext(session: SessionRecord): boolean {
+  return (
+    projectsEnabled &&
+    Boolean(session.projectId) &&
+    (session.isOrchestrator || Boolean(session.parentSessionId))
+  );
+}
+function sidebarSectionsFor(session: SessionRecord) {
+  return hasProjectContext(session)
+    ? SIDEBAR_SECTIONS
+    : SIDEBAR_SECTIONS.filter((section) => section.id !== "context");
+}
+function isSidebarSection(
+  value: unknown,
+  session: SessionRecord,
+): value is SidebarSection {
+  return sidebarSectionsFor(session).some((section) => section.id === value);
 }
 function sidebarSectionOf(session: SessionRecord): SidebarSection {
   const value = (session as SessionRecord & { sidebarSection?: string }).sidebarSection;
-  return isSidebarSection(value) ? value : "changes";
+  return isSidebarSection(value, session) ? value : "changes";
 }
 function initialSidebarTabs(session: SessionRecord): {
   open: SidebarSection[];
@@ -160,7 +184,9 @@ function initialSidebarTabs(session: SessionRecord): {
   const saved = readSidebarTabs(session.id);
   const preferred = sidebarSectionOf(session);
   if (saved !== null) {
-    const valid = saved.filter(isSidebarSection);
+    const valid = saved.filter((item): item is SidebarSection =>
+      isSidebarSection(item, session),
+    );
     return {
       open: valid,
       active: valid.includes(preferred) ? preferred : (valid[0] ?? null),
@@ -1404,6 +1430,11 @@ export function Chat({
     }
     return undefined;
   };
+  const projectContextAvailable = hasProjectContext(session);
+  const contextProject = projectContextAvailable
+    ? data.projects.find((project) => project.id === session.projectId)
+    : undefined;
+  const availableSections = sidebarSectionsFor(session);
   const sidebarAddMenu = (
     <DropdownMenu size="compact">
       <DropdownTrigger
@@ -1421,7 +1452,7 @@ export function Chat({
         }
       />
       <DropdownContent align="start" className="w-44">
-        {SIDEBAR_SECTIONS.map((item, index) => (
+        {availableSections.map((item, index) => (
           <MenuItem
             key={item.id}
             index={index}
@@ -1987,7 +2018,7 @@ export function Chat({
               {section === null && (
                 <div className="sidebar-launcher" role="group" aria-label="Open a sidebar view">
                   <div className="sidebar-launcher-list">
-                    {SIDEBAR_SECTIONS.map((item) => {
+                    {availableSections.map((item) => {
                       const status = sectionStatus(item.id);
                       return (
                         <Button
@@ -2012,6 +2043,16 @@ export function Chat({
                   </div>
                 </div>
               )}
+              {section === "context" &&
+                projectContextAvailable &&
+                session.projectId && (
+                  <ProjectContext
+                    key={session.projectId}
+                    projectId={session.projectId}
+                    projectName={contextProject?.name}
+                    sessionId={session.id}
+                  />
+                )}
               {section === "changes" && <Review sessionId={session.id} />}
               {section === "pull_request" && (
                 <PullRequestPanel

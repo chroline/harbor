@@ -7,8 +7,14 @@ import { emptyTranscript } from "../lib/protocol";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
 
-const call = vi.fn(async (command: string, ..._args: unknown[]) => {
+const call = vi.fn(async (command: string, args?: any) => {
   if (command === "get_review") return { diff: "", files: [], status: "" };
+  if (command === "project_documents") return ["index.md", "decisions.md"];
+  if (command === "read_project_document") {
+    return args?.path === "decisions.md"
+      ? "Billing belongs to organizations."
+      : "Billing overview";
+  }
   if (command === "list_shell_terminals" || command === "list_detached_tabs") return [];
   if (command === "list_tool_processes") {
     return [
@@ -54,7 +60,19 @@ vi.mock("../lib/api", () => ({
 }));
 vi.mock("../lib/store", () => ({
   useStore: () => ({
-    data: { providers: [{ id: "codex", name: "Codex" }], projects: [], sessions: [] },
+    data: {
+      providers: [{ id: "codex", name: "Codex" }],
+      projects: [
+        {
+          id: "billing",
+          name: "Billing",
+          workspaceId: "ws-1",
+          activeOrchestratorSessionId: "chat",
+          icon: "folder",
+        },
+      ],
+      sessions: [],
+    },
     transcripts: {
       chat: {
         ...emptyTranscript(),
@@ -300,4 +318,41 @@ it.each([
   expect(screen.getByRole("tab", { name: session.title })).toBeTruthy();
   expect(screen.getByRole("textbox", { name: `Message ${cardTitle}` })).toBeTruthy();
   expect(within(sidebar).queryByRole("textbox")).toBeNull();
+});
+
+it("offers Context as a closable sidebar tab for project sessions and hides it for ordinary chats", async () => {
+  const user = userEvent.setup();
+  const { unmount } = render(<Chat session={session} />);
+  fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+  const ordinaryLauncher = within(
+    screen.getByRole("complementary", { name: "Chat sidebar" }),
+  ).getByRole("group", { name: "Open a sidebar view" });
+  expect(within(ordinaryLauncher).queryByRole("button", { name: "Context" })).toBeNull();
+  unmount();
+
+  render(
+    <Chat
+      session={{
+        ...session,
+        projectId: "billing",
+        isOrchestrator: true,
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+  const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  const launcher = within(sidebar).getByRole("group", { name: "Open a sidebar view" });
+  fireEvent.click(within(launcher).getByRole("button", { name: "Context" }));
+
+  const sections = within(sidebar).getByRole("tablist", { name: "Sidebar sections" });
+  const contextTab = within(sections).getByRole("tab", { name: "Context" });
+  expect(contextTab.getAttribute("aria-selected")).toBe("true");
+  const panel = within(sidebar).getByRole("tabpanel", { name: "Context" });
+  await within(panel).findByText("Billing overview");
+
+  await user.click(within(panel).getByRole("button", { name: /Decisions/ }));
+  await within(panel).findByText("Billing belongs to organizations.");
+
+  fireEvent.click(within(sidebar).getByRole("button", { name: "Close Context" }));
+  expect(within(sidebar).queryByRole("tablist", { name: "Sidebar sections" })).toBeNull();
 });

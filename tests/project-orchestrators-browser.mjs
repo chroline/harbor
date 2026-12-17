@@ -26,8 +26,9 @@ assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("harbor.l
 
 await page.click('loc=css:[aria-label="Projects"] button:has-text("UI test repository")');
 assert.equal(await page.evaluate(() => window.__harborFixture.snapshot().calls.filter(c=>c.command === "start_project").length),1);
+await page.click('loc=role:button[name="Toggle sidebar"]');
 await page.click('loc=role:button[name="Context"]');
-await page.click('loc=role:button[name="decisions.md"]');
+await page.click('loc=css:[aria-label="Context documents"] button.fluid-action-row:has-text("decisions.md")');
 await page.waitForSelector('text="Billing belongs to organizations. Source: user discussion."');
 await page.click('loc=role:button[name="Open context document in editor"]');
 assert.equal(await page.evaluate(() => window.__harborFixture.snapshot().calls.at(-1).command),"open_project_document");
@@ -38,7 +39,8 @@ for (const width of [1380,900]) {
     await page.screenshot({path:`/tmp/harbor-project-start-${width}-${theme}.png`});
   }
 }
-await page.click('loc=role:button[name="Close project context"]');
+await page.click('loc=role:button[name="Close Context"]');
+await page.click('loc=role:button[name="Toggle sidebar"]');
 await page.press('loc=css:[aria-label="Projects"] button:has-text("UI test repository")',"Shift+F10");
 await page.click('loc=role:menuitem[name="Start fresh conversation"]');
 await page.waitForFunction(() => window.__harborFixture.snapshot().data.sessions.length === 3);

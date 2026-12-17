@@ -1742,6 +1742,7 @@ async fn save_session_ui(
 }
 fn sidebar_section_name(value: &str) -> Option<&'static str> {
     match value {
+        "context" => Some("context"),
         "changes" => Some("changes"),
         "pull_request" => Some("pull_request"),
         "agents" => Some("agents"),
