@@ -136,10 +136,11 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
   });
 
   const saved = { text: "Saved reply" };
-  const chat = (latestOutput: object) => (
+  const tool = { id: "terminal" };
+  const chat = (output: object) => (
     <ChatScroller
       ready
-      latestOutput={latestOutput}
+      readOutput={() => [tool, output]}
       onScrollPosition={() => {}}
       minimapItems={[]}
     >
@@ -176,6 +177,7 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
     behavior: "auto",
   });
 
+  // Live terminal output changes even when the tool itself stays the same.
   rerender(chat({ text: "New reply" }));
   viewport.setAttribute("data-autoscrolling", "");
   viewport.scrollTo({ top: 400, behavior: "auto" });

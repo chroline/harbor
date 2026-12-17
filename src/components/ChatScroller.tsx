@@ -217,13 +217,13 @@ export function VirtualTranscriptTurn({
 
 function ScrollContent({
   children,
-  latestOutput,
+  readOutput,
   onScrollPosition,
   requestId,
   minimapItems,
 }: {
   children: ReactNode;
-  latestOutput?: object;
+  readOutput?: () => readonly unknown[];
   onScrollPosition: (top: number) => void;
   requestId?: string;
   minimapItems: readonly ChatMinimapItem[];
@@ -320,11 +320,12 @@ function ScrollContent({
   }, [minimapItems]);
   const onPosition = useRef(onScrollPosition);
   onPosition.current = onScrollPosition;
-  const initialOutput = useRef(latestOutput);
+  const initialOutput = useRef<readonly unknown[] | null>(null);
   const openingObserver = useRef<ResizeObserver | null>(null);
   const finishOpening = useCallback(() => {
     openingObserver.current?.disconnect();
     openingObserver.current = null;
+    initialOutput.current = null;
   }, []);
   const liveEdge = useRef(true);
   const lastRequest = useRef(requestId);
@@ -335,7 +336,7 @@ function ScrollContent({
   useLayoutEffect(() => {
     const element = viewport.current;
     const content = element?.firstElementChild;
-    if (!element || !content || latestOutput !== initialOutput.current) return;
+    if (!element || !content) return;
 
     // Measure the opening screen before paint instead of waiting for the
     // intersection observers to replace visible placeholders.
@@ -356,7 +357,18 @@ function ScrollContent({
     observer.observe(element);
     observer.observe(content);
     return finishOpening;
-  }, [finishOpening, latestOutput, scrollToEnd]);
+  }, [finishOpening, scrollToEnd]);
+
+  useLayoutEffect(() => {
+    if (!openingObserver.current || !readOutput) return;
+    const current = readOutput();
+    const initial = initialOutput.current;
+    if (!initial) initialOutput.current = current;
+    else if (
+      current.length !== initial.length ||
+      current.some((item, i) => item !== initial[i])
+    ) finishOpening();
+  }, [finishOpening, readOutput]);
 
   const attachViewport = useCallback((element: HTMLDivElement | null) => {
     // A conversation can switch before the browser dispatches its final scroll
@@ -606,7 +618,7 @@ export function ChatScroller({
   ...props
 }: {
   ready: boolean;
-  latestOutput?: object;
+  readOutput?: () => readonly unknown[];
   heightCache?: Map<string, number>;
   children: ReactNode;
   onScrollPosition: (top: number) => void;

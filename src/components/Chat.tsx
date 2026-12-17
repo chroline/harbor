@@ -78,6 +78,7 @@ import * as Tabs from "@radix-ui/react-tabs";
 import { Card } from "./ui/card";
 import { Disclosure } from "./fluid";
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useId,
@@ -1007,11 +1008,27 @@ export function Chat({
         : entries,
     [entries, startingPrompt?.text, session.createdAt],
   );
-  // A parent and its workers share a sequence counter. Only a change to
-  // the visible conversation should end the saved transcript's initial hold.
-  const latest = shownEntries.at(-1);
-  const latestOutput = latest?.type === "message" ? latest.message
-    : latest?.type === "tool" ? latest.tool : latest?.worker;
+  // Compare the original records, since plan reviews and pending prompts
+  // can be rebuilt even when only another conversation changed.
+  const readChatOutput = useCallback(() => {
+    const output: unknown[] = [...messages, ...visibleRequests];
+    if (!child) output.push(transcript.plan);
+    for (const entry of entries) {
+      if (entry.type === "tool") {
+        output.push(entry.tool);
+        for (const block of entry.tool.content) {
+          const part = record(block);
+          if (part.type === "terminal")
+            output.push(transcript.terminals[str(part.terminalId)]);
+        }
+      } else if (entry.type === "subagent") {
+        output.push(entry.worker);
+      } else if (entry.message.planReview) {
+        output.push(entry.message.planReview);
+      }
+    }
+    return output;
+  }, [messages, visibleRequests, child, transcript.plan, transcript.terminals, entries]);
   const startingLabel = startingPrompt
     ? startingPrompt.worktree && !session.worktreeId
       ? "Creating worktree…"
@@ -1743,7 +1760,7 @@ export function Chat({
                 <ChatScroller
                   key={`${session.id}:${activeTab}`}
                   ready
-                  latestOutput={latestOutput}
+                  readOutput={readChatOutput}
                   heightCache={
                     (conversationHeights.current[
                       `${session.id}:${child ?? "root"}`
