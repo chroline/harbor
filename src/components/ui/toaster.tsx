@@ -233,9 +233,11 @@ function ToastCard({
       const content = _.current;
       if (!content) return;
       const copy = copyRef.current;
+      const icon = content.querySelector(".ui-tsc__icon");
       const measure = () => {
         const text = copy?.parentElement;
         if (copy && text) {
+          content.toggleAttribute("data-tall-copy", copy.offsetHeight > icon.offsetHeight);
           // Keep the outgoing copy in the same place when the text layout changes.
           copyPosition.current = {
             top: text.offsetTop + copy.offsetTop,
