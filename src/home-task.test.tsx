@@ -1387,7 +1387,7 @@ it.each(["idle", "working"])("hides a %s project agent and its running subagents
   expect(screen.queryByTestId("selected-worker")).toBeNull();
 });
 
-it("restores a saved project agent tab as its own chat", () => {
+it("restores a saved project agent as one chat in navigation history", async () => {
   const root = { ...session, id: "lead", isOrchestrator: true, projectId: "repo" };
   const agent = { ...session, id: "agent", title: "API work", parentSessionId: root.id, projectId: "repo" };
   mocks.initialSessions = [root, agent];
@@ -1396,6 +1396,12 @@ it("restores a saved project agent tab as its own chat", () => {
   expect(screen.getByLabelText("Active chat").textContent).toBe(agent.title);
   expect(screen.queryByTestId("selected-worker")).toBeNull();
   expect(JSON.parse(localStorage.getItem("harbor.last-view")!)).toEqual({ session: agent.id });
+
+  fireEvent.click(screen.getByRole("button", { name: /Search ·/ }));
+  const search = within(await screen.findByRole("dialog", { name: "Search" }));
+  fireEvent.click(search.getByRole("option", { name: /API work/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Back ·/ }));
+  await waitFor(() => expect(screen.queryByLabelText("Active chat")).toBeNull());
 });
 
 it("uses a project agent's running subagent title without listing it in navigation", () => {

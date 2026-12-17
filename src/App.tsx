@@ -202,12 +202,14 @@ export default function App() {
   } = useStore();
   const [history, setHistory] = useState(restoreHistory);
   const [warmChatSwitch, setWarmChatSwitch] = useState(false);
-  const entry = history.entries[history.index];
-  // Older builds saved project agents as tabs of the project lead.
-  const view: View = typeof entry === "object" && entry.child && projectsEnabled &&
-    data.sessions.some((s) => s.id === entry.child && s.parentSessionId === entry.session && !s.archived)
-      ? { session: entry.child }
-      : entry;
+  const view = history.entries[history.index];
+  // Replace legacy project tabs in place so Back and Forward use the agent's chat.
+  if (projectsEnabled && typeof view === "object" && view.child &&
+      data.sessions.some((s) => s.id === view.child && s.parentSessionId === view.session && !s.archived)) {
+    const entries = [...history.entries];
+    entries[history.index] = { session: view.child };
+    setHistory({ ...history, entries });
+  }
   const {
     sidebar,
     setSidebar,
