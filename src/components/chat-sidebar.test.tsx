@@ -162,6 +162,8 @@ it("opens with a launcher and opens Changes, Pull request, Agents, and Processes
   const openFromMenu = async (name: string) => {
     await user.click(within(sidebar).getByRole("button", { name: "Open sidebar tab" }));
     await user.click(await screen.findByRole("menuitem", { name }));
+    // The previous menu stays mounted during its exit animation.
+    await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).toBeNull());
   };
 
   await openFromMenu("Pull request");
