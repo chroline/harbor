@@ -2,7 +2,6 @@ import { ThinkingIndicator, ThinkingIndicatorGlyph } from "./components/ui/think
 import { ROW_LEAVE_MS, SidebarConversationRow } from "./components/SidebarConversationRow";
 import { ProjectDialog } from "./components/ProjectDialog";
 import { projectGlyph } from "./components/ProjectIcon";
-import { ProjectContext } from "./components/ProjectContext";
 import type { Project } from "./lib/bindings/Project";
 import { Tooltip } from "./components/ui/tooltip";
 import {
@@ -277,13 +276,11 @@ export default function App() {
     try {
       await call("delete_project", { projectId: deletingProject.id });
       if (typeof view === "object" && data.sessions.some((s) => s.id === view.session && s.projectId === deletingProject.id)) go("home");
-      setContextOpen(false);
       setDeletingProject(null);
       await refresh();
     } catch (e) { setError(String(e)); await refresh(); }
     finally { projectDeletePending.current = false; setProjectDeleteBusy(false); }
   };
-  const [contextOpen, setContextOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   // Prompts of tasks whose worktree or agent is still starting, by session.
   const [startingTasks, setStartingTasks] = useState<
@@ -437,7 +434,6 @@ export default function App() {
       setHistory((current) => visit(current, next));
     });
     setSearch(false);
-    setContextOpen(false);
     setStartingProject(null);
   };
   const newTask = () => {
@@ -472,7 +468,6 @@ export default function App() {
       creatingRef.current = true;
       setCreating(true);
       setStartingProject(project);
-      setContextOpen(false);
       try {
         const started = await call<SessionRecord>("start_project", {
           projectId: project.id,
@@ -491,7 +486,6 @@ export default function App() {
       }
     } catch (e) { setError(String(e)); if (throwOnError) throw e; }
   };
-  const contextProject = projectsEnabled && active && isProjectSession(active) ? data.projects.find((p) => p.id === active.projectId) : undefined;
   const canCreate =
     ready &&
     !!provider &&
@@ -931,7 +925,6 @@ export default function App() {
           <div ref={setSidebarTabsTarget} className="topbar-sidebar-tabs" />
         )}
         <div className="topbar-right">
-          {contextProject && <Button variant="ghost" size="compact" aria-expanded={contextOpen} onClick={() => setContextOpen((v) => !v)}>Context</Button>}
           {!desktop && <span className="preview-label">Browser preview</span>}
         </div>
       </header>
@@ -1269,7 +1262,6 @@ export default function App() {
             )}
           </SkylineScene>
         </div>
-        {contextOpen && contextProject && <ProjectContext key={contextProject.id} projectId={contextProject.id} sessionId={active?.isOrchestrator || active?.parentSessionId ? active.id : undefined} onClose={() => setContextOpen(false)} />}
       </div>
       {projectsEnabled && projectDialog && <ProjectDialog project={projectDialog === "new" ? undefined : projectDialog} workspaces={data.workspaces} modelMenu={projectDialog === "new" ? <DiscoveryModelMenu state={modelState} provider={provider} onProviderChange={(id) => setProvider(defaultProvider(id))} disabled={creating} /> : undefined} startDisabled={projectDialog === "new" && (!provider || modelState.busy || creating)} onClose={() => setProjectDialog(null)} onSaved={async (project) => { await refresh(); await openProject(project, false, true); }} />}
       {projectsEnabled && (
