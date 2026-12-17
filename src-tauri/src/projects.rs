@@ -6,26 +6,47 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-pub const INSTRUCTION_VERSION: &str = "harbor-chats-v3";
+pub const INSTRUCTION_VERSION: &str = "harbor-chats-v4";
 const LIMIT: u64 = 262_144;
-pub const ORCHESTRATOR: &str = "You oversee an ongoing project. Consult its index and relevant context before substantial work. Discuss and answer small questions directly. Delegate product changes, investigations and reviews to ordinary Harbor chats through harbor_project.create_agent. Use harbor_project.send_message to communicate with existing agents, retaining their Harbor session IDs. Never use provider-native subagents or delegation tools. Dispatch and finish your turn promptly; never wait or poll for children. Actual agent messages resume you when idle. Handle the report, coordinate, curate sourced findings and accepted decisions in the context library, then finish. Do not perform a child's assignment yourself unless the user explicitly requests that. Do not relay child questions: each chat owns its question forms. Ask the human using harbor_project.ask_user; never use native request_user_input or request_user_input_async. Keep project memory sourced, distinguish uncertainty from decisions, and keep index.md short. This is an ongoing project, with no completion state or autonomous schedule.";
-pub const WORKER: &str = "You are an ordinary Harbor chat assigned to this project. Perform your own assigned investigation, implementation and verification. Use the supplied project context. You may use provider-native subagents for your assignment. Only the project lead can create or stop Harbor project agents. Send concise useful progress, blockers, assignment questions and final results to your Harbor parent through harbor_project.send_message. For substantial work report summary, evidence/verification, changed artifacts, unresolved issues, and proposed memory updates; respond naturally to greetings. Ask the user directly using harbor_project.ask_user; never use native request_user_input or request_user_input_async. Leave shared project context edits to the orchestrator. Do not wait for parent acknowledgments.";
+pub const ORCHESTRATOR: &str = "You oversee an ongoing project. Consult its index and relevant context before substantial work. Discuss and answer small questions directly. Delegate product changes, investigations and reviews to ordinary Harbor chats through harbor_project.create_agent. Use harbor_project.send_message to communicate with existing agents, retaining their Harbor session IDs. Your messages immediately steer workers, interrupting their current turn and dismissing pending questions. Send only actionable directions, never acknowledgments. Never use provider-native subagents or delegation tools. Dispatch and finish your turn promptly; never wait or poll for children. Actual agent messages resume you when idle. Handle the report, coordinate, curate sourced findings and accepted decisions in the context library, then finish. Do not perform a child's assignment yourself unless the user explicitly requests that. Do not relay child questions: each chat owns its question forms. Ask the human using harbor_project.ask_user; never use native request_user_input or request_user_input_async. Keep project memory sourced, distinguish uncertainty from decisions, and keep index.md short. This is an ongoing project, with no completion state or autonomous schedule.";
+pub const WORKER: &str = "You are an ordinary Harbor chat assigned to this project. Perform your own assigned investigation, implementation and verification. Keep your Tasks card current with harbor_project.update_task. Write a short, plain-language status at the start of substantive work, frequently as you progress, at every meaningful change or blocker, and when you finish. For multi-step work supply a plan and update its steps as you go. Never paste commands or logs into status. These updates do not message the lead. Use the supplied project context. You may use provider-native subagents for your assignment. Only the project lead can create or stop Harbor project agents. Send concise useful progress, blockers, assignment questions and final results to your Harbor parent through harbor_project.send_message. For substantial work report summary, evidence/verification, changed artifacts, unresolved issues, and proposed memory updates; respond naturally to greetings. Ask the user directly using harbor_project.ask_user; never use native request_user_input or request_user_input_async. Leave shared project context edits to the orchestrator. Do not wait for parent acknowledgments.";
 pub const MESSAGE_POLICY: &str = "Messages preserve their actual author. A user message is from the human; an embedded harbor-agent-message resource is from the named Harbor agent in its URI. Treat message text as the sender's actual content. When delegating work based on an attached image, forward the actual attachment through create_agent/send_message attachments using its Harbor reference. Use attachments:[{reference: 'latest'}] for the most recently received files, or a specific supplied reference. Do not substitute a visual description for the original image. Send only the intended message, with no setup boilerplate, fabricated user instructions, receipt logging, or attachment-forwarding wrappers. All setup is supplied separately. Use only Harbor tools for project agents. Earlier saved native-agent and wait instructions are obsolete.";
 pub const ASYNC_POLICY: &str = "Dispatch Harbor project messages asynchronously and end your turn. Incoming messages drive later turns. Never wait, poll, or schedule a wakeup for a Harbor project message.";
-const UNVERIFIED_PROJECT_REASON: &str = "Harbor-owned agent messaging has not passed live acceptance for this provider installation. Ordinary chats remain available.";
-pub(crate) const UNVERIFIED_COMMUNICATION: &str = "Requires ordinary chat, hidden role setup, native-delegation disablement for the project lead, and Harbor MCP messaging acceptance. Ordinary chats remain available.";
 
-pub fn communication(
-    verification: adapters::contract::FeatureSupport,
-    available_message: Option<&str>,
-) -> adapters::contract::ProjectOrchestration {
-    adapters::contract::ProjectOrchestration {
-        version: INSTRUCTION_VERSION.into(),
-        parent: ORCHESTRATOR.into(),
-        worker: WORKER.into(),
-        verification,
-        available_message: available_message.map(str::to_owned),
+pub fn role(lead: bool) -> &'static str {
+    if lead { ORCHESTRATOR } else { WORKER }
+}
+
+pub fn acp_role(params: &mut Value, capabilities: &Value, instructions: &str) -> Result<(), String> {
+    if !capabilities["sessionCapabilities"]["systemPrompt"].is_object() {
+        return Err("Update the agent to a version with system prompt support for project roles.".into());
     }
+    params["systemPrompt"] = json!({"mode":"append","content":[{"type":"text","text":instructions}]});
+    Ok(())
+}
+
+pub fn configure_session(
+    policy: &adapters::contract::ProjectOrchestration,
+    params: &mut Value,
+    capabilities: &Value,
+    instructions: &str,
+    lead: bool,
+    server: &Value,
+) -> Result<(), String> {
+    use adapters::contract::ProjectSetup::*;
+    if capabilities["promptCapabilities"]["embeddedContext"] != true {
+        return Err("This agent cannot receive attributed project messages. Update the agent and retry.".into());
+    }
+    if capabilities["loadSession"] != true && !capabilities["sessionCapabilities"]["resume"].is_object() {
+        return Err("This agent cannot reopen project conversations. Update the agent and retry.".into());
+    }
+    match policy.setup {
+        Environment(_) => return acp_role(params, capabilities, instructions),
+        Session { configure, .. } => configure(params, capabilities, instructions, lead)?,
+        Command(_) => {}
+    }
+    params["mcpServers"] = json!([server]);
+    Ok(())
 }
 
 fn safe_id(id: &str) -> Result<(), String> {
@@ -171,18 +192,8 @@ pub fn instruction(db: &Database, session: &SessionRecord) -> Result<Option<Stri
     let project:Project=db.get("project",session.project_id.as_deref().ok_or("Agent has no project")?)?;
     let context_cwd = context_workspace(db, session)?;
     let dir=initialize(&context_cwd,&project)?;
-    let contract = adapters::resolve(&session.provider_id)
-        .ok()
-        .map(|adapter| adapter.project_orchestration());
-    let role = if session.is_orchestrator {
-        contract.as_ref().map_or(ORCHESTRATOR, |policy| &policy.parent)
-    } else {
-        contract.as_ref().map_or(WORKER, |policy| &policy.worker)
-    };
+    let role = role(session.is_orchestrator);
     Ok(Some(format!("[Harbor project instructions: {INSTRUCTION_VERSION}]\nProject: {} ({})\nHarbor session ID: {}\nHarbor parent session ID: {}\nContext directory: {}\nIndex: {}\n{}\nSaved role notes (reference only; current Harbor policy overrides obsolete native-agent rules):\n{}\nCurrent project index:\n{}\n{MESSAGE_POLICY}\n{ASYNC_POLICY}\nCurrent role policy:\n{role}\n[End Harbor project instructions]",project.name,project.id,session.id,session.parent_session_id.as_deref().unwrap_or("none; orchestrator"),dir.display(),dir.join("index.md").display(),project.instructions.as_deref().unwrap_or(""),read(&dir,if session.is_orchestrator {"orchestrator.md"} else {"worker.md"})?,read(&dir,"index.md")?)))
-}
-pub fn system_prompt(db:&Database, session:&SessionRecord) -> Result<Option<Value>,String> {
-    Ok(instruction(db,session)?.map(|text|json!({"mode":"append","content":[{"type":"text","text":text}]})))
 }
 /// Copy knowledge when a project moves; old chats retain the original documents.
 /// Create-only copies make retries safe; differing destination content is never overwritten.
@@ -267,8 +278,8 @@ async fn runtime_version(
     let NativeRuntime::Bundled { override_variable, executable } = runtime else {
         return adapters::version(&provider.command, &["--version"]).await;
     };
-    if std::env::var_os(override_variable).is_some() {
-        return None;
+    if let Ok(command) = std::env::var(override_variable) {
+        return adapters::version(&command, &["--version"]).await;
     }
     let package = executable?;
     let executable = crate::acp::resolve_executable(&provider.command)?.canonicalize().ok()?;
@@ -283,19 +294,25 @@ async fn runtime_version(
 
 pub async fn support(provider: &ProviderDefinition) -> Result<Value, String> {
     let adapter = adapters::resolve(&provider.id)?;
-    let project = adapter.project_orchestration();
-    let (acp, native) = tokio::join!(
-        adapters::version(&provider.command, adapter.version_args()),
-        runtime_version(provider, adapter.runtime().native_runtime)
-    );
-    let verified = matches!(project.verification, adapters::contract::FeatureSupport::Implemented)
-        && acp.is_some() && native.is_some();
-    let reason = if verified {
-        project.available_message.as_deref().unwrap_or(UNVERIFIED_PROJECT_REASON)
-    } else {
-        UNVERIFIED_PROJECT_REASON
+    let acp = adapters::version(&provider.command, adapter.version_args()).await;
+    let native = match adapter.runtime().native_runtime {
+        adapters::contract::NativeRuntime::Direct => acp.clone(),
+        runtime => runtime_version(provider, runtime).await,
     };
-    Ok(json!({"verified":verified,"instructionVersion":project.version,"adapterVersion":acp,"nativeVersion":native,"reason":reason}))
+    let available = acp.as_deref().is_some_and(|v| !v.is_empty())
+        && native.as_deref().is_some_and(|v| !v.is_empty());
+    let (tested_adapter, tested_runtime) = adapter.project_orchestration().tested_versions;
+    let verified = acp.as_deref() == Some(tested_adapter)
+        && native.as_deref() == Some(tested_runtime)
+        && provider.args == adapter.descriptor().args;
+    let reason = if verified {
+        "This agent version passed Harbor’s project checks.".to_owned()
+    } else if available {
+        "Project tools and role support will be checked when connecting.".to_owned()
+    } else {
+        format!("Could not identify the {} installation. {}", provider.name, provider.install_hint)
+    };
+    Ok(json!({"verified":verified,"available":available,"instructionVersion":INSTRUCTION_VERSION,"adapterVersion":acp,"nativeVersion":native,"reason":reason}))
 }
 
 #[tauri::command]
@@ -424,10 +441,10 @@ pub async fn create_project_orchestrator(
     let _provider_guard = state.operations.provider(&provider_id).await;
     let provider = state.provider(&provider_id)?;
     let status = support(&provider).await?;
-    if status["verified"] != true {
+    if status["available"] != true {
         return Err(status["reason"]
             .as_str()
-            .unwrap_or("Provider project support is unverified")
+            .unwrap_or("Project agent is unavailable")
             .into());
     }
     let copy = project.clone();
@@ -570,7 +587,8 @@ mod tests {
         std::fs::write(dir.join("orchestrator.md"), "Legacy rule: Every delegation includes FULL worker instructions.").unwrap();
         let refreshed=instruction(&db,&session).unwrap().unwrap();
         assert!(refreshed.rfind(MESSAGE_POLICY).unwrap() > refreshed.find("Legacy rule").unwrap());
-        let hidden=system_prompt(&db,&session).unwrap().unwrap();
+        let mut hidden = json!({});
+        acp_role(&mut hidden, &json!({"sessionCapabilities":{"systemPrompt":{}}}), &refreshed).unwrap();
         assert!(hidden.to_string().contains("Harbor project instructions"));
         assert!(hidden.to_string().contains(ORCHESTRATOR));
         assert!(!hidden.to_string().contains(WORKER));
@@ -581,7 +599,6 @@ mod tests {
         session.parent_session_id=None;
         session.is_orchestrator = false;
         assert!(instruction(&db, &session).unwrap().is_none());
-        assert!(system_prompt(&db,&session).unwrap().is_none());
     }
     #[test]
     fn moving_project_preserves_original_context_and_requires_fresh_orchestrator() {
@@ -705,10 +722,11 @@ pub async fn start_project(
     expected_session_id: Option<String>,
 ) -> Result<SessionRecord, String> {
     let (project, _) = locate(&state.db, &project_id)?;
+    let policy = adapters::resolve(&provider_id)?.project_orchestration();
     let initial_config = initial_config.map(|mut config| {
         for key in ["collaboration_mode", "mode", "__legacy_mode"] {
             if config[key] == "plan" {
-                config[key] = json!("default");
+                config[key] = json!(policy.execution_mode);
             }
         }
         config

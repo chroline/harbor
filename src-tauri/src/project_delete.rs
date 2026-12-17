@@ -243,12 +243,18 @@ mod tests {
             .unwrap();
         db.put("project-start", "root", &json!({"status":"completed"}))
             .unwrap();
+        for owner in [p.id.as_str(), &other.id, &p.workspace_id, "child"] {
+            db.put("preference", &format!("{owner}:codex"), &json!({"model":"saved"})).unwrap();
+        }
         db.purge_project(
             &p.id,
-            &vec!["root".into(), "old".into()],
+            &["root".into(), "old".into(), "child".into()],
             &vec!["orphan".into()],
         )
         .unwrap();
+        for (owner, retained) in [(p.id.as_str(), false), ("child", false), (&other.id, true), (&p.workspace_id, true)] {
+            assert_eq!(db.get::<Value>("preference", &format!("{owner}:codex")).is_ok(), retained);
+        }
         assert!(db.get::<Project>("project", &p.id).is_err());
         assert!(db.get::<SessionRecord>("session", "old").is_err());
         assert!(db.get::<Value>("subagent", "root:child").is_err());

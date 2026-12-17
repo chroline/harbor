@@ -1378,7 +1378,11 @@ it("nests running subagents under pinned and workspace chats until each one fini
   expect(screen.getByTestId("selected-worker").textContent).toBe("two");
 });
 
-it.each(["idle", "working"])("hides a %s project agent and its running subagents throughout the sidebar", async (status) => {
+it.each([
+  { status: "working", nested: false },
+  { status: "connecting", nested: false },
+  { status: "idle", nested: true },
+])("shows Working only on the project row for a $status agent with nested activity $nested", async ({ status, nested }) => {
   const root = { ...session, id: "lead", title: "Project orchestrator", isOrchestrator: true, projectId: "repo" };
   const agent = { ...session, id: "agent", title: "API work", parentSessionId: root.id, projectId: "repo", status };
   const ordinary = { ...session, id: "ordinary", title: "Ordinary workspace chat" };
@@ -1386,7 +1390,7 @@ it.each(["idle", "working"])("hides a %s project agent and its running subagents
   mocks.projectActiveId = root.id;
   mocks.call.mockResolvedValue(root);
   localStorage.setItem(PINNED_CHATS_KEY, JSON.stringify([ordinary.id, agent.id]));
-  mocks.activeSubagents = {
+  if (nested) mocks.activeSubagents = {
     [agent.id]: [{ sessionId: "native", parentId: "wire", title: "Check headers", status: "running", description: null }],
   };
   render(<App />);
@@ -1395,8 +1399,8 @@ it.each(["idle", "working"])("hides a %s project agent and its running subagents
     expect(section.queryByRole("button", { name: /API work|Check headers|Project orchestrator/ })).toBeNull();
   }
   const projects = within(screen.getByRole("region", { name: "Projects" }));
-  const project = projects.getByRole("button", { name: "Harbor" });
-  expect(project.getAttribute("aria-busy")).toBeNull();
+  const project = projects.getByRole("button", { name: /Harbor.*Working/ });
+  expect(project.getAttribute("aria-busy")).toBe("true");
   expect(projects.queryByRole("list", { name: "Agents in Harbor" })).toBeNull();
   fireEvent.click(project);
   await waitFor(() => expect(screen.getByLabelText("Active chat").textContent).toBe(root.title));
@@ -1450,7 +1454,11 @@ it("shows only the active project row after starting fresh", () => {
   const current = { ...session, id: "current-root", title: "Harbor", isOrchestrator: true, projectId: "repo", workspaceId: "workspace" };
   const previous = { ...current, id: "previous-root" };
   const child = { ...current, id: "actual-agent", title: "Implementation", isOrchestrator: false, parentSessionId: current.id };
-  mocks.initialSessions = [current, previous, child];
+  mocks.initialSessions = [
+    current, previous, child,
+    { ...child, id: "old-worker", parentSessionId: previous.id, status: "working" },
+    { ...child, id: "archived-worker", archived: true, status: "working" },
+  ];
   mocks.projectActiveId = current.id;
   render(<App />);
   const projects = within(screen.getByRole("region", { name: "Projects" }));

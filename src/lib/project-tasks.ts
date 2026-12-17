@@ -12,9 +12,8 @@ import type { PullRequestSnapshot } from "./bindings/PullRequestSnapshot";
 export type TaskStep = { title: string; status: string };
 type Progress = {
   sequence: number;
-  input?: string;
-  human?: boolean;
-  activity?: string;
+  status?: string;
+  plan?: TaskStep[];
   steps?: TaskStep[];
   stop?: string;
 };
@@ -52,20 +51,21 @@ export function taskUpdate(
   if (previous && sequence <= previous.sequence) return previous;
   const payload = record(event.payload);
   if (payload.childId) return previous;
+  if (kind === "project_task") {
+    const plan = Array.isArray(payload.plan)
+      ? payload.plan.map(record).map(step => ({ title: str(step.title), status: str(step.status) }))
+      : previous?.plan;
+    return { ...previous, sequence, status: str(payload.status), plan };
+  }
+  // A chat turn changes the running state, never the worker's own progress report.
   if (kind === "agent_message" || kind === "user_message")
-    return {
-      sequence,
-      input: str(payload.text).trim().slice(0, 240),
-      human: kind === "user_message",
-    };
+    return { sequence, status: previous?.status, plan: previous?.plan };
   if (kind === "turn_complete")
     return { ...previous, sequence, stop: str(payload.stopReason, "end_turn") };
   if (kind !== "session/update") return previous;
   if (isForeignStream(payload, event.sessionId, wireId, subagentIds))
     return previous;
   const update = record(payload.update);
-  if (update.sessionUpdate === "tool_call")
-    return { ...previous, sequence, activity: str(update.title).slice(0, 240) };
   if (update.sessionUpdate !== "plan") return previous;
   const steps = array(update.entries)
     .map(record)
@@ -191,12 +191,10 @@ export type ProjectTask = {
     error?: string | null;
   };
   native?: boolean;
-  isOrchestrator?: boolean;
   ownerId?: string;
   ownerTitle?: string;
   title: string;
   detail?: string;
-  liveActivity?: string;
   group: TaskGroup;
   steps: TaskStep[];
   pr?: PullRequestDetails;
@@ -230,31 +228,15 @@ export function projectTasks(
       entry.owners.push(session.id);
       open.set(pr.url, entry);
     }
+    if (!session.parentSessionId || session.isOrchestrator) continue;
     const info = progress[session.id];
-    const steps = info?.steps ?? [];
+    const steps = info?.plan ?? info?.steps ?? [];
     const group = taskGroup(session.status, info?.stop);
-    // Exclude the greeting and automatic replies unless the project needs input.
-    if (
-      session.isOrchestrator &&
-      group !== "attention" &&
-      !steps.length &&
-      !info?.human
-    )
-      continue;
-    const liveActivity = group === "working" ? info?.activity : undefined;
     tasks.push({
       session,
-      isOrchestrator: session.isOrchestrator,
       group,
-      title:
-        session.isOrchestrator && info?.human && info.input
-          ? info.input
-          : session.title,
-      detail:
-        session.error ||
-        (liveActivity && !steps.length ? liveActivity : undefined) ||
-        (session.isOrchestrator ? undefined : info?.input),
-      liveActivity: !steps.length ? liveActivity : undefined,
+      title: session.title,
+      detail: info?.status,
       steps: steps.map((step) => {
         if (step.status !== "in_progress" || group === "working") return step;
         const wasCanceled =

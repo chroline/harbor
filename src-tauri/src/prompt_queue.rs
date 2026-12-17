@@ -438,10 +438,40 @@ impl Coordinator {
             for m in messages {if !q.pending.iter().any(|p|p.view.id==m.id) {q.pending.push(Pending{agent_message:Some(m.clone()),view:QueuedPrompt{sender_title:Some(m.sender_title),id:m.id,text:m.text,attachments:m.attachments.iter().map(|f|f.name.clone()).collect(),intent:SubmissionIntent::Send,editing:false},files:m.attachments,edit_owner:None});q.snapshot.paused=true;q.snapshot.error=Some("Delivery was interrupted. Check the transcript before resuming.".into());}}
         });self.publish(state,snapshot);Ok(())
     }
-    pub fn submit_agent(&self,state:&Arc<AppState>,message:&crate::project_agents::Message) -> QueueSnapshot {
-        let item=Pending{agent_message:Some(message.clone()),view:QueuedPrompt{sender_title:Some(message.sender_title.clone()),id:message.id.clone(),text:message.text.clone(),attachments:message.attachments.iter().map(|f|f.name.clone()).collect(),intent:SubmissionIntent::Send,editing:false},files:message.attachments.clone(),edit_owner:None};
-        let snapshot=self.change(&message.recipient_id,&None,|q|{if !q.pending.iter().any(|p|p.view.id==message.id){q.pending.push(item);}});
-        self.publish(state,snapshot.clone());self.start(state,&message.recipient_id,&None);snapshot
+    pub async fn submit_agent(
+        &self, state: &Arc<AppState>, message: &crate::project_agents::Message, steer: bool,
+    ) -> Result<(), String> {
+        let session = &message.recipient_id;
+        let intent = if steer { SubmissionIntent::Steer } else { SubmissionIntent::Send };
+        if steer {
+            validate(state, session, &None, &intent).await?;
+        }
+        let item = Pending {
+            agent_message: Some(message.clone()),
+            view: QueuedPrompt {
+                sender_title: Some(message.sender_title.clone()),
+                id: message.id.clone(),
+                text: message.text.clone(),
+                attachments: message.attachments.iter().map(|f| f.name.clone()).collect(),
+                intent, editing: false,
+            },
+            files: message.attachments.clone(), edit_owner: None,
+        };
+        let mut interrupt = false;
+        let snapshot = self.change(session, &None, |q| {
+            if q.pending.iter().any(|p| p.view.id == message.id) { return; }
+            // Explicit recovery still owns interrupted work after a restart.
+            if steer && (!q.snapshot.paused || q.pending.is_empty()) {
+                q.enqueue(item);
+                interrupt = true;
+            } else {
+                q.pending.push(item);
+            }
+        });
+        self.publish(state, snapshot);
+        if interrupt { self.steer(state, session, &None).await; }
+        self.start(state, session, &None);
+        Ok(())
     }
     pub async fn steer(&self, state: &Arc<AppState>, session: &str, child: &Option<String>) {
         let result=async {

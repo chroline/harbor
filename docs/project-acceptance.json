@@ -1,0 +1,367 @@
+[
+  {
+    "provider": "codex",
+    "adapterVersion": "@agentclientprotocol/codex-acp 2.3.0",
+    "nativeVersion": "codex-cli 0.164.0",
+    "instructionVersion": "harbor-chats-v4",
+    "toolsDiscovered": true,
+    "ordinaryChild": true,
+    "nativeSubagents": 0,
+    "childModelSwitch": "gpt-6.1-terra",
+    "questionAnswer": "HARBOR-ANSWER-42",
+    "workerToLead": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "leadToWorker": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "copies": {
+      "assignmentReply": 1,
+      "followup": 1,
+      "humanAttachment": 1,
+      "restoredHumanAttachment": 1
+    },
+    "peers": {
+      "siblingCopies": 1,
+      "workerStatusAndPlan": true,
+      "multipleChoice": true,
+      "sharedFolderIsolation": true,
+      "selfDeliveryDenied": true
+    },
+    "project": {
+      "model": "gpt-6-luna",
+      "introductionOnce": true,
+      "contextRefreshed": true,
+      "leadAnswered": true,
+      "workerInherited": true,
+      "busyFreshRejected": true,
+      "roleEnforced": true,
+      "listedBothRoles": true,
+      "workerStopped": true,
+      "createAndSendIdempotent": true
+    },
+    "recovery": {
+      "restoredWorker": true,
+      "freshPreservedHistory": true,
+      "staleFamilyDenied": true,
+      "staleReplacementDenied": true,
+      "workspaceMove": true,
+      "sharedWorkspacePreserved": true,
+      "interrupted": 2,
+      "cancelled": 1,
+      "resumedCopies": 1,
+      "deletedConversations": 3
+    },
+    "image": {
+      "model": "gpt-6-luna",
+      "exactImageBytesPreserved": true,
+      "childPreviewPersisted": true,
+      "returnedImageBytesPreserved": true,
+      "parentPreviewPersisted": true,
+      "describedBackgroundAndShape": true,
+      "extraTextMessages": 0
+    },
+    "messagesAfterRestart": 6,
+    "redispatched": false
+  },
+  {
+    "provider": "claude",
+    "adapterVersion": "0.97.0",
+    "nativeVersion": "2.1.310 (Claude Code)",
+    "instructionVersion": "harbor-chats-v4",
+    "toolsDiscovered": true,
+    "ordinaryChild": true,
+    "nativeSubagents": 0,
+    "childModelSwitch": "default",
+    "questionAnswer": "HARBOR-ANSWER-42",
+    "workerToLead": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "leadToWorker": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "copies": {
+      "assignmentReply": 1,
+      "followup": 1,
+      "humanAttachment": 1,
+      "restoredHumanAttachment": 1
+    },
+    "peers": {
+      "siblingCopies": 1,
+      "workerStatusAndPlan": true,
+      "multipleChoice": true,
+      "sharedFolderIsolation": true,
+      "selfDeliveryDenied": true
+    },
+    "project": {
+      "model": "sonnet",
+      "introductionOnce": true,
+      "contextRefreshed": true,
+      "leadAnswered": true,
+      "workerInherited": true,
+      "busyFreshRejected": true,
+      "roleEnforced": true,
+      "listedBothRoles": true,
+      "workerStopped": true,
+      "createAndSendIdempotent": true
+    },
+    "recovery": {
+      "restoredWorker": true,
+      "freshPreservedHistory": true,
+      "staleFamilyDenied": true,
+      "staleReplacementDenied": true,
+      "workspaceMove": true,
+      "sharedWorkspacePreserved": true,
+      "interrupted": 2,
+      "cancelled": 1,
+      "resumedCopies": 1,
+      "deletedConversations": 3
+    },
+    "image": {
+      "model": "sonnet",
+      "exactImageBytesPreserved": true,
+      "childPreviewPersisted": true,
+      "returnedImageBytesPreserved": true,
+      "parentPreviewPersisted": true,
+      "describedBackgroundAndShape": true,
+      "extraTextMessages": 0
+    },
+    "messagesAfterRestart": 6,
+    "redispatched": false
+  },
+  {
+    "provider": "grok",
+    "adapterVersion": "grok 1.0.77 (50ca579fa996) [stable]",
+    "nativeVersion": "grok 1.0.77 (50ca579fa996) [stable]",
+    "instructionVersion": "harbor-chats-v4",
+    "toolsDiscovered": true,
+    "ordinaryChild": true,
+    "nativeSubagents": 0,
+    "childModelSwitch": "grok-4.20-0309-reasoning",
+    "questionAnswer": "HARBOR-ANSWER-42",
+    "workerToLead": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "leadToWorker": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "copies": {
+      "assignmentReply": 1,
+      "followup": 1,
+      "humanAttachment": 1,
+      "restoredHumanAttachment": 1
+    },
+    "peers": {
+      "siblingCopies": 1,
+      "workerStatusAndPlan": true,
+      "multipleChoice": true,
+      "sharedFolderIsolation": true,
+      "selfDeliveryDenied": true
+    },
+    "project": {
+      "model": "grok-4.20-0309-non-reasoning",
+      "introductionOnce": true,
+      "contextRefreshed": true,
+      "leadAnswered": true,
+      "workerInherited": true,
+      "busyFreshRejected": true,
+      "roleEnforced": true,
+      "listedBothRoles": true,
+      "workerStopped": true,
+      "createAndSendIdempotent": true
+    },
+    "recovery": {
+      "restoredWorker": true,
+      "freshPreservedHistory": true,
+      "staleFamilyDenied": true,
+      "staleReplacementDenied": true,
+      "workspaceMove": true,
+      "sharedWorkspacePreserved": true,
+      "interrupted": 2,
+      "cancelled": 1,
+      "resumedCopies": 1,
+      "deletedConversations": 3
+    },
+    "image": {
+      "model": "grok-4.20-0309-non-reasoning",
+      "exactImageBytesPreserved": true,
+      "childPreviewPersisted": true,
+      "returnedImageBytesPreserved": true,
+      "parentPreviewPersisted": true,
+      "describedBackgroundAndShape": true,
+      "extraTextMessages": 0
+    },
+    "messagesAfterRestart": 6,
+    "redispatched": false
+  },
+  {
+    "provider": "opencode",
+    "adapterVersion": "1.19.6",
+    "nativeVersion": "1.19.6",
+    "instructionVersion": "harbor-chats-v4",
+    "toolsDiscovered": true,
+    "ordinaryChild": true,
+    "nativeSubagents": 0,
+    "childModelSwitch": "xai/grok-4.20-0309-non-reasoning",
+    "questionAnswer": "HARBOR-ANSWER-42",
+    "workerToLead": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "leadToWorker": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "copies": {
+      "assignmentReply": 1,
+      "followup": 1,
+      "humanAttachment": 1,
+      "restoredHumanAttachment": 1
+    },
+    "peers": {
+      "siblingCopies": 1,
+      "workerStatusAndPlan": true,
+      "multipleChoice": true,
+      "sharedFolderIsolation": true,
+      "selfDeliveryDenied": true
+    },
+    "project": {
+      "model": "opencode/big-pickle",
+      "introductionOnce": true,
+      "contextRefreshed": true,
+      "leadAnswered": true,
+      "workerInherited": true,
+      "busyFreshRejected": true,
+      "roleEnforced": true,
+      "listedBothRoles": true,
+      "workerStopped": true,
+      "createAndSendIdempotent": true
+    },
+    "recovery": {
+      "restoredWorker": true,
+      "freshPreservedHistory": true,
+      "staleFamilyDenied": true,
+      "staleReplacementDenied": true,
+      "workspaceMove": true,
+      "sharedWorkspacePreserved": true,
+      "interrupted": 2,
+      "cancelled": 1,
+      "resumedCopies": 1,
+      "deletedConversations": 3
+    },
+    "image": {
+      "model": "xai/grok-4.20-0309-non-reasoning",
+      "exactImageBytesPreserved": true,
+      "childPreviewPersisted": true,
+      "returnedImageBytesPreserved": true,
+      "parentPreviewPersisted": true,
+      "describedBackgroundAndShape": true,
+      "extraTextMessages": 3
+    },
+    "messagesAfterRestart": 8,
+    "redispatched": false
+  },
+  {
+    "provider": "antigravity",
+    "adapterVersion": "1.5.29",
+    "nativeVersion": "1.5.29",
+    "instructionVersion": "harbor-chats-v4",
+    "toolsDiscovered": true,
+    "ordinaryChild": true,
+    "nativeSubagents": 0,
+    "childModelSwitch": "gemini-4-carbon",
+    "questionAnswer": "HARBOR-ANSWER-42",
+    "workerToLead": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "leadToWorker": {
+      "steeredBeforeQueuedHuman": true,
+      "senderReturnedWithoutWaiting": true,
+      "questionCancelledBySteer": true,
+      "agentCopies": 1,
+      "humanCopies": 1
+    },
+    "copies": {
+      "assignmentReply": 1,
+      "followup": 1,
+      "humanAttachment": 1,
+      "restoredHumanAttachment": 1
+    },
+    "peers": {
+      "siblingCopies": 1,
+      "workerStatusAndPlan": true,
+      "multipleChoice": true,
+      "sharedFolderIsolation": true,
+      "selfDeliveryDenied": true
+    },
+    "project": {
+      "model": "gemini-4-neon",
+      "introductionOnce": true,
+      "contextRefreshed": true,
+      "leadAnswered": true,
+      "workerInherited": true,
+      "busyFreshRejected": true,
+      "roleEnforced": true,
+      "listedBothRoles": true,
+      "workerStopped": true,
+      "createAndSendIdempotent": true
+    },
+    "recovery": {
+      "restoredWorker": true,
+      "freshPreservedHistory": true,
+      "staleFamilyDenied": true,
+      "staleReplacementDenied": true,
+      "workspaceMove": true,
+      "sharedWorkspacePreserved": true,
+      "interrupted": 2,
+      "cancelled": 1,
+      "resumedCopies": 1,
+      "deletedConversations": 3
+    },
+    "image": {
+      "model": "gemini-4-neon",
+      "exactImageBytesPreserved": true,
+      "childPreviewPersisted": true,
+      "returnedImageBytesPreserved": true,
+      "parentPreviewPersisted": true,
+      "describedBackgroundAndShape": true,
+      "extraTextMessages": 0
+    },
+    "messagesAfterRestart": 7,
+    "redispatched": false
+  }
+]

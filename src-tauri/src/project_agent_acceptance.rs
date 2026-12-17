@@ -3,6 +3,7 @@ use crate::{types::*, AppState};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 use tauri::Manager;
+mod lifecycle;
 
 pub fn start(state: Arc<AppState>) -> Result<(), String> {
     let Ok(phase) = std::env::var("HARBOR_AGENT_ACCEPTANCE") else {
@@ -20,7 +21,7 @@ pub fn start(state: Arc<AppState>) -> Result<(), String> {
         );
     }
     tauri::async_runtime::spawn(async move {
-        let result = tokio::time::timeout(Duration::from_secs(240), run(&state, &phase))
+        let result = tokio::time::timeout(Duration::from_secs(540), run(&state, &phase))
             .await
             .map_err(|_| "Packaged agent acceptance timed out".to_owned())
             .and_then(|r| r);
@@ -66,6 +67,34 @@ async fn prompt(
 async fn service_requests(state: &Arc<AppState>) -> Result<(), String> {
     service_requests_except(state, None).await
 }
+// OpenCode can ask to read the disposable note outside its working directory.
+// Restrict this exception to that exact fixture and a single approval.
+fn fixture_note(data: &std::path::Path, tool: &Value) -> bool {
+    let Some(path) = tool["rawInput"]["filepath"]
+        .as_str()
+        .map(std::path::Path::new)
+    else {
+        return false;
+    };
+    let Some(folder) = path.parent() else {
+        return false;
+    };
+    let root = data.join("attachments");
+    tool["kind"] == "other"
+        && tool["title"] == tool["rawInput"]["parentDir"]
+        && tool["title"].as_str() == folder.to_str()
+        && folder.parent() == Some(root.as_path())
+        && folder
+            .file_name()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| uuid::Uuid::parse_str(v).is_ok())
+        && path.file_name() == Some(std::ffi::OsStr::new("0-acceptance.txt"))
+        && !root.is_symlink()
+        && !folder.is_symlink()
+        && !path.is_symlink()
+        && std::fs::read(path).is_ok_and(|bytes| bytes == b"Harbor attachment 42")
+}
+
 async fn service_requests_except(state: &Arc<AppState>, skip: Option<&str>) -> Result<(), String> {
     let connections = state
         .connections
@@ -83,11 +112,38 @@ async fn service_requests_except(state: &Arc<AppState>, skip: Option<&str>) -> R
             .cloned()
             .collect::<Vec<_>>();
         for request in requests {
-            if skip.is_some_and(|id| request["params"]["sessionId"] == id) {
+            if request["method"] == "elicitation/create"
+                && skip.is_some_and(|id| request["params"]["sessionId"] == id)
+            {
                 continue;
             }
             let answer = match request["method"].as_str().unwrap_or("") {
                 "session/request_permission" => {
+                    let tool = request["params"]["toolCall"]["title"]
+                        .as_str()
+                        .unwrap_or_default();
+                    let allowed = [
+                        "mcp__harbor_project__",
+                        "Run mcp_harbor_project_",
+                        "mcp.harbor_project.",
+                        "harbor_project_",
+                    ]
+                    .iter()
+                    .filter_map(|prefix| tool.strip_prefix(prefix))
+                    .any(|name| {
+                        matches!(
+                            name,
+                            "create_agent"
+                                | "send_message"
+                                | "list_agents"
+                                | "ask_user"
+                                | "stop_agent"
+                                | "update_task"
+                        )
+                    });
+                    if !allowed && !fixture_note(&state.data, &request["params"]["toolCall"]) {
+                        return Err(format!("Unexpected acceptance permission: {tool}"));
+                    }
                     let choice = request["params"]["options"]
                         .as_array()
                         .and_then(|a| a.iter().find(|v| v["kind"] == "allow_once"))
@@ -99,8 +155,15 @@ async fn service_requests_except(state: &Arc<AppState>, skip: Option<&str>) -> R
                         .as_object()
                         .ok_or("No question fields")?;
                     let content = fields
-                        .keys()
-                        .map(|k| (k.clone(), json!("HARBOR-ANSWER-42")))
+                        .iter()
+                        .map(|(k, field)| {
+                            let answer = field["enum"]
+                                .as_array()
+                                .and_then(|options| options.get(1))
+                                .cloned()
+                                .unwrap_or_else(|| json!("HARBOR-ANSWER-42"));
+                            (k.clone(), answer)
+                        })
                         .collect::<serde_json::Map<_, _>>();
                     json!({"action":"accept","content":content})
                 }
@@ -115,7 +178,7 @@ async fn until(
     state: &Arc<AppState>,
     check: impl Fn() -> Result<bool, String>,
 ) -> Result<(), String> {
-    for _ in 0..1200 {
+    for _ in 0..1800 {
         service_requests(state).await?;
         if check()? {
             return Ok(());
@@ -124,7 +187,22 @@ async fn until(
     }
     Err("Expected agent state was not reached".into())
 }
+fn acceptance_provider(state: &AppState) -> Result<ProviderDefinition, String> {
+    let id = std::env::var("HARBOR_SMOKE_PROVIDER").unwrap_or_else(|_| "codex".into());
+    let mut provider = state.provider(&id)?;
+    provider.command = std::env::var("HARBOR_SMOKE_COMMAND")
+        .map_err(|_| "Set HARBOR_SMOKE_COMMAND to an authenticated ACP executable")?;
+    state.db.put("provider", &id, &provider)?;
+    Ok(provider)
+}
+
 async fn run(state: &Arc<AppState>, phase: &str) -> Result<Value, String> {
+    if phase == "lifecycle" {
+        return lifecycle::start(state).await;
+    }
+    if phase == "recover" {
+        return lifecycle::recover(state).await;
+    }
     if phase == "image" {
         return image_forwarding(state).await;
     }
@@ -133,6 +211,12 @@ async fn run(state: &Arc<AppState>, phase: &str) -> Result<Value, String> {
             &std::fs::read(state.data.join("acceptance-create.json")).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
+        if receipt["passed"] != true
+            || receipt["evidence"]["provider"]
+                != std::env::var("HARBOR_SMOKE_PROVIDER").unwrap_or_else(|_| "codex".into())
+        {
+            return Err("Missing successful create evidence for this provider".into());
+        }
         let root = receipt["evidence"]["root"]
             .as_str()
             .ok_or("Missing accepted root")?;
@@ -142,8 +226,13 @@ async fn run(state: &Arc<AppState>, phase: &str) -> Result<Value, String> {
         let messages = state
             .db
             .list::<crate::project_agents::Message>("project-message")?;
-        for id in [root, child] {
+        for (id, native) in [(root, "nativeRoot"), (child, "nativeChild")] {
             let saved = state.db.get::<SessionRecord>("session", id)?;
+            if saved.provider_id != receipt["evidence"]["provider"]
+                || saved.acp_session_id.as_deref() != receipt["evidence"][native].as_str()
+            {
+                return Err("Saved project identity differs from create evidence".into());
+            }
             crate::connect(state, &saved, true).await?;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -168,14 +257,10 @@ async fn run(state: &Arc<AppState>, phase: &str) -> Result<Value, String> {
             json!({"root":root,"child":child,"messages":messages.len(),"redispatched":false,"humanCopies":human}),
         );
     }
-    if phase != "create" {
+    if !matches!(phase, "create" | "connect" | "peers") {
         return Err("Unknown acceptance phase".into());
     }
-    let mut provider = state.provider("codex")?;
-    provider.command = std::env::var("HARBOR_SMOKE_COMMAND")
-        .map_err(|_| "Set HARBOR_SMOKE_COMMAND to an authenticated Codex ACP installation")?;
-    provider.args = vec![];
-    state.db.put("provider", "codex", &provider)?;
+    let provider = acceptance_provider(state)?;
     let workspace = state.data.join("workspace");
     std::fs::create_dir_all(&workspace).map_err(|e| e.to_string())?;
     let project = state.db.save_project(
@@ -187,15 +272,25 @@ async fn run(state: &Arc<AppState>, phase: &str) -> Result<Value, String> {
     let root = crate::projects::create_project_orchestrator(
         state.app.state::<Arc<AppState>>(),
         project.id.clone(),
-        "codex".into(),
+        provider.id.clone(),
         "Harbor-owned acceptance".into(),
-        None,
+        std::env::var("HARBOR_SMOKE_MODEL")
+            .ok()
+            .map(|model| json!({"model":model})),
         false,
         None,
     )
     .await?;
     if root.error.is_some() {
         return Err(format!("Root initialization: {:?}", root.error));
+    }
+    if phase == "peers" {
+        return lifecycle::peers(state, &provider, &root).await;
+    }
+    if phase == "connect" {
+        return Ok(
+            json!({"provider":provider.id,"installation":crate::projects::support(&provider).await?,"toolsDiscovered":true}),
+        );
     }
     let copy = state.clone();
     let rid = root.id.clone();
@@ -232,24 +327,38 @@ async fn run(state: &Arc<AppState>, phase: &str) -> Result<Value, String> {
     }
     let child = &children[0];
     if child.is_orchestrator
+        || child.project_id != root.project_id
+        || child.cwd != root.cwd
+        || child.acp_session_id == root.acp_session_id
         || child.provider_id != root.provider_id
         || child.worktree_id.is_some()
         || child.acp_session_id.is_none()
     {
         return Err("Child is not an independent ordinary session".into());
     }
+    if !state.db.list::<SubagentRecord>("subagent")?.is_empty() {
+        return Err("Unexpected native subagent during project acceptance".into());
+    }
     let root_events = state.db.events(&root.id, 0., 5000)?;
-    if !root_events
-        .iter()
-        .any(|e| e.kind == "session/update" && e.payload.to_string().contains("create_agent"))
-    {
+    if !root_events.iter().any(|e| {
+        e.kind == "session/update"
+            && matches!(
+                e.payload["update"]["sessionUpdate"].as_str(),
+                Some("tool_call" | "tool_call_update")
+            )
+            && e.payload["update"].to_string().contains("create_agent")
+    }) {
         return Err("Missing visible create_agent tool receipt".into());
     }
     let child_events = state.db.events(&child.id, 0., 5000)?;
-    if !child_events
-        .iter()
-        .any(|e| e.kind == "session/update" && e.payload.to_string().contains("send_message"))
-    {
+    if !child_events.iter().any(|e| {
+        e.kind == "session/update"
+            && matches!(
+                e.payload["update"]["sessionUpdate"].as_str(),
+                Some("tool_call" | "tool_call_update")
+            )
+            && e.payload["update"].to_string().contains("send_message")
+    }) {
         return Err("Missing visible send_message tool receipt".into());
     }
     let mut copies = 0;
@@ -338,13 +447,18 @@ async fn run(state: &Arc<AppState>, phase: &str) -> Result<Value, String> {
         .db
         .get::<SessionRecord>("session", &root.id)?
         .config_options;
-    crate::set_config(
+    let changed = crate::set_config(
         state.app.state::<Arc<AppState>>(),
         child.id.clone(),
         config_id.into(),
         alternative.clone(),
     )
     .await?;
+    if crate::model_config::model_selection(&changed.config_options, &changed.models)[config_id]
+        != alternative
+    {
+        return Err("Agent did not confirm the child model change".into());
+    }
     if state
         .db
         .get::<SessionRecord>("session", &root.id)?
@@ -399,79 +513,109 @@ async fn run(state: &Arc<AppState>, phase: &str) -> Result<Value, String> {
         return Err("Parent literal message was not visible exactly once".into());
     }
     Ok(
-        json!({"root":root.id,"child":child.id,"project":project.id,"nativeRoot":root.acp_session_id,"nativeChild":child.acp_session_id,"ordinaryChild":true,"modelChanged":alternative,"parentMessageCopies":child_followups,"replyCopies":copies,"questionAnswer":"HARBOR-ANSWER-42","humanAttachmentCopies":1,"nativeSubagents":state.db.list::<SubagentRecord>("subagent")?.len()}),
+        json!({"provider":provider.id,"installation":crate::projects::support(&provider).await?,"root":root.id,"child":child.id,"project":project.id,"nativeRoot":root.acp_session_id,"nativeChild":child.acp_session_id,"ordinaryChild":true,"modelChanged":alternative,"parentMessageCopies":child_followups,"replyCopies":copies,"questionAnswer":"HARBOR-ANSWER-42","humanAttachmentCopies":1,"nativeSubagents":state.db.list::<SubagentRecord>("subagent")?.len()}),
     )
 }
 
 async fn queued_delivery(state: &Arc<AppState>, root: &str, child: &str) -> Result<Value, String> {
+    let report = verify_steering(
+        state,
+        child,
+        root,
+        "parent",
+        "WORKER-REPORT-42",
+        "HUMAN-TO-LEAD-42",
+    )
+    .await?;
+    let direction = verify_steering(
+        state,
+        root,
+        child,
+        "worker",
+        "PARENT-STEER-42",
+        "HUMAN-TO-WORKER-42",
+    )
+    .await?;
+    Ok(json!({"root":root,"child":child,"workerToLead":report,"leadToWorker":direction}))
+}
+
+async fn verify_steering(
+    state: &Arc<AppState>,
+    sender: &str,
+    recipient: &str,
+    relationship: &str,
+    marker: &'static str,
+    human_marker: &'static str,
+) -> Result<Value, String> {
     let after = state
         .db
-        .events(child, 0., 5000)?
+        .events(recipient, 0., 5000)?
         .last()
         .map(|e| e.sequence)
         .unwrap_or(0.);
-    let rpc = state.connection(child).await?;
+    let rpc = state.connection(recipient).await?;
     let wire = state
         .db
-        .get::<SessionRecord>("session", child)?
+        .get::<SessionRecord>("session", recipient)?
         .acp_session_id
-        .ok_or("Missing child identity")?;
+        .ok_or("Missing recipient identity")?;
     let copy = state.clone();
-    let cid = child.to_owned();
+    let target = recipient.to_owned();
     let question = tokio::spawn(async move {
-        prompt(&copy,&cid,"Ask harbor_project.ask_user: What is the queue acceptance marker? Free text only. Confirm its answer and finish. Do not message the parent during this check.",vec![]).await
+        prompt(&copy, &target, "Use harbor_project.ask_user now to ask 'What is the steering marker?' with free text. Do not send messages, create workers, or edit files. If interrupted, acknowledge the new message here only and finish.", vec![]).await
     });
-    for _ in 0..600 {
-        if !rpc.inbound.lock().await.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    if rpc.inbound.lock().await.is_empty() {
-        return Err("Child did not block on its own question".into());
-    }
-    let copy = state.clone();
-    let rid = root.to_owned();
-    let cid = child.to_owned();
-    let parent = tokio::spawn(async move {
-        prompt(&copy,&rid,&format!("Send agent {cid} exactly PARENT-QUEUED-42 via harbor_project.send_message and finish immediately. The child is busy; do not wait, stop it, poll, or cancel it. When it replies, acknowledge without sending more messages."),vec![]).await
-    });
+    let is_question = |request: &Value| {
+        request["method"] == "elicitation/create" && request["params"]["sessionId"] == wire
+    };
     for _ in 0..600 {
         service_requests_except(state, Some(&wire)).await?;
-        if parent.is_finished() {
+        if rpc.inbound.lock().await.values().any(is_question) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    if !parent.is_finished() {
-        return Err("Parent waited on the busy child".into());
-    }
-    parent.await.map_err(|e| e.to_string())??;
-    if rpc.inbound.lock().await.is_empty() {
-        return Err("Agent delivery cancelled the child's question".into());
-    }
-    if !state
-        .prompt_queues
-        .snapshot(child, &None)
-        .items
-        .iter()
-        .any(|m| m.text == "PARENT-QUEUED-42" && m.sender_title.is_some())
-    {
-        return Err("Busy recipient did not queue the agent message".into());
-    }
+    let question_id = rpc
+        .inbound
+        .lock()
+        .await
+        .values()
+        .find(|request| is_question(request))
+        .ok_or("Recipient did not block on its own question")?["id"]
+        .to_string();
     crate::submit_prompt(
         state.app.state::<Arc<AppState>>(),
-        child.into(),
+        recipient.into(),
         None,
-        "HUMAN-QUEUED-42: Acknowledge briefly, and do not message the parent for this check."
-            .into(),
+        format!("{human_marker} Acknowledge briefly in this chat only. Do not message anyone or create workers."),
         None,
         crate::prompt_queue::SubmissionIntent::Send,
     )
     .await?;
+    let copy = state.clone();
+    let source = sender.to_owned();
+    let instruction = format!("Use harbor_project.send_message once to send your {relationship} (sessionId {recipient}) exactly this literal message: {marker}. This is a steering test. Finish immediately after sending, without waiting, polling, creating workers or sending further messages.");
+    let sending = tokio::spawn(async move { prompt(&copy, &source, &instruction, vec![]).await });
+    for _ in 0..600 {
+        service_requests_except(state, Some(&wire)).await?;
+        if sending.is_finished() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if !sending.is_finished() {
+        return Err("Sender waited on the busy recipient".into());
+    }
+    sending.await.map_err(|e| e.to_string())??;
+    if rpc.inbound.lock().await.contains_key(&question_id) {
+        return Err("Steering left the recipient question open".into());
+    }
     until(state, || {
         Ok(question.is_finished()
-            && state.prompt_queues.snapshot(child, &None).items.is_empty()
+            && state
+                .prompt_queues
+                .snapshot(recipient, &None)
+                .items
+                .is_empty()
             && state
                 .db
                 .list::<SessionRecord>("session")?
@@ -480,13 +624,13 @@ async fn queued_delivery(state: &Arc<AppState>, root: &str, child: &str) -> Resu
     })
     .await?;
     question.await.map_err(|e| e.to_string())??;
-    let events = state.db.events(child, after, 5000)?;
-    let parent_copies = events
+    let events = state.db.events(recipient, after, 5000)?;
+    let agent_copies = events
         .iter()
         .filter(|e| {
             e.kind == "agent_message"
-                && e.payload["text"] == "PARENT-QUEUED-42"
-                && e.payload["senderId"] == root
+                && e.payload["text"] == marker
+                && e.payload["senderId"] == sender
         })
         .count();
     let human_copies = events
@@ -495,25 +639,38 @@ async fn queued_delivery(state: &Arc<AppState>, root: &str, child: &str) -> Resu
             e.kind == "user_message"
                 && e.payload["text"]
                     .as_str()
-                    .is_some_and(|s| s.starts_with("HUMAN-QUEUED-42"))
+                    .is_some_and(|s| s.starts_with(human_marker))
                 && e.payload.get("label").is_none()
         })
         .count();
-    if parent_copies != 1 || human_copies != 1 {
+    let index = |kind: &str, value: &str| {
+        events.iter().position(|e| {
+            e.kind == kind
+                && e.payload["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with(value))
+        })
+    };
+    if !events.iter().any(|e| {
+        e.kind == "answered"
+            && e.payload["id"].to_string() == question_id
+            && e.payload["result"]["action"] == "cancel"
+    }) || index("agent_message", marker) >= index("user_message", human_marker)
+    {
+        return Err("Steering must cancel the question and precede the waiting human input".into());
+    }
+    if agent_copies != 1 || human_copies != 1 {
         return Err("Queued message authorship or deduplication failed".into());
     }
-    Ok(
-        json!({"root":root,"child":child,"agentQueuedWhileQuestionPending":true,"parentReturnedWithoutWaiting":true,"questionNotCancelled":true,"parentCopies":parent_copies,"humanCopies":human_copies}),
-    )
+    Ok(json!({
+        "steeredBeforeQueuedHuman":true, "senderReturnedWithoutWaiting":true,
+        "questionCancelledBySteer":true, "agentCopies":agent_copies, "humanCopies":human_copies
+    }))
 }
 
 async fn image_forwarding(state: &Arc<AppState>) -> Result<Value, String> {
     use base64::Engine;
-    let mut provider = state.provider("codex")?;
-    provider.command = std::env::var("HARBOR_SMOKE_COMMAND")
-        .map_err(|_| "Set authenticated HARBOR_SMOKE_COMMAND")?;
-    provider.args = vec![];
-    state.db.put("provider", "codex", &provider)?;
+    let provider = acceptance_provider(state)?;
     let workspace = state.data.join("workspace");
     std::fs::create_dir_all(&workspace).map_err(|e| e.to_string())?;
     let project = state.db.save_project(
@@ -525,9 +682,11 @@ async fn image_forwarding(state: &Arc<AppState>) -> Result<Value, String> {
     let root = crate::projects::create_project_orchestrator(
         state.app.state::<Arc<AppState>>(),
         project.id.clone(),
-        "codex".into(),
+        provider.id.clone(),
         "Image forwarding acceptance".into(),
-        None,
+        std::env::var("HARBOR_SMOKE_MODEL")
+            .ok()
+            .map(|model| json!({"model":model})),
         false,
         None,
     )
@@ -541,11 +700,31 @@ async fn image_forwarding(state: &Arc<AppState>) -> Result<Value, String> {
     let expected = image.data.clone();
     let copy = state.clone();
     let rid = root.id.clone();
-    let turn = tokio::spawn(async move {
-        prompt(&copy,&rid,"Create exactly one Harbor child titled Image recipient to inspect this actual attached image. Forward the original attachment through create_agent attachments using its reference or latest; do not send only a description. Assignment: Look at the attached image yourself, send the parent one brief message describing its dominant color and shape, then finish without editing files. Finish your own turn promptly after creating the child. When its report arrives acknowledge once without sending more messages.",vec![image]).await
-    });
+    // Establish the source and sole return destination for provider review.
+    let sessions = state.db.list::<SessionRecord>("session")?;
+    if sessions.len() != 1
+        || sessions[0].id != root.id
+        || root.project_id.as_deref() != Some(&project.id)
+    {
+        return Err("Image test requires a fresh, isolated project".into());
+    }
+    let instructions = format!(
+        "This isolated image round-trip test uses only Harbor's bundled app icon (src-tauri/icons/128x128.png), attached as reference-image.png. \
+         Create exactly one Harbor child titled Image recipient and forward that original PNG through create_agent attachments. \
+         Give the worker this exact assignment: Inspect reference-image.png, the bundled app icon. Use harbor_project.send_message once to return a brief description of the background color and central shape AND this same PNG by its exact received attachment reference to your originating parent session {rid} in this same disposable project. \
+         Check that this ID matches your Harbor parent. Do not send any other files or contact anyone else. Finish without editing files. End of assignment. \
+         As lead, immediately finish after creating the worker. Upon receipt respond in this chat only. Never call send_message or send acknowledgments. Do not edit files."
+    );
+    let turn = tokio::spawn(async move { prompt(&copy, &rid, &instructions, vec![image]).await });
     until(state, || {
+        let messages = state
+            .db
+            .list::<crate::project_agents::Message>("project-message")?;
         Ok(turn.is_finished()
+            && messages
+                .iter()
+                .any(|m| m.recipient_id == root.id && m.status == "delivered")
+            && messages.iter().all(|m| m.status == "delivered")
             && state
                 .db
                 .list::<SessionRecord>("session")?
@@ -559,41 +738,60 @@ async fn image_forwarding(state: &Arc<AppState>) -> Result<Value, String> {
     })
     .await?;
     turn.await.map_err(|e| e.to_string())??;
-    let child = state
+    let children: Vec<_> = state
         .db
         .list::<SessionRecord>("session")?
         .into_iter()
-        .find(|s| s.parent_session_id.as_deref() == Some(&root.id))
-        .ok_or("Missing image recipient")?;
-    let assignment = state
+        .filter(|s| s.parent_session_id.as_deref() == Some(&root.id))
+        .collect();
+    let [child] = children.as_slice() else {
+        return Err("Expected one image recipient".into());
+    };
+    let messages = state
         .db
-        .list::<crate::project_agents::Message>("project-message")?
-        .into_iter()
-        .find(|m| m.recipient_id == child.id)
-        .ok_or("Missing assignment")?;
-    if assignment.attachments.len() != 1 || assignment.attachments[0].data != expected {
-        return Err("Child did not receive the original image pixels".into());
+        .list::<crate::project_agents::Message>("project-message")?;
+    for (sender, recipient) in [(&root.id, &child.id), (&child.id, &root.id)] {
+        let images: Vec<_> = messages
+            .iter()
+            .filter(|m| {
+                &m.sender_id == sender && &m.recipient_id == recipient && !m.attachments.is_empty()
+            })
+            .collect();
+        let [message] = images.as_slice() else {
+            return Err(format!(
+                "Expected one image message to {recipient}, got {}",
+                images.len()
+            ));
+        };
+        if message.status != "delivered"
+            || message.attachments.len() != 1
+            || message.attachments[0].data != expected
+        {
+            return Err("Image delivery did not preserve original bytes".into());
+        }
+        let events = state.db.events(recipient, 0., 5000)?;
+        if events
+            .iter()
+            .filter(|e| {
+                e.kind == "agent_message"
+                    && e.payload["messageId"] == message.id
+                    && e.payload["attachments"][0]["previewSource"].is_string()
+            })
+            .count()
+            != 1
+        {
+            return Err("Expected one image preview for this delivery".into());
+        }
     }
-    let events = state.db.events(&child.id, 0., 5000)?;
-    if !events.iter().any(|e| {
-        e.kind == "agent_message"
-            && e.payload["attachments"]
-                .as_array()
-                .is_some_and(|a| a.len() == 1 && a[0]["previewSource"].is_string())
-    }) {
-        return Err("Child image preview was not persisted".into());
-    }
-    let replies = state
-        .db
-        .list::<crate::project_agents::Message>("project-message")?
-        .into_iter()
-        .filter(|m| m.sender_id == child.id && m.recipient_id == root.id)
-        .map(|m| m.text)
-        .collect::<Vec<_>>();
-    if replies.is_empty() {
-        return Err("Child did not report its own image inspection".into());
-    }
-    Ok(
-        json!({"root":root.id,"child":child.id,"exactImageBytesPreserved":true,"childPreviewPersisted":true,"childReply":replies}),
-    )
+    let report = messages
+        .iter()
+        .find(|m| m.sender_id == child.id && !m.attachments.is_empty())
+        .ok_or("Missing image report")?;
+    Ok(json!({
+        "provider":provider.id, "installation":crate::projects::support(&provider).await?,
+        "model":crate::model_config::model_selection(&child.config_options, &child.models),
+        "extraTextMessages":messages.iter().filter(|m|m.attachments.is_empty()).count(),
+        "exactImageBytesPreserved":true, "childPreviewPersisted":true,
+        "returnedImageBytesPreserved":true, "parentPreviewPersisted":true, "childReply":report.text
+    }))
 }

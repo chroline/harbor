@@ -34,12 +34,16 @@ impl Adapter for GrokBuild {
         Ok(())
     }
     fn project_orchestration(&self) -> ProjectOrchestration {
-        crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
+        ProjectOrchestration {
+            tested_versions: ("grok 1.0.77 (50ca579fa996) [stable]", "grok 1.0.77 (50ca579fa996) [stable]"),
+            setup: ProjectSetup::Command(project_command),
+            questions: ProjectQuestions::Harbor,
+            execution_mode: "default",
+        }
     }
     fn runtime(&self) -> RuntimeContract {
         RuntimeContract {
             native_runtime: NativeRuntime::Direct,
-            project_server: ProjectServer::Session,
             turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
             turn_notifications: None,
             worker_notifications: None,
@@ -163,4 +167,16 @@ mod image_tests {
         normalize_initialize(&mut response);
         assert_eq!(response["agentCapabilities"]["promptCapabilities"]["image"], false);
     }
+}
+
+fn project_command(
+    command: &mut tokio::process::Command,
+    lead: bool,
+) -> Result<Option<tempfile::TempDir>, String> {
+    // Global flags precede "agent stdio". Only static policy belongs in argv.
+    command.args(["--rules", crate::projects::role(lead)]);
+    if lead {
+        command.arg("--no-subagents");
+    }
+    Ok(None)
 }

@@ -213,6 +213,8 @@ export function Chat({
   selectedWorker,
   chatSelectionVersion = 0,
   onOpenProjectAgent,
+  closedAgentTabs = [],
+  onCloseProjectAgent,
   onConversationChange,
   initialTasks,
   starting,
@@ -224,6 +226,8 @@ export function Chat({
   warmChatSwitch?: boolean;
   selectedWorker?: string | null;
   chatSelectionVersion?: number;
+  closedAgentTabs?: string[];
+  onCloseProjectAgent?: (id: string) => void;
   onOpenProjectAgent?: (id: string, view?: TaskView, child?: string) => void;
   initialTasks?: TaskView;
   onConversationChange?: (child: string | null) => void;
@@ -1117,7 +1121,7 @@ export function Chat({
     }];
   });
   const parentWorking = session.status === "working";
-  const tabItems = orderTaskTabs(
+  const localTabs = orderTaskTabs(
     [
       { id: "parent", title: session.title, status: parentWorking ? "working" : "", shellId: "" },
       ...openedWorkerTabs,
@@ -1142,7 +1146,21 @@ export function Chat({
     ],
     taskTabs.order,
   );
-  const tabIds = tabItems.map((tab) => tab.id);
+  // Each project chat owns its own transcript, composer and connection. Keep
+  // their tabs together in creation order, even when activity reorders Tasks.
+  const family = !standaloneTab && onOpenProjectAgent
+    ? projectSessions
+        .filter(s => s.id === session.id || !closedAgentTabs.includes(s.id))
+        .sort((a, b) => Number(b.id === projectRoot) - Number(a.id === projectRoot) || a.createdAt - b.createdAt)
+    : [];
+  const tabItems = localTabs.flatMap(tab =>
+    tab.id === "parent" && family.some(s => s.id === session.id)
+      ? family.map(s => s.id === session.id ? tab : {
+          id: `project:${s.id}`, title: s.title, status: s.status === "working" ? "working" : "", shellId: "",
+        })
+      : [tab],
+  );
+  const tabIds = localTabs.map((tab) => tab.id);
   const tabList = useRef<HTMLDivElement>(null);
   const sectionList = useRef<HTMLDivElement>(null);
   const firstTabId = tabItems[0]?.id;
@@ -1386,6 +1404,13 @@ export function Chat({
     if (showingWorker && selectedWorker) onConversationChange?.(null);
   };
   const selectTab = (value: string) => {
+    if (value.startsWith("project:")) {
+      const tasks = review && section === "agents"
+        ? initialTasks ?? { root: projectRoot, query: "", filter: "all" as const, expanded: {} }
+        : undefined;
+      onOpenProjectAgent?.(value.slice(8), tasks);
+      return;
+    }
     if (taskTabs.detached.includes(value)) {
       taskTabs.focus(value);
       return;
@@ -1412,7 +1437,7 @@ export function Chat({
     }
   };
   openWorkerTabRef.current = (id: string) => {
-    if (onOpenProjectAgent && childSessions.some((item) => item.id === id)) {
+    if (onOpenProjectAgent && projectSessions.some((item) => item.id === id)) {
       onOpenProjectAgent(id);
       return;
     }
@@ -1467,7 +1492,7 @@ export function Chat({
     const state = record(worker.state);
     return traceStatus(str(state.type, str(state.state, "unknown")));
   });
-  for (const item of projectSessions) agentStatuses.push(traceStatus(item.status));
+  for (const item of projectSessions) if (item.parentSessionId) agentStatuses.push(traceStatus(item.status));
   for (const worker of projectWorkers) agentStatuses.push(traceStatus(worker.status));
   const activeAgentCount = agentStatuses.filter((status) => status === "running").length;
   const failedAgentCount = agentStatuses.filter((status) => status === "error").length;
@@ -1649,6 +1674,9 @@ export function Chat({
                 aria-label="Task conversations"
               >
                 {tabItems.map((tab) => {
+                  const otherSessionId = tab.id.startsWith("project:") ? tab.id.slice(8) : undefined;
+                  const agentId = otherSessionId ?? (tab.id === "parent" ? session.id : undefined);
+                  const canCloseAgent = onCloseProjectAgent && agentId && family.some(s => s.id === agentId && s.parentSessionId);
                   const detached = taskTabs.detached.includes(tab.id);
                   const floating = taskTabs.dragging === tab.id;
                   const surface = (
@@ -1661,7 +1689,7 @@ export function Chat({
                         title={
                           detached
                             ? `${tab.title} · Open in standalone window`
-                            : tab.id === "parent"
+                            : tab.id === "parent" && !project
                               ? session.isOrchestrator && child
                                 ? worker?.title ?? tab.title
                                 : parentWorking
@@ -1683,14 +1711,15 @@ export function Chat({
                           if (detached) taskTabs.focus(tab.id);
                         }}
                       />
-                      {(tab.id.startsWith("worker:") || !!tab.shellId || tab.id === "terminal") && !detached && (
+                      {(canCloseAgent || tab.id.startsWith("worker:") || !!tab.shellId || tab.id === "terminal") && !detached && (
                         <IconButton
                           label={`Close ${tab.title}`}
                           size="icon-compact"
                           className="terminal-tab-close"
                           disabled={tab.id === "terminal" && busy}
                           onClick={() => {
-                            if (tab.id.startsWith("worker:")) closeWorkerTab(tab.id.slice("worker:".length));
+                            if (canCloseAgent) onCloseProjectAgent(agentId);
+                            else if (tab.id.startsWith("worker:")) closeWorkerTab(tab.id.slice("worker:".length));
                             else if (tab.id === "terminal") void closeNativeTerminal();
                             else void terminals.close(tab.shellId);
                           }}
@@ -1704,7 +1733,7 @@ export function Chat({
                     <div
                       className={`task-tab-item${tab.shellId ? " terminal-tab" : ""}`}
                       key={tab.id}
-                      {...taskTabs.props(tab.id, tab.title, tabIds)}
+                      {...(otherSessionId ? {} : taskTabs.props(tab.id, tab.title, tabIds))}
                     >
                       {floating
                         ? createPortal(surface, document.body)

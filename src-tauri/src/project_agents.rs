@@ -31,20 +31,25 @@ pub struct Message {
     #[serde(default)]
     pub created_at: f64,
 }
+struct Credential {
+    session: String,
+    ready: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
 #[derive(Default)]
 pub struct Bridge {
     address: Mutex<Option<String>>,
-    tokens: StdMutex<HashMap<String, String>>,
+    tokens: StdMutex<HashMap<String, Credential>>,
 }
 impl Bridge {
     pub fn revoke(&self, session: &str) {
-        self.tokens.lock().unwrap().retain(|_, id| id != session);
+        self.tokens.lock().unwrap().retain(|_, entry| entry.session != session);
     }
     pub async fn server(
         &self,
         state: &Arc<AppState>,
         session: &SessionRecord,
-    ) -> Result<Value, String> {
+    ) -> Result<(Value, tokio::sync::oneshot::Receiver<()>), String> {
         let mut address = self.address.lock().await;
         if address.is_none() {
             let listener = TcpListener::bind("127.0.0.1:0")
@@ -89,14 +94,21 @@ impl Bridge {
                 }
             });
         }
+        let policy = crate::adapters::resolve(&session.provider_id)?.project_orchestration();
+        let questions = match policy.questions {
+            crate::adapters::contract::ProjectQuestions::Mcp => "mcp",
+            crate::adapters::contract::ProjectQuestions::Harbor => "harbor",
+        };
         let token = format!("{}{}", id(), id());
+        let (ready, receiver) = tokio::sync::oneshot::channel();
         self.tokens
             .lock()
             .unwrap()
-            .insert(token.clone(), session.id.clone());
-        Ok(
-            json!({"name":"harbor_project","command":std::env::current_exe().map_err(|e|e.to_string())?,"args":["--harbor-project-tools"],"env":[{"name":"HARBOR_AGENT_ENDPOINT","value":address.as_ref().unwrap()},{"name":"HARBOR_AGENT_TOKEN","value":token},{"name":"HARBOR_AGENT_ROLE","value":if session.is_orchestrator {"orchestrator"} else {"worker"}}]}),
-        )
+            .insert(token.clone(), Credential { session: session.id.clone(), ready: Some(ready) });
+        Ok((
+            json!({"name":"harbor_project","command":std::env::current_exe().map_err(|e|e.to_string())?,"args":["--harbor-project-tools"],"env":[{"name":"HARBOR_AGENT_ENDPOINT","value":address.as_ref().unwrap()},{"name":"HARBOR_AGENT_TOKEN","value":token},{"name":"HARBOR_AGENT_QUESTIONS","value":questions},{"name":"HARBOR_AGENT_ROLE","value":if session.is_orchestrator {"orchestrator"} else {"worker"}}]}),
+            receiver,
+        ))
     }
 }
 fn authorize(db: &crate::db::Database, caller_id: &str) -> Result<SessionRecord, String> {
@@ -132,19 +144,57 @@ fn target(
     }
     Ok(s)
 }
+// Called after target() verifies active project and conversation ownership.
+// Only direct lead/worker messages interrupt a turn. Siblings share a parent.
+fn should_steer(sender: &SessionRecord, recipient: &SessionRecord) -> bool {
+    sender.parent_session_id.as_deref() == Some(recipient.id.as_str())
+        || recipient.parent_session_id.as_deref() == Some(sender.id.as_str())
+}
+
+fn task_update(args: &Value) -> Result<Value, String> {
+    let text = |item: &Value, key: &str| {
+        item[key].as_str().map(str::trim)
+            .filter(|text| !text.is_empty() && text.chars().count() <= 240)
+            .map(str::to_owned).ok_or_else(||format!("Provide {key} (1–240 characters)"))
+    };
+    let mut update = json!({"status":text(args, "status")?});
+    if let Some(plan) = args.get("plan") {
+        let mut steps = Vec::new();
+        for step in plan.as_array().filter(|steps| steps.len() <= 30).ok_or("Provide up to 30 steps")? {
+            let status = text(step, "status")?;
+            if !matches!(status.as_str(), "pending" | "in_progress" | "completed" | "failed" | "cancelled") {
+                return Err("Invalid plan step status".into());
+            }
+            steps.push(json!({"title":text(step, "title")?, "status":status}));
+        }
+        update["plan"] = json!(steps);
+    }
+    Ok(update)
+}
+
 async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> {
     let token = request["token"]
         .as_str()
         .ok_or("Agent authentication required")?;
-    let caller_id = state
-        .agent_bridge
-        .tokens
-        .lock()
-        .unwrap()
-        .get(token)
-        .cloned()
-        .ok_or("Invalid agent credentials")?;
+    let caller_id = {
+        let mut tokens = state.agent_bridge.tokens.lock().unwrap();
+        let entry = tokens.get_mut(token).ok_or("Invalid agent credentials")?;
+        // Tool discovery happens during connection, before the new lead is active.
+        // This acknowledges only the transport. No project access is granted.
+        if request["method"] == "tools_ready" {
+            if let Some(ready) = entry.ready.take() {
+                let _ = ready.send(());
+            }
+            return Ok(json!({}));
+        }
+        entry.session.clone()
+    };
     let caller = authorize(&state.db, &caller_id)?;
+    if request["method"] == "ask_user" {
+        let form = crate::project_tools::form(&request["arguments"])?;
+        let wire = caller.acp_session_id.ok_or("No active project conversation")?;
+        return state.connection(&caller.id).await?.project_question(&wire, form).await;
+    }
     let _project_guard = state
         .operations
         .project(caller.project_id.as_deref().ok_or("Agent has no project")?)
@@ -162,6 +212,14 @@ async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> 
         return Ok(saved);
     }
     let result=match method {
+        "update_task" => {
+            if caller.parent_session_id.is_none() || caller.is_orchestrator {
+                return Err("Only a project worker can update its own task".into());
+            }
+            let event = state.db.event(&caller.id, "project_task", task_update(args)?)?;
+            let _ = state.app.emit("session-event", &event);
+            json!({"updated":true})
+        },
         "list_agents"=>json!(state.db.list::<SessionRecord>("session")?.into_iter().filter(|s|!s.archived && s.project_id==caller.project_id && (s.id==caller.parent_session_id.as_deref().unwrap_or(&caller.id) || s.parent_session_id.as_deref()==Some(caller.parent_session_id.as_deref().unwrap_or(&caller.id)))).map(|s|json!({"sessionId":s.id,"parentSessionId":s.parent_session_id,"title":s.title,"status":s.status,"providerId":s.provider_id,"model":crate::model_config::selections(&ProviderConfiguration{agent_info:None,config_options:s.config_options,models:s.models,modes:Some(s.modes)})})).collect::<Vec<_>>()),
         "create_agent"=>{
             if !caller.is_orchestrator {return Err("Only the orchestrator may create project agents".into());}
@@ -182,19 +240,20 @@ async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> 
              for (kind,key,value) in [("session",child.id.as_str(),serde_json::to_value(&child).unwrap()),("project-message",message.id.as_str(),serde_json::to_value(&message).unwrap()),("agent-request",receipt_key.as_str(),result.clone()),("preference",preference_key.as_str(),selected.clone())] {tx.execute("INSERT INTO records VALUES(?1,?2,?3)",rusqlite::params![kind,key,value.to_string()]).map_err(|e|e.to_string())?;}
              tx.commit().map_err(|e|e.to_string())?;}
             let _=state.app.emit("session-changed",&child);
-            dispatch(state.clone(),message,Some(selected));
+            dispatch(state.clone(),message,Some(selected),false);
             return Ok(result);
         },
         "send_message"=>{
-            let recipient=required(args,"sessionId",128)?;target(&state.db,&caller,&recipient)?;
+            let recipient=required(args,"sessionId",128)?;let target=target(&state.db,&caller,&recipient)?;
+            let steer = should_steer(&caller, &target);
             let text=required(args,"message",262144)?;
             let attachments=crate::project_attachments::resolve(&state.db, &state.data, &caller.id, args)?;
             let message=Message{id:id(),project_id:caller.project_id.clone().unwrap(),sender_id:caller.id.clone(),sender_title:caller.title.clone(),recipient_id:recipient,text,attachments,status:"queued".into(),created_at:now()};
-            let result=json!({"messageId":message.id,"sessionId":message.recipient_id,"status":"queued"});
+            let result=json!({"messageId":message.id,"sessionId":message.recipient_id,"status":if steer {"steering"} else {"queued"}});
             {let mut c=state.db.0.lock().map_err(|e|e.to_string())?;let tx=c.transaction().map_err(|e|e.to_string())?;
              tx.execute("INSERT INTO records VALUES('project-message',?1,?2)",rusqlite::params![message.id,serde_json::to_string(&message).unwrap()]).map_err(|e|e.to_string())?;
              tx.execute("INSERT INTO records VALUES('agent-request',?1,?2)",rusqlite::params![receipt_key,result.to_string()]).map_err(|e|e.to_string())?;tx.commit().map_err(|e|e.to_string())?;}
-            dispatch(state.clone(),message,None);return Ok(result);
+            dispatch(state.clone(),message,None,steer);return Ok(result);
         },
         "stop_agent"=>{
             if !caller.is_orchestrator {return Err("Only the orchestrator may stop agents".into());}
@@ -216,7 +275,7 @@ fn required(args: &Value, key: &str, max: usize) -> Result<String, String> {
         .map(str::to_owned)
         .ok_or_else(|| format!("Provide {key} (1–{max} bytes)"))
 }
-fn dispatch(state: Arc<AppState>, message: Message, selected: Option<Value>) {
+fn dispatch(state: Arc<AppState>, message: Message, selected: Option<Value>, steer: bool) {
     tauri::async_runtime::spawn(async move {
         let result: Result<(), String> = async {
             let _guard = state.operations.session(&message.recipient_id).await;
@@ -255,7 +314,7 @@ fn dispatch(state: Arc<AppState>, message: Message, selected: Option<Value>) {
                     })?;
                 }
             }
-            state.prompt_queues.submit_agent(&state, &message);
+            state.prompt_queues.submit_agent(&state, &message, steer).await?;
             Ok(())
         }
         .await;
@@ -374,6 +433,22 @@ mod tests {
         serde_json::from_value(json!({"id":id,"title":"Agent","projectId":project.id,"parentSessionId":parent,"isOrchestrator":parent.is_none(),"providerId":"codex","cwd":"/tmp","status":"idle","mode":"gui","createdAt":0,"updatedAt":0,"configOptions":[],"modes":null,"models":null,"capabilities":AgentCapabilities::default(),"error":null,"draft":"","scrollTop":0,"reviewOpen":false,"archived":false})).unwrap()
     }
     #[test]
+    fn task_updates_are_bounded_and_only_contain_worker_authored_fields() {
+        assert_eq!(task_update(&json!({"status":" Testing ", "sessionId":"other"})).unwrap(),
+            json!({"status":"Testing"}));
+        assert_eq!(task_update(&json!({"status":"Done","plan":[]})).unwrap()["plan"], json!([]));
+        for invalid in [
+            json!({"status":" "}),
+            json!({"status":"a".repeat(241)}),
+            json!({"status":"Working","plan":[{"title":"Test","status":"unknown"}]}),
+            json!({"status":"Working","plan":[{"title":"","status":"pending"}]}),
+            json!({"status":"Working","plan":vec![json!({"title":"Test","status":"pending"});31]}),
+        ] {
+            assert!(task_update(&invalid).is_err());
+        }
+    }
+
+    #[test]
     fn only_the_owning_project_agent_receives_native_subagent_updates() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::Database::open(&dir.path().join("test.sqlite")).unwrap();
@@ -430,8 +505,12 @@ mod tests {
         let child = authorize(&db, "child").unwrap();
         assert!(!child.is_orchestrator);
         assert!(child.acp_session_id.is_none());
-        assert_eq!(target(&db, &child, "root").unwrap().id, "root");
-        assert_eq!(target(&db, &child, "peer").unwrap().id, "peer");
+        let lead = target(&db, &child, "root").unwrap();
+        let peer = target(&db, &child, "peer").unwrap();
+        assert!(should_steer(&child, &lead));
+        assert!(should_steer(&lead, &child));
+        assert!(!should_steer(&child, &peer));
+        assert!(!should_steer(&peer, &child));
         assert!(target(&db, &child, "foreign").is_err());
         assert!(target(&db, &child, "child").is_err());
         assert!(target(&db, &child, "old").is_err());
@@ -508,4 +587,20 @@ mod tests {
         history_order(&db, "chat", &mut payload);
         assert!(payload["update"]["_meta"]["harbor"].is_null());
     }
+}
+
+// Exercise authenticated requests that a well-behaved model should never make,
+// and replay the exact request identity for idempotency checks.
+#[cfg(debug_assertions)]
+pub(crate) async fn acceptance_request(
+    state: &Arc<AppState>,
+    session: &str,
+    method: &str,
+    arguments: Value,
+    request_id: &str,
+) -> Result<Value, String> {
+    let token = state.agent_bridge.tokens.lock().unwrap().iter()
+        .find_map(|(token, entry)| (entry.session == session).then(|| token.clone()))
+        .ok_or("No project credential")?;
+    route(state, &json!({"token":token,"method":method,"arguments":arguments,"requestId":request_id})).await
 }
