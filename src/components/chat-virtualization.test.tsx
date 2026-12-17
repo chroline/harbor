@@ -8,6 +8,16 @@ import {
   screen,
 } from "@testing-library/react";
 import { ChatScroller, VirtualTranscriptTurn } from "./ChatScroller";
+import { conversationOutputKey } from "./Chat";
+import { planReviewEntries } from "../lib/plan-review";
+import {
+  emptyTranscript,
+  reduceEvent,
+  timeline,
+  type RecordedInteraction,
+  type TimelineEntry,
+} from "../lib/protocol";
+import { planRequests, reviewText } from "../../tests/providers/plan-reviews";
 
 const observers: {
   target?: Element;
@@ -247,4 +257,233 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
     top: 700,
     behavior: "instant",
   });
+});
+
+it("tracks live terminal, request, and plan updates while keeping derived last entries stable", () => {
+  // 1. Live tool_terminal updates end the opening hold for visible tools,
+  //    while unrelated terminal updates keep the key unchanged.
+  let transcript = emptyTranscript();
+  transcript = reduceEvent(transcript, {
+    sequence: 1,
+    sessionId: "chat",
+    timestamp: 1000,
+    kind: "session/update",
+    payload: {
+      sessionId: "root",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-1",
+        title: "Run tests",
+        status: "in_progress",
+        content: [{ type: "terminal", terminalId: "term-1" }],
+      },
+    },
+  });
+  transcript = reduceEvent(transcript, {
+    sequence: 2,
+    sessionId: "chat",
+    timestamp: 1001,
+    kind: "tool_terminal",
+    payload: { terminalId: "term-1", output: "running...\n" },
+  });
+  const baseEntries = timeline(transcript);
+  expect(baseEntries).toHaveLength(1);
+  const baseKey = conversationOutputKey({
+    entries: baseEntries,
+    terminals: transcript.terminals,
+    requests: [],
+    plan: transcript.plan,
+  });
+
+  // Unrelated terminal update should not change the key.
+  const withOtherTerminal = reduceEvent(transcript, {
+    sequence: 3,
+    sessionId: "chat",
+    timestamp: 1002,
+    kind: "tool_terminal",
+    payload: { terminalId: "other-worker-term", output: "noise\n" },
+  });
+  expect(
+    conversationOutputKey({
+      entries: timeline(withOtherTerminal),
+      terminals: withOtherTerminal.terminals,
+      requests: [],
+      plan: withOtherTerminal.plan,
+    }),
+  ).toBe(baseKey);
+
+  // Visible tool's terminal update changes the key even though tool object is unchanged.
+  const withLiveTerminal = reduceEvent(withOtherTerminal, {
+    sequence: 4,
+    sessionId: "chat",
+    timestamp: 1003,
+    kind: "tool_terminal",
+    payload: { terminalId: "term-1", output: "running...\npassed\n" },
+  });
+  expect(timeline(withLiveTerminal)[0]).toEqual(baseEntries[0]);
+  expect(
+    conversationOutputKey({
+      entries: timeline(withLiveTerminal),
+      terminals: withLiveTerminal.terminals,
+      requests: [],
+      plan: withLiveTerminal.plan,
+    }),
+  ).not.toBe(baseKey);
+
+  // Permission request or plan update changes the key.
+  expect(
+    conversationOutputKey({
+      entries: timeline(transcript),
+      terminals: transcript.terminals,
+      requests: [{ id: "req-1", method: "session/request_permission", params: {} }],
+      plan: transcript.plan,
+    }),
+  ).not.toBe(baseKey);
+
+  expect(
+    conversationOutputKey({
+      entries: timeline(transcript),
+      terminals: transcript.terminals,
+      requests: [],
+      plan: [{ content: "Step 1", status: "in_progress" }],
+    }),
+  ).not.toBe(baseKey);
+
+  // 2. Derived last entries (plan review, post-plan remainder, starting prompt,
+  //    remapped subagent) stay stable across rebuilds.
+  const interaction: RecordedInteraction = {
+    ...planRequests.codex,
+    sequence: 10,
+    timestamp: 2000,
+    status: "answered",
+    result: { outcome: { outcome: "selected", optionId: "approve" } },
+  };
+  const planBase: TimelineEntry[] = [
+    {
+      type: "message",
+      sequence: 9,
+      message: {
+        id: "m1",
+        streamId: "m1",
+        sequence: 9,
+        role: "assistant",
+        text: reviewText,
+        timestamp: 1999,
+      },
+    },
+  ];
+  const rebuiltPlanA = planReviewEntries(planBase, [interaction]);
+  const rebuiltPlanB = planReviewEntries(planBase, [interaction]);
+  expect(rebuiltPlanA.at(-1)).not.toBe(rebuiltPlanB.at(-1));
+  expect(
+    conversationOutputKey({
+      entries: rebuiltPlanA,
+      terminals: {},
+      requests: [],
+      plan: [],
+    }),
+  ).toBe(
+    conversationOutputKey({
+      entries: rebuiltPlanB,
+      terminals: {},
+      requests: [],
+      plan: [],
+    }),
+  );
+
+  // Post-plan remainder rebuilds a new message object each time.
+  const remainderBase: TimelineEntry[] = [
+    {
+      type: "message",
+      sequence: 9,
+      message: {
+        id: "m2",
+        streamId: "m2",
+        sequence: 9,
+        role: "assistant",
+        text: `${reviewText}\nContinuing after approval.`,
+        timestamp: 1999,
+      },
+    },
+  ];
+  const remainderA = planReviewEntries(remainderBase, [interaction]);
+  const remainderB = planReviewEntries(remainderBase, [interaction]);
+  expect(remainderA.at(-1)).not.toBe(remainderB.at(-1));
+  expect(
+    conversationOutputKey({
+      entries: remainderA,
+      terminals: {},
+      requests: [],
+      plan: [],
+    }),
+  ).toBe(
+    conversationOutputKey({
+      entries: remainderB,
+      terminals: {},
+      requests: [],
+      plan: [],
+    }),
+  );
+
+  // Starting prompt rebuilds a new message object each time.
+  const makeStarting = (): TimelineEntry[] => [
+    {
+      type: "message",
+      sequence: Number.MAX_SAFE_INTEGER,
+      message: {
+        id: "starting-prompt",
+        streamId: "starting-prompt",
+        sequence: Number.MAX_SAFE_INTEGER,
+        role: "user",
+        text: "Fix the bug",
+        timestamp: 3000,
+      },
+    },
+  ];
+  expect(
+    conversationOutputKey({
+      entries: makeStarting(),
+      terminals: {},
+      requests: [],
+      plan: [],
+    }),
+  ).toBe(
+    conversationOutputKey({
+      entries: makeStarting(),
+      terminals: {},
+      requests: [],
+      plan: [],
+    }),
+  );
+
+  // Remapped subagent object stays stable when visible fields are unchanged.
+  const makeSubagent = (): TimelineEntry[] => [
+    {
+      type: "subagent",
+      sequence: 5,
+      worker: {
+        sessionId: "worker-1",
+        parentId: "root",
+        title: "Explore codebase",
+        description: "Find files",
+        state: { type: "completed" },
+        capabilities: {},
+      },
+    },
+  ];
+  expect(
+    conversationOutputKey({
+      entries: makeSubagent(),
+      terminals: {},
+      requests: [],
+      plan: [],
+    }),
+  ).toBe(
+    conversationOutputKey({
+      entries: makeSubagent(),
+      terminals: {},
+      requests: [],
+      plan: [],
+    }),
+  );
 });

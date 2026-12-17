@@ -223,7 +223,7 @@ function ScrollContent({
   minimapItems,
 }: {
   children: ReactNode;
-  latestOutput?: object;
+  latestOutput?: unknown;
   onScrollPosition: (top: number) => void;
   requestId?: string;
   minimapItems: readonly ChatMinimapItem[];
@@ -321,6 +321,8 @@ function ScrollContent({
   const onPosition = useRef(onScrollPosition);
   onPosition.current = onScrollPosition;
   const initialOutput = useRef(latestOutput);
+  const openingEnded = useRef(false);
+  if (latestOutput !== initialOutput.current) openingEnded.current = true;
   const openingObserver = useRef<ResizeObserver | null>(null);
   const finishOpening = useCallback(() => {
     openingObserver.current?.disconnect();
@@ -335,7 +337,7 @@ function ScrollContent({
   useLayoutEffect(() => {
     const element = viewport.current;
     const content = element?.firstElementChild;
-    if (!element || !content || latestOutput !== initialOutput.current) return;
+    if (!element || !content || openingEnded.current) return;
 
     // Measure the opening screen before paint instead of waiting for the
     // intersection observers to replace visible placeholders.
@@ -606,7 +608,7 @@ export function ChatScroller({
   ...props
 }: {
   ready: boolean;
-  latestOutput?: object;
+  latestOutput?: unknown;
   heightCache?: Map<string, number>;
   children: ReactNode;
   onScrollPosition: (top: number) => void;

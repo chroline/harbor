@@ -200,6 +200,81 @@ function initialSidebarTabs(session: SessionRecord, tasks?: TaskView): {
   }
   return { open: [], active: null };
 }
+export function conversationOutputKey({
+  entries,
+  terminals,
+  requests,
+  plan,
+  startingLabel,
+}: {
+  entries: readonly TimelineEntry[];
+  terminals: Record<string, ToolTerminalOutput>;
+  requests: readonly Interaction[];
+  plan: readonly unknown[];
+  startingLabel?: string;
+}): string {
+  const latest = entries.at(-1);
+  const latestEntry = !latest
+    ? null
+    : latest.type === "message"
+      ? [
+          "message",
+          latest.message.id,
+          latest.message.text,
+          latest.message.updatedAt ?? null,
+          latest.message.attachments?.length ?? 0,
+          latest.message.planReview
+            ? [
+                latest.message.planReview.id,
+                latest.message.planReview.status,
+                latest.message.planReview.result ?? null,
+              ]
+            : null,
+        ]
+      : latest.type === "tool"
+        ? [
+            "tool",
+            latest.tool.id,
+            latest.tool.status,
+            latest.tool.title,
+            latest.tool.updatedAt ?? null,
+            latest.tool.content,
+            latest.tool.rawOutput ?? null,
+          ]
+        : [
+            "subagent",
+            latest.worker.sessionId,
+            latest.worker.title,
+            latest.worker.description ?? null,
+            latest.worker.state,
+          ];
+  const terminalOutputs: [string, string, boolean, number | null][] = [];
+  for (const entry of entries) {
+    if (entry.type !== "tool") continue;
+    for (const block of entry.tool.content) {
+      const item = record(block);
+      if (item.type !== "terminal") continue;
+      const id = str(item.terminalId);
+      if (!id) continue;
+      const terminal = terminals[id];
+      terminalOutputs.push([
+        id,
+        terminal?.output ?? "",
+        terminal?.truncated ?? false,
+        terminal?.exitCode ?? null,
+      ]);
+    }
+  }
+  return JSON.stringify([
+    entries.length,
+    latestEntry,
+    terminalOutputs,
+    requests.map((request) => request.id),
+    plan,
+    startingLabel ?? null,
+  ]);
+}
+
 export function Chat({
   session,
   tabsTarget,
@@ -1007,16 +1082,32 @@ export function Chat({
         : entries,
     [entries, startingPrompt?.text, session.createdAt],
   );
-  // A parent and its workers share a sequence counter. Only a change to
-  // the visible conversation should end the saved transcript's initial hold.
-  const latest = shownEntries.at(-1);
-  const latestOutput = latest?.type === "message" ? latest.message
-    : latest?.type === "tool" ? latest.tool : latest?.worker;
   const startingLabel = startingPrompt
     ? startingPrompt.worktree && !session.worktreeId
       ? "Creating worktree…"
       : "Starting your agent…"
     : undefined;
+  // A parent and its workers share a sequence counter. Only a change to
+  // the visible conversation should end the saved transcript's initial hold.
+  const latestOutput = useMemo(
+    () =>
+      conversationOutputKey({
+        entries: shownEntries,
+        terminals: transcript.terminals,
+        requests: connected ? visibleRequests : [],
+        plan: child ? [] : transcript.plan,
+        startingLabel,
+      }),
+    [
+      shownEntries,
+      transcript.terminals,
+      connected,
+      visibleRequests,
+      child,
+      transcript.plan,
+      startingLabel,
+    ],
+  );
   const minimapItems = useMemo(() => chatMinimapItems(entries), [entries]);
   const configurationError =
     connected &&
