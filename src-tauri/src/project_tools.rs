@@ -130,7 +130,7 @@ fn serve(input: impl BufRead, mut out: impl Write) -> std::io::Result<()> {
                 &mut out,
                 result(
                     id,
-                    json!({"protocolVersion":msg["params"]["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"harbor_project","version":"2.0.0"},"instructions":"All agents are ordinary Harbor chats. Use Harbor tools exclusively for project delegation and messaging. Dispatch then end your turn; real messages resume idle recipients. Send only actual content, not setup or fabricated user prompts. User questions belong in your own chat. Never use native subagents or record_parent_message."}),
+                    json!({"protocolVersion":msg["params"]["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"harbor_project","version":"2.0.0"},"instructions":"Harbor project agents are ordinary chats. Use Harbor tools for creating and messaging these chats. Only the project lead can create or stop project agents. Project agents may use provider-native subagents within their own assignment. Send only actual messages. User questions belong in your own chat."}),
                 ),
             )?,
             "ping" => send(&mut out, result(id, json!({})))?,

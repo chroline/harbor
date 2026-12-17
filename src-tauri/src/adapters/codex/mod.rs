@@ -62,8 +62,12 @@ fn text_generation_config() -> Result<Value, String> {
     }))
 }
 
-/// Process-local overrides inherited by project workers.
-pub(crate) fn project_codex_config(existing: Option<&str>) -> Result<Value, String> {
+/// Keep project delegation on Harbor's tools for the lead. A project agent
+/// inherits the same native subagent settings as an ordinary chat.
+pub(crate) fn project_codex_config(existing: Option<&str>, server: Option<Value>) -> Result<Value, String> {
+    let env = server.as_ref().and_then(|s| s["env"].as_array()).into_iter().flatten()
+        .filter_map(|entry| Some((entry["name"].as_str()?.to_owned(), entry["value"].clone())))
+        .collect::<serde_json::Map<_, _>>();
     let mut config: Value = existing
         .map(serde_json::from_str)
         .transpose()
@@ -76,22 +80,21 @@ pub(crate) fn project_codex_config(existing: Option<&str>) -> Result<Value, Stri
         .as_object_mut()
         .ok_or("CODEX_CONFIG features must be an object")?;
     features.insert("default_mode_request_user_input".into(), json!(false));
-    features.insert("multi_agent".into(),json!(false));
-    features.insert("multi_agent_v2".into(),json!(false));
-    features.insert("multi_agent_v2_dynamic_tools".into(),json!(false));
+    if env.get("HARBOR_AGENT_ROLE").and_then(Value::as_str) != Some("worker") {
+        for key in ["multi_agent", "multi_agent_v2", "multi_agent_v2_dynamic_tools"] {
+            features.insert(key.into(), json!(false));
+        }
+    }
     object.entry("suppress_unstable_features_warning").or_insert(json!(true));
-    Ok(config)
-}
-fn project_environment(server: Option<Value>) -> Result<(&'static str, String), String> {
-    let mut config = project_codex_config(std::env::var("CODEX_CONFIG").ok().as_deref())?;
     if let Some(server) = server {
-        let env = server["env"].as_array().into_iter().flatten()
-            .filter_map(|entry| Some((entry["name"].as_str()?.to_owned(), entry["value"].clone())))
-            .collect::<serde_json::Map<_, _>>();
         config["mcp_servers"]["harbor_project"] = serde_json::json!({
             "command": server["command"], "args": server["args"], "env": env, "tool_timeout_sec": 86400
         });
     }
+    Ok(config)
+}
+fn project_environment(server: Option<Value>) -> Result<(&'static str, String), String> {
+    let config = project_codex_config(std::env::var("CODEX_CONFIG").ok().as_deref(), server)?;
     Ok(("CODEX_CONFIG", config.to_string()))
 }
 
