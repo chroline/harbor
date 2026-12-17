@@ -864,12 +864,20 @@ export function reduceEvent(
         if (diffs.length) nextContent = [...array(nextContent), ...diffs];
       }
       // Bound text inside its envelope, so truncation never turns protocol JSON
-      // into user-visible text. Images remain intact for the image renderer.
+      // into user-visible text. Images and file diffs remain intact for their
+      // dedicated renderers.
       const boundResult = (value: unknown): unknown => {
         if (typeof value === "string") return boundText(value);
         if (Array.isArray(value)) return value.map(boundResult);
         if (toolImageSource(value)) return value;
         const block = record(value);
+        if (
+          block.type === "diff" &&
+          (typeof block.newText === "string" ||
+            typeof block.oldText === "string" ||
+            block.newText === null)
+        )
+          return value;
         if (block.type === "text" && typeof block.text === "string")
           return { ...block, text: boundText(block.text) };
         if (block.type === "content" || Array.isArray(block.content))

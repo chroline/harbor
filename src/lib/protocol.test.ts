@@ -1178,6 +1178,66 @@ it("preserves large image read results while bounding accompanying text", () => 
   expect(t.trimmed).toBe(true);
 });
 
+it("preserves large file diff blocks while still bounding accompanying text", () => {
+  const filler = Array.from({ length: 600 }, (_, i) => `const line_${i} = "${"x".repeat(40)}";`).join("\n");
+  const diff = {
+    type: "diff",
+    path: "/repo/src/lib/protocol.ts",
+    oldText: `${filler}\nconst changed = false;\n`,
+    newText: `${filler}\nconst changed = true;\nconst added = 1;\n`,
+  };
+  expect(JSON.stringify(diff).length).toBeGreaterThan(32768);
+  let t = reduceEvent(
+    emptyTranscript(),
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId: "large-edit",
+      name: "edit_file",
+      kind: "edit",
+      title: "File ../../../repo/src/lib/protocol.ts",
+      status: "in_progress",
+      locations: [{ path: diff.path }],
+      rawInput: {
+        Path: diff.path,
+        Target: "const changed = false;",
+        Replacement: "const changed = true;\nconst added = 1;",
+      },
+    }),
+  );
+  t = reduceEvent(
+    t,
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "large-edit",
+      status: "completed",
+      content: [
+        diff,
+        { type: "content", content: { type: "text", text: "y".repeat(40000) } },
+      ],
+      rawOutput: {},
+    }),
+  );
+  const content = t.tools["root:large-edit"].content;
+  expect(content[0]).toEqual(diff);
+  expect(JSON.stringify(content[1]).length).toBeLessThan(33000);
+  expect(t.trimmed).toBe(true);
+  // A history replay with a bare receipt must also retain the large diff.
+  t = reduceEvent(t, event("history_reset", {}));
+  t = reduceEvent(
+    t,
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId: "large-edit",
+      name: "edit_file",
+      kind: "edit",
+      title: "File ../../../repo/src/lib/protocol.ts",
+      status: "completed",
+      content: [],
+    }),
+  );
+  expect(t.tools["root:large-edit"].content).toContainEqual(diff);
+});
+
 it("retains tool identity, locations, descriptions and curated worker metadata across updates and replay", () => {
   let t = reduceEvent(
     emptyTranscript(),

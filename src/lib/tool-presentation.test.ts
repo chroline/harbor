@@ -513,4 +513,23 @@ it("formats Google Antigravity file reads, writes, edits, and image reads like C
     "Editing hello.txt",
   );
   expect(toolActivityLabel(edited)).toBe("Edited hello.txt");
+
+  const largeWriteWithoutLocations = tool({
+    name: "write_file",
+    kind: "edit",
+    status: "completed",
+    title: "File ../../../repo/src/generated.ts",
+    rawInput: '{"Path":"/repo/src/generated.ts","Content":"truncated...',
+    rawOutput: {},
+    content: [
+      {
+        type: "diff",
+        path: "/repo/src/generated.ts",
+        newText: "export const ok = true;\n",
+      },
+    ],
+  });
+  expect(toolActivityLabel(largeWriteWithoutLocations)).toBe(
+    "Wrote generated.ts",
+  );
 });

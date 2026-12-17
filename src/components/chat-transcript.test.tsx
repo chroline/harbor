@@ -754,3 +754,68 @@ it("removes the icon from a thought step once thinking finishes", () => {
     .querySelector('[data-slot="trace-line"]');
   expect(finishedStep?.querySelector('[data-slot="trace-icon"]')).toBeNull();
 });
+
+it("shows diff line counts for large Antigravity file edits", () => {
+  const filler = Array.from(
+    { length: 600 },
+    (_, i) => `const line_${i} = "${"x".repeat(40)}";`,
+  ).join("\n");
+  const path = "/repo/src/lib/protocol.ts";
+  let transcript = reduceEvent(emptyTranscript(), {
+    sequence: 1,
+    sessionId: "chat",
+    timestamp: 1,
+    kind: "session/update",
+    payload: {
+      sessionId: "root",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "large-edit",
+        name: "edit_file",
+        kind: "edit",
+        title: "File ../../../repo/src/lib/protocol.ts",
+        status: "in_progress",
+        locations: [{ path }],
+        rawInput: {
+          Path: path,
+          Target: "const oldValue = 1;",
+          Replacement: "const newValue = 2;\nconst extraValue = 3;",
+        },
+      },
+    },
+  });
+  transcript = reduceEvent(transcript, {
+    sequence: 2,
+    sessionId: "chat",
+    timestamp: 2,
+    kind: "session/update",
+    payload: {
+      sessionId: "root",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "large-edit",
+        status: "completed",
+        content: [
+          {
+            type: "diff",
+            path,
+            oldText: `${filler}\nconst oldValue = 1;\n`,
+            newText: `${filler}\nconst newValue = 2;\nconst extraValue = 3;\n`,
+          },
+        ],
+        rawOutput: {},
+      },
+    },
+  });
+  render(
+    <ChatTranscript
+      entries={timeline(transcript)}
+      providerId="antigravity"
+      renderTool={renderTool}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+  const row = screen.getByText("Edited protocol.ts").closest(".activity-step");
+  expect(row?.textContent).toContain("+2");
+  expect(row?.textContent).toContain("-1");
+});

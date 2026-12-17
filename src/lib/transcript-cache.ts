@@ -2,7 +2,7 @@ import type { Transcript } from "./protocol";
 
 // Bump when reducer semantics or the Transcript shape change. The event log
 // remains authoritative; this is only a disposable checkpoint for cold opens.
-const VERSION = 8;
+const VERSION = 9;
 const DATABASE = "harbor-transcript-cache";
 const STORE = "transcripts";
 

@@ -227,11 +227,15 @@ export function toolPresentation(tool: Tool) {
   if (searchAction && !queries.length && str(action.query))
     queries.push(str(action.query));
   const url = openAction ? str(action.url) : undefined;
+  const changedFiles = tool.content
+    .map(record)
+    .filter((block) => block.type === "diff" && typeof block.path === "string");
   const path =
     str(input.file_path) ||
     str(input.path) ||
     str(recordedPath(input)) ||
-    tool.locations?.[0]?.path;
+    tool.locations?.[0]?.path ||
+    (changedFiles.length === 1 ? str(changedFiles[0].path) : undefined);
   const declaredStart = fileInputs.map((fields) => input[fields.start]).find((value) => typeof value === "number");
   const declaredEnd = fileInputs.map((fields) => input[fields.end]).find((value) => typeof value === "number");
   const start =
@@ -289,9 +293,6 @@ export function toolPresentation(tool: Tool) {
         : path.split(/[/\\]/).at(-1)!;
     title = `${genericFileVerb} ${shortPath}`;
   }
-  const changedFiles = tool.content
-    .map(record)
-    .filter((block) => block.type === "diff" && typeof block.path === "string");
   if (
     changedFiles.length &&
     !suppliedDescription &&
