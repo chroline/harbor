@@ -109,6 +109,42 @@ it("aligns user turns to the end and assistant turns to the start", () => {
   ).toBe("start");
 });
 
+it("leaves an idle chat empty when there are no messages or requests", () => {
+  const { container } = render(
+    <ChatTranscript entries={[]} renderTool={renderTool}>
+      {false}
+      {[]}
+    </ChatTranscript>,
+  );
+  expect(container.querySelector(".chat-transcript")?.childElementCount).toBe(0);
+});
+
+it("keeps the project greeting and activity in the same column as later replies", () => {
+  const view = render(
+    <ChatTranscript entries={[]} working renderTool={renderTool} />,
+  );
+  expect(screen.getByRole("status").closest(".transcript-responses")).toBeTruthy();
+
+  view.rerender(
+    <ChatTranscript
+      entries={[
+        message(1, "assistant"),
+        tool(2),
+        message(3, "assistant"),
+        message(4, "user"),
+        message(5, "assistant"),
+      ]}
+      renderTool={renderTool}
+    />,
+  );
+  const columns = view.container.querySelectorAll(".transcript-responses");
+  expect(columns).toHaveLength(2);
+  expect(columns[0].querySelectorAll(".transcript-assistant")).toHaveLength(2);
+  expect(columns[0].querySelector(".transcript-activity")).toBeTruthy();
+  expect(columns[1].textContent).toContain("assistant 5");
+  expect(view.container.querySelectorAll(".transcript-prompt-header")).toHaveLength(1);
+});
+
 it("toggles each user message independently and preserves expansion during updates", () => {
   const entries = [
     message(1, "user"),
