@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Chat } from "./Chat";
+import { applyFeatureFlags, resetFeatureFlags } from "../lib/feature-flags";
 import { emptyTranscript } from "../lib/protocol";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
@@ -115,6 +116,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   cleanup();
+  resetFeatureFlags();
   call.mockClear();
   mock.children = {};
   localStorage.clear();
@@ -355,4 +357,32 @@ it("offers Context as a closable sidebar tab for project sessions and hides it f
 
   fireEvent.click(within(sidebar).getByRole("button", { name: "Close Context" }));
   expect(within(sidebar).queryByRole("tablist", { name: "Sidebar sections" })).toBeNull();
+});
+
+it("reconciles an open Context tab without crashing when projectsEnabled turns off live", async () => {
+  render(
+    <Chat
+      session={{
+        ...session,
+        projectId: "billing",
+        isOrchestrator: true,
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+  const sidebar = screen.getByRole("complementary", { name: "Chat sidebar" });
+  const launcher = within(sidebar).getByRole("group", { name: "Open a sidebar view" });
+  fireEvent.click(within(launcher).getByRole("button", { name: "Context" }));
+  expect(within(sidebar).getByRole("tab", { name: "Context" })).toBeTruthy();
+
+  applyFeatureFlags({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: true,
+    projectsEnabled: false,
+  });
+
+  await waitFor(() => {
+    expect(within(sidebar).queryByRole("tab", { name: "Context" })).toBeNull();
+  });
+  expect(within(sidebar).getByRole("group", { name: "Open a sidebar view" })).toBeTruthy();
 });

@@ -264,7 +264,7 @@ function Connections() {
 }
 
 function FeatureFlagsSection() {
-  const { data, refresh, updateFeatureFlags } = useStore();
+  const { data, refresh, setError, updateFeatureFlags } = useStore();
   const liveFlags = useFeatureFlags();
   const state = data.featureFlags;
   const applied = state?.flags ?? liveFlags;
@@ -292,6 +292,7 @@ function FeatureFlagsSection() {
     setSaving(true);
     setSaveError(null);
     setSavedNotice(false);
+    let savedFlags = false;
     try {
       if (desktop) {
         const saved = await call<FeatureFlagsState>("save_feature_flags", {
@@ -305,6 +306,8 @@ function FeatureFlagsSection() {
         setDraft({ ...next.flags });
         updateFeatureFlags?.(next);
         applyFeatureFlags(next.flags);
+        savedFlags = true;
+        setSavedNotice(true);
         await refresh();
       } else {
         const next: FeatureFlagsState = {
@@ -315,10 +318,12 @@ function FeatureFlagsSection() {
         setDraft({ ...next.flags });
         updateFeatureFlags?.(next);
         applyFeatureFlags(next.flags);
+        savedFlags = true;
+        setSavedNotice(true);
       }
-      setSavedNotice(true);
     } catch (error) {
-      setSaveError(errorText(error));
+      if (savedFlags) setError(errorText(error));
+      else setSaveError(errorText(error));
     } finally {
       inFlight.current = false;
       setSaving(false);

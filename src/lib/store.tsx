@@ -78,7 +78,9 @@ export function StoreProvider({
   const rememberPullRequest = (snapshot: PullRequestSnapshot) => {
     setPullRequests((current) => ({ ...current, [snapshot.sessionId]: snapshot }));
   };
+  const featureFlagsRevision = useRef(0);
   const updateFeatureFlags = (next: FeatureFlagsState) => {
+    featureFlagsRevision.current += 1;
     applyFeatureFlags(next.flags);
     setData((current) => ({ ...current, featureFlags: next }));
   };
@@ -133,18 +135,29 @@ export function StoreProvider({
   const refresh = async () => {
     if (desktop) {
       const request = ++installationScan.current.started;
+      const flagsRevision = featureFlagsRevision.current;
       const next = await call<Bootstrap>("bootstrap");
-      if (next.featureFlags) applyFeatureFlags(next.featureFlags.flags);
+      const featureFlagsAreCurrent =
+        next.featureFlags !== undefined &&
+        featureFlagsRevision.current === flagsRevision;
+      if (featureFlagsAreCurrent && next.featureFlags) {
+        applyFeatureFlags(next.featureFlags.flags);
+      }
       const ids = new Set(next.sessions.map((s) => s.id));
       try { reconcileStorage(localStorage, ids); } catch { /* Storage may be unavailable. */ }
       pruneDraftFiles(ids);
       void pruneTranscriptCache(ids);
       const installScanIsCurrent =
         next.installedProviderIds !== undefined && acceptInstallationScan(request);
-      setData((current) => installScanIsCurrent
-        ? next
-        : { ...next, installedProviderIds: current.installedProviderIds }
-      );
+      setData((current) => ({
+        ...next,
+        installedProviderIds: installScanIsCurrent
+          ? next.installedProviderIds
+          : current.installedProviderIds,
+        featureFlags: featureFlagsAreCurrent
+          ? next.featureFlags
+          : current.featureFlags,
+      }));
     }
     setReady(true);
   };

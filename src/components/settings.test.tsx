@@ -113,6 +113,10 @@ beforeEach(() => {
   mock.open.mockResolvedValue(null);
   mockSettingsCommands();
 });
+afterEach(() => {
+  cleanup();
+  resetFeatureFlags();
+});
 
 const grok: ProviderDefinition = {
   id: "grok",
@@ -650,4 +654,26 @@ it("surfaces a YAML parse error and allows saving valid flags over it", async ()
     "Invalid boolean for `projectsEnabled`",
   );
   expect((screen.getByRole("button", { name: "Save & apply" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("keeps the saved state when refresh fails after save_feature_flags succeeds", async () => {
+  mockSettingsCommands(undefined, false, (command, args) => {
+    if (command === "save_feature_flags") {
+      const { flags } = args as { flags: FeatureFlagsState["flags"] };
+      mock.featureFlags = { flags, path: mock.featureFlags.path };
+      return mock.featureFlags;
+    }
+  });
+  mock.refresh.mockRejectedValueOnce(new Error("refresh failed"));
+  const user = userEvent.setup();
+  render(<Settings />);
+
+  await user.click(screen.getByRole("switch", { name: "Projects" }));
+  await user.click(screen.getByRole("button", { name: "Save & apply" }));
+
+  await waitFor(() => {
+    expect(mock.setError).toHaveBeenCalledWith("refresh failed");
+  });
+  expect(screen.getByRole("status").textContent).toContain("Saved & applied");
+  expect(screen.queryByRole("alert")).toBeNull();
 });

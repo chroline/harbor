@@ -473,3 +473,55 @@ it("applies feature flags from bootstrap and live change events", async () => {
   });
   expect(result.current.data.featureFlags?.flags.projectsEnabled).toBe(true);
 });
+
+it("does not let a stale bootstrap response overwrite newer saved feature flags", async () => {
+  const { result } = await setup();
+  let finishBootstrap!: (snapshot: unknown) => void;
+  mock.call.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishBootstrap = resolve;
+      }),
+  );
+
+  const refreshing = result.current.refresh();
+  act(() => {
+    result.current.updateFeatureFlags({
+      flags: {
+        chatSidebarEnabled: true,
+        sidebarPullRequestIconsEnabled: false,
+        projectsEnabled: false,
+      },
+      path: "/tmp/feature-flags.yaml",
+    });
+  });
+
+  await act(async () => {
+    finishBootstrap({
+      sessions: [],
+      providers: [],
+      projects: [],
+      workspaces: [],
+      featureFlags: {
+        flags: {
+          chatSidebarEnabled: false,
+          sidebarPullRequestIconsEnabled: true,
+          projectsEnabled: true,
+        },
+        path: "/tmp/feature-flags.yaml",
+      },
+    });
+    await refreshing;
+  });
+
+  expect(getFeatureFlags()).toEqual({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: false,
+    projectsEnabled: false,
+  });
+  expect(result.current.data.featureFlags?.flags).toEqual({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: false,
+    projectsEnabled: false,
+  });
+});
