@@ -471,7 +471,10 @@ export function ProjectTasks({
     setError = () => {},
   } = useStore();
   const [refreshing, setRefreshing] = useState(false);
-  const { progress, state, retry } = useTaskProgress(sessions);
+  const { progress, state, retry } = useTaskProgress(sessions, [
+    ...workers.map((w) => w.sessionId),
+    ...(running ?? []).map((w) => w.sessionId),
+  ]);
   const { tasks, shared } = projectTasks(
     sessions,
     progress,
@@ -486,6 +489,17 @@ export function ProjectTasks({
   );
 
   // Fetch missing pull requests for sibling git sessions in this project.
+  // Keep in-flight requests alive across missingPullKey updates so one sibling
+  // finishing never discards another sibling's pending lookup.
+  const mounted = useRef(true);
+  const rememberPullRef = useRef(rememberPullRequest);
+  rememberPullRef.current = rememberPullRequest;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const missingPullIds = desktop
     ? sessions
         .filter((s) => s.isGit && !pullRequests[s.id])
@@ -497,18 +511,17 @@ export function ProjectTasks({
   useEffect(() => {
     const ids: string[] = JSON.parse(missingPullKey);
     if (!ids.length) return;
-    let disposed = false;
     for (const sessionId of ids) {
       if (inflightPulls.current.has(sessionId)) continue;
       inflightPulls.current.add(sessionId);
       void call<PullRequestSnapshot>("pull_request_for_session", { sessionId })
         .then(
           (snapshot) => {
-            if (!disposed) rememberPullRequest(snapshot);
+            if (mounted.current) rememberPullRef.current(snapshot);
           },
           (error) => {
-            if (!disposed) {
-              rememberPullRequest({
+            if (mounted.current) {
+              rememberPullRef.current({
                 sessionId,
                 repository: null,
                 branch: null,
@@ -523,9 +536,6 @@ export function ProjectTasks({
           inflightPulls.current.delete(sessionId);
         });
     }
-    return () => {
-      disposed = true;
-    };
   }, [missingPullKey]);
 
   const toggle = (key: string) => (open: boolean) =>

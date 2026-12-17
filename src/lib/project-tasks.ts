@@ -20,22 +20,33 @@ type Progress = {
 };
 type ProgressMap = Record<string, Progress>;
 
+function baseStreamId(stream: string): string {
+  const cut = stream.indexOf(":generation:");
+  return cut >= 0 ? stream.slice(0, cut) : stream;
+}
+
 function isForeignStream(
   payload: Record<string, unknown>,
   sessionId: string,
   wireId?: string | null,
+  subagentIds?: ReadonlySet<string>,
 ): boolean {
   if (payload.childId) return true;
   const stream = str(payload.sessionId);
   if (!stream) return false;
+  if (stream.includes(":generation:")) return true;
+  if (subagentIds?.has(stream) || subagentIds?.has(baseStreamId(stream))) {
+    return true;
+  }
   if (wireId) return stream !== wireId && stream !== sessionId;
-  return stream.includes(":generation:");
+  return false;
 }
 
 export function taskUpdate(
   previous: Progress | undefined,
   event: SessionEvent,
   wireId?: string | null,
+  subagentIds?: ReadonlySet<string>,
 ): Progress | undefined {
   const { sequence, kind } = event;
   if (previous && sequence <= previous.sequence) return previous;
@@ -50,7 +61,8 @@ export function taskUpdate(
   if (kind === "turn_complete")
     return { ...previous, sequence, stop: str(payload.stopReason, "end_turn") };
   if (kind !== "session/update") return previous;
-  if (isForeignStream(payload, event.sessionId, wireId)) return previous;
+  if (isForeignStream(payload, event.sessionId, wireId, subagentIds))
+    return previous;
   const update = record(payload.update);
   if (update.sessionUpdate === "tool_call")
     return { ...previous, sequence, activity: str(update.title).slice(0, 240) };
@@ -69,12 +81,16 @@ type SessionIdentity = Pick<SessionRecord, "id" | "acpSessionId">;
 
 // Listen before loading so a plan change during the read can't be lost. Keep
 // these small summaries independent of the chat's bounded transcript cache.
-export function useTaskProgress(sessions: SessionIdentity[]) {
+export function useTaskProgress(
+  sessions: SessionIdentity[],
+  knownSubagents: string[] = [],
+) {
   const key = JSON.stringify(
     sessions
       .map((s) => [s.id, s.acpSessionId ?? null] as const)
       .sort((a, b) => a[0].localeCompare(b[0])),
   );
+  const subagentKey = JSON.stringify([...new Set(knownSubagents)].sort());
   const [progress, setProgress] = useState<ProgressMap>({});
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "failed">(
@@ -85,6 +101,7 @@ export function useTaskProgress(sessions: SessionIdentity[]) {
     setState("loading");
     const entries: [string, string | null][] = JSON.parse(key);
     const wires = new Map<string, string | null>(entries);
+    const subagents = new Set<string>(JSON.parse(subagentKey));
     // Pre-populate buffers before subscribing so early live events arriving
     // before reads launch are never dropped or overwritten by stale reads.
     const loading = new Map<string, SessionEvent[]>(
@@ -97,13 +114,26 @@ export function useTaskProgress(sessions: SessionIdentity[]) {
         "session-event",
         ({ payload: event }) => {
           if (disposed || !wires.has(event.sessionId)) return;
+          if (event.kind === "session/update") {
+            const update = record(record(event.payload).update);
+            if (update.sessionUpdate === "subagent_update") {
+              const childStream = str(update.sessionId);
+              if (childStream) subagents.add(baseStreamId(childStream));
+              return;
+            }
+          }
           const wireId = wires.get(event.sessionId);
-          if (!taskUpdate(undefined, event, wireId)) return;
+          if (!taskUpdate(undefined, event, wireId, subagents)) return;
           const buffer = loading.get(event.sessionId);
           if (buffer) buffer.push(event);
           else
             setProgress((current) => {
-              const next = taskUpdate(current[event.sessionId], event, wireId);
+              const next = taskUpdate(
+                current[event.sessionId],
+                event,
+                wireId,
+                subagents,
+              );
               return next ? { ...current, [event.sessionId]: next } : current;
             });
         },
@@ -123,7 +153,7 @@ export function useTaskProgress(sessions: SessionIdentity[]) {
             if (!disposed && (saved.length || buffer.length)) {
               setProgress((current) => {
                 const next = [...saved, ...buffer].reduce<Progress | undefined>(
-                  (acc, ev) => taskUpdate(acc, ev, wireId),
+                  (acc, ev) => taskUpdate(acc, ev, wireId, subagents),
                   saved.length ? undefined : current[sessionId],
                 );
                 return next ? { ...current, [sessionId]: next } : current;
@@ -145,7 +175,7 @@ export function useTaskProgress(sessions: SessionIdentity[]) {
       disposed = true;
       off?.();
     };
-  }, [key, attempt]);
+  }, [key, subagentKey, attempt]);
   return { progress, state, retry: () => setAttempt((value) => value + 1) };
 }
 

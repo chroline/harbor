@@ -453,3 +453,97 @@ it("retries all failed pull request lookups and handles combined task failures",
     sessionId: "Second",
   });
 });
+
+it("ignores live subagent updates even when acpSessionId is not set yet", async () => {
+  mock.call.mockResolvedValue([
+    event(1, "agent_message", { text: "Parent task" }),
+  ]);
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[{ ...session("Build", "working"), acpSessionId: null }]}
+      workers={[
+        {
+          sessionId: "worker-1",
+          parentId: "Build",
+          description: null,
+          title: "Reviewer",
+          state: { type: "running" },
+          capabilities: {},
+        },
+      ]}
+    />,
+  );
+  expect(await screen.findByText("Parent task")).toBeTruthy();
+  act(() => {
+    mock.listener!({
+      payload: event(2, "session/update", {
+        update: { sessionUpdate: "subagent_update", sessionId: "worker-2" },
+      }),
+    });
+    mock.listener!({
+      payload: event(3, "session/update", {
+        sessionId: "worker-1",
+        update: {
+          sessionUpdate: "plan",
+          entries: [{ content: "Worker 1 step", status: "in_progress" }],
+        },
+      }),
+    });
+    mock.listener!({
+      payload: event(4, "session/update", {
+        sessionId: "worker-2",
+        update: { sessionUpdate: "tool_call", title: "Worker 2 tool" },
+      }),
+    });
+  });
+  expect(screen.queryByText("Worker 1 step")).toBeNull();
+  expect(screen.queryByText("Worker 2 tool")).toBeNull();
+});
+
+it("retains in-flight sibling pull request results when another sibling finishes first", async () => {
+  let resolveFirst!: (snap: PullRequestSnapshot) => void;
+  let resolveSecond!: (snap: PullRequestSnapshot) => void;
+  mock.call.mockImplementation((cmd, args) => {
+    if (cmd !== "pull_request_for_session") return Promise.resolve([]);
+    return new Promise<PullRequestSnapshot>((resolve) => {
+      if (args.sessionId === "First") resolveFirst = resolve;
+      else resolveSecond = resolve;
+    });
+  });
+  const sessions = [
+    { ...session("First", "working"), isGit: true },
+    { ...session("Second", "working"), isGit: true },
+  ];
+  const view = render(<ProjectTasks {...props} sessions={sessions} />);
+  await waitFor(() =>
+    expect(mock.call).toHaveBeenCalledWith("pull_request_for_session", {
+      sessionId: "Second",
+    }),
+  );
+  const firstSnap = {
+    sessionId: "First",
+    repository: "example/demo",
+    branch: "a",
+    pullRequest: null,
+    linearIssues: [],
+    error: null,
+  } as PullRequestSnapshot;
+  const secondSnap = {
+    sessionId: "Second",
+    repository: "example/demo",
+    branch: "b",
+    pullRequest: null,
+    linearIssues: [],
+    error: null,
+  } as PullRequestSnapshot;
+  await act(async () => {
+    resolveFirst(firstSnap);
+  });
+  mock.pullRequests.First = firstSnap;
+  view.rerender(<ProjectTasks {...props} sessions={sessions} />);
+  await act(async () => {
+    resolveSecond(secondSnap);
+  });
+  expect(mock.rememberPullRequest).toHaveBeenCalledWith(secondSnap);
+});
