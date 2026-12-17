@@ -2035,6 +2035,9 @@ html.standalone {
 .dark .markdown-code-block {
   background: var(--border);
 }
+.dark .transcript-user .markdown-code-block {
+  background: var(--background);
+}
 .markdown-code-actions {
   position: absolute;
   z-index: 1;
@@ -4585,12 +4588,14 @@ html.transitioning *::after {
     background-color 120ms ease,
     border-color 120ms ease;
 }
+.dark .review-card .subagent-card {
+  background: var(--border);
+  background-clip: padding-box;
+  border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
 .review-card .subagent-card:hover {
   background: var(--hover);
   border-color: color-mix(in srgb, var(--foreground) 14%, transparent);
-}
-.dark .review-card .subagent-card {
-  background: var(--border);
 }
 .dark .review-card .subagent-card:hover {
   background: linear-gradient(var(--hover), var(--hover)), var(--border);
