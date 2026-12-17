@@ -87,6 +87,21 @@ impl Queue {
             self.pending.push(item);
         }
     }
+    fn enqueue_agent(&mut self, mut item: Pending, steer: bool) -> bool {
+        if self.pending.iter().any(|p| p.view.id == item.view.id) {
+            return false;
+        }
+        // Explicit recovery still owns interrupted work after a restart.
+        if steer && (!self.snapshot.paused || self.pending.is_empty()) {
+            item.view.intent = SubmissionIntent::Steer;
+            self.enqueue(item);
+            true
+        } else {
+            item.view.intent = SubmissionIntent::Send;
+            self.pending.push(item);
+            false
+        }
+    }
     fn take(&mut self, expected: &str) -> Option<Pending> {
         if self.cancelling
             || self.snapshot.paused
@@ -459,14 +474,7 @@ impl Coordinator {
         };
         let mut interrupt = false;
         let snapshot = self.change(session, &None, |q| {
-            if q.pending.iter().any(|p| p.view.id == message.id) { return; }
-            // Explicit recovery still owns interrupted work after a restart.
-            if steer && (!q.snapshot.paused || q.pending.is_empty()) {
-                q.enqueue(item);
-                interrupt = true;
-            } else {
-                q.pending.push(item);
-            }
+            interrupt = q.enqueue_agent(item, steer);
         });
         self.publish(state, snapshot);
         if interrupt { self.steer(state, session, &None).await; }
@@ -867,6 +875,26 @@ mod tests {
         assert!(q.move_item("b", "steer", false).is_err());
         q.cancelling = false;
         for id in ["steer", "a", "b"] {
+            assert_eq!(q.take(id).unwrap().view.id, id);
+        }
+    }
+    #[test]
+    fn deferred_agent_steer_in_paused_queue_does_not_block_reordering() {
+        let mut q = Queue::default();
+        q.enqueue(item("a", SubmissionIntent::Send));
+        q.enqueue(item("b", SubmissionIntent::Send));
+        q.snapshot.paused = true;
+
+        assert!(!q.enqueue_agent(item("steer", SubmissionIntent::Steer), true));
+        assert!(q.snapshot.paused);
+        assert!(!q.cancelling);
+        assert!(!q.snapshot.steering);
+        assert_eq!(q.pending[2].view.id, "steer");
+        assert_eq!(q.pending[2].view.intent, SubmissionIntent::Send);
+
+        q.move_item("b", "a", false).unwrap();
+        q.snapshot.paused = false;
+        for id in ["b", "a", "steer"] {
             assert_eq!(q.take(id).unwrap().view.id, id);
         }
     }
