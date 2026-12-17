@@ -217,11 +217,13 @@ export function VirtualTranscriptTurn({
 
 function ScrollContent({
   children,
+  readOutput,
   onScrollPosition,
   requestId,
   minimapItems,
 }: {
   children: ReactNode;
+  readOutput?: () => readonly unknown[];
   onScrollPosition: (top: number) => void;
   requestId?: string;
   minimapItems: readonly ChatMinimapItem[];
@@ -318,7 +320,13 @@ function ScrollContent({
   }, [minimapItems]);
   const onPosition = useRef(onScrollPosition);
   onPosition.current = onScrollPosition;
-  const opened = useRef(false);
+  const initialOutput = useRef<readonly unknown[] | null>(null);
+  const openingObserver = useRef<ResizeObserver | null>(null);
+  const finishOpening = useCallback(() => {
+    openingObserver.current?.disconnect();
+    openingObserver.current = null;
+    initialOutput.current = null;
+  }, []);
   const liveEdge = useRef(true);
   const lastRequest = useRef(requestId);
   const reducedMotion = useReducedMotion();
@@ -326,17 +334,46 @@ function ScrollContent({
   const { end } = useMessageScrollerScrollable();
 
   useLayoutEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      scrollToEnd({ behavior: "instant" });
-      opened.current = true;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [scrollToEnd]);
+    const element = viewport.current;
+    const content = element?.firstElementChild;
+    if (!element || !content) return;
+
+    // Measure the opening screen before paint instead of waiting for the
+    // intersection observers to replace visible placeholders.
+    const pin = () => scrollToEnd({ behavior: "instant" });
+    pin();
+    const top = element.getBoundingClientRect().top - TURN_OVERSCAN;
+    let row = element.clientHeight ? content.lastElementChild : null;
+    for (; row; row = row.previousElementSibling) {
+      if (row.getAttribute("data-virtual-mounted") !== "false") continue;
+      if (row.getBoundingClientRect().bottom <= top) break;
+      row.dispatchEvent(new Event(REVEAL_TURN_EVENT));
+    }
+
+    // Saved content can keep resizing (e.g. images). Only start following
+    // with a glide once this chat changes or the reader takes control.
+    const observer = new ResizeObserver(pin);
+    openingObserver.current = observer;
+    observer.observe(element);
+    observer.observe(content);
+    return finishOpening;
+  }, [finishOpening, scrollToEnd]);
+
+  useLayoutEffect(() => {
+    if (!openingObserver.current || !readOutput) return;
+    const current = readOutput();
+    const initial = initialOutput.current;
+    if (!initial) initialOutput.current = current;
+    else if (
+      current.length !== initial.length ||
+      current.some((item, i) => item !== initial[i])
+    ) finishOpening();
+  }, [finishOpening, readOutput]);
 
   const attachViewport = useCallback((element: HTMLDivElement | null) => {
     // A conversation can switch before the browser dispatches its final scroll
     // event. Save the actual DOM position while its viewport is still attached.
-    if (!element && viewport.current && opened.current) {
+    if (!element && viewport.current) {
       onPosition.current(viewport.current.scrollTop);
     }
     if (viewport.current !== element) {
@@ -440,6 +477,7 @@ function ScrollContent({
             virtualLayoutHeight.current === scrollHeight;
           virtualLayoutHeight.current = undefined;
           const isFollowEnd =
+            !openingObserver.current &&
             !prefersReducedMotion() &&
             !isVirtualCorrection &&
             element.hasAttribute("data-autoscrolling") &&
@@ -480,7 +518,7 @@ function ScrollContent({
   }, []);
 
   useEffect(() => {
-    if (opened.current) liveEdge.current = !end;
+    liveEdge.current = !end;
   }, [end]);
 
   useEffect(() => {
@@ -496,6 +534,10 @@ function ScrollContent({
       ref={scrollFrame}
       data-minimap-overlaps={overlaps || undefined}
       data-minimap-gutter={(overlaps && gutter) || undefined}
+      onWheelCapture={finishOpening}
+      onTouchMoveCapture={finishOpening}
+      onPointerDownCapture={finishOpening}
+      onKeyDownCapture={finishOpening}
       onPointerMove={showMinimap ? trackPointer : undefined}
       onPointerDown={showMinimap ? trackPointer : undefined}
       onPointerLeave={() => {
@@ -551,7 +593,7 @@ function ScrollContent({
           onScroll={() => {
             const element = viewport.current;
             if (!element) return;
-            if (opened.current) onScrollPosition(element.scrollTop);
+            onScrollPosition(element.scrollTop);
           }}
         >
           <MessageScrollerContent className="conversation-content chat-transcript">
@@ -576,6 +618,7 @@ export function ChatScroller({
   ...props
 }: {
   ready: boolean;
+  readOutput?: () => readonly unknown[];
   heightCache?: Map<string, number>;
   children: ReactNode;
   onScrollPosition: (top: number) => void;

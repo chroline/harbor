@@ -135,9 +135,12 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
     frames.delete(id);
   });
 
-  const { container } = render(
+  const saved = { text: "Saved reply" };
+  const tool = { id: "terminal" };
+  const chat = (output: object) => (
     <ChatScroller
       ready
+      readOutput={() => [tool, output]}
       onScrollPosition={() => {}}
       minimapItems={[]}
     >
@@ -147,8 +150,9 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
       <VirtualTranscriptTurn id="live" live>
         <p>Streaming reply</p>
       </VirtualTranscriptTurn>
-    </ChatScroller>,
+    </ChatScroller>
   );
+  const { container, rerender } = render(chat(saved));
 
   const viewport = container.querySelector<HTMLElement>(
     '[data-slot="message-scroller-viewport"]',
@@ -165,6 +169,17 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
   viewport.setAttribute("data-autoscrolling", "");
   viewport.removeAttribute("data-pending-scroll");
 
+  // An unrelated update leaves this conversation’s last message intact.
+  rerender(chat(saved));
+  viewport.scrollTo({ top: 400, behavior: "auto" });
+  expect(Element.prototype.scrollTo).toHaveBeenLastCalledWith({
+    top: 400,
+    behavior: "auto",
+  });
+
+  // Live terminal output changes even when the tool itself stays the same.
+  rerender(chat({ text: "New reply" }));
+  viewport.setAttribute("data-autoscrolling", "");
   viewport.scrollTo({ top: 400, behavior: "auto" });
   // Glide waits for rAF rather than snapping immediately to 400.
   expect(viewport.scrollTop).toBe(300);
