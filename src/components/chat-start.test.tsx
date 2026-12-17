@@ -453,6 +453,16 @@ it.each(["codex", "claude", "grok", "opencode"])(
     ).toBe("parent draft");
   },
 );
+it("discards obsolete project agent tabs and saved tab selections in the lead chat", async () => {
+  mock.sessions = [{ ...session, id: "agent", title: "Research", parentSessionId: session.id }];
+  localStorage.setItem("harbor.worker-tabs.chat", JSON.stringify(["agent"]));
+  localStorage.setItem("harbor.task-tab-selection.chat", "worker:agent");
+  render(<Chat session={{ ...session, isOrchestrator: true }} />);
+  await waitFor(() => expect(localStorage.getItem("harbor.worker-tabs.chat")).toBe("[]"));
+  expect(localStorage.getItem("harbor.task-tab-selection.chat")).toBe("parent");
+  expect(mock.call.mock.calls.some(([command]) => command === "open_subagent")).toBe(false);
+});
+
 it("opens a project agent's own chat from the Agents panel", async () => {
   const onOpenProjectAgent = vi.fn();
   const onConversationChange = vi.fn();

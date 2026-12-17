@@ -215,9 +215,12 @@ export function Chat({
     pullRequests = {},
     rememberPullRequest = () => {},
   } = useStore();
-  const [initialTab] = useState(
-    () => standaloneTab ?? (selectedWorker !== undefined ? selectedWorker ? `worker:${selectedWorker}` : "parent" : readTaskTabSelection(session.id)),
-  );
+  const [initialTab] = useState(() => {
+    if (standaloneTab) return standaloneTab;
+    if (selectedWorker !== undefined) return selectedWorker ? `worker:${selectedWorker}` : "parent";
+    const saved = readTaskTabSelection(session.id);
+    return session.isOrchestrator && saved.startsWith("worker:") ? "parent" : saved;
+  });
   const terminals = useTerminalTabs(
     session.id,
     setError,
@@ -374,7 +377,7 @@ export function Chat({
       : null;
   const [workerTabs, setWorkerTabs] = useState<string[]>(() => {
     if (standaloneTab) return initialChild ? [initialChild] : [];
-    const saved = readWorkerTabs(session.id);
+    const saved = session.isOrchestrator ? [] : readWorkerTabs(session.id);
     return initialChild && !saved.includes(initialChild) ? [...saved, initialChild] : saved;
   });
   const [child, setChild] = useState<string | null>(initialChild);
@@ -976,9 +979,7 @@ export function Chat({
     // Wait for both sources before validating a saved selection. Otherwise
     // the initial empty tab list would overwrite it during startup.
     if (standaloneTab || activeProcess || !terminals.loaded || !historyLoaded) return;
-    const known = (id: string) =>
-      !!transcript.children[id] ||
-      childSessions.some((item) => item.id === id);
+    const known = (id: string) => !!transcript.children[id];
     if (child && !known(child)) {
       setChild(null);
       setWorkerTabs((tabs) => tabs.filter((id) => id !== child));
@@ -1028,14 +1029,13 @@ export function Chat({
   );
   const openedWorkerTabs = workerTabs.flatMap((id) => {
     const workerRecord = transcript.children[id];
-    const sessionChild = childSessions.find((item) => item.id === id);
-    if (historyLoaded && !workerRecord && !sessionChild) return [];
+    if (historyLoaded && !workerRecord) return [];
     return [{
       id: `worker:${id}`,
-      title: workerRecord?.title ?? sessionChild?.title ?? "Worker",
+      title: workerRecord?.title ?? "Worker",
       status: workerRecord
         ? str(record(workerRecord.state).type, str(record(workerRecord.state).state, "unknown"))
-        : sessionChild?.status ?? "",
+        : "",
       shellId: "",
     }];
   });

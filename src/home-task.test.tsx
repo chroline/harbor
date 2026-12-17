@@ -1387,6 +1387,29 @@ it.each(["idle", "working"])("hides a %s project agent and its running subagents
   expect(screen.queryByTestId("selected-worker")).toBeNull();
 });
 
+it("restores a saved project agent tab as its own chat", () => {
+  const root = { ...session, id: "lead", isOrchestrator: true, projectId: "repo" };
+  const agent = { ...session, id: "agent", title: "API work", parentSessionId: root.id, projectId: "repo" };
+  mocks.initialSessions = [root, agent];
+  localStorage.setItem("harbor.last-view", JSON.stringify({ session: root.id, child: agent.id }));
+  render(<App />);
+  expect(screen.getByLabelText("Active chat").textContent).toBe(agent.title);
+  expect(screen.queryByTestId("selected-worker")).toBeNull();
+  expect(JSON.parse(localStorage.getItem("harbor.last-view")!)).toEqual({ session: agent.id });
+});
+
+it("uses a project agent's running subagent title without listing it in navigation", () => {
+  const agent = { ...session, id: "agent", parentSessionId: "lead", projectId: "repo" };
+  mocks.initialSessions = [agent];
+  mocks.activeSubagents = {
+    [agent.id]: [{ sessionId: "native", parentId: "wire", title: "Check headers", status: "running", description: null }],
+  };
+  localStorage.setItem("harbor.last-view", JSON.stringify({ session: agent.id, child: "native" }));
+  render(<App />);
+  expect(document.title).toBe("Check headers — Harbor");
+  expect(screen.queryByRole("button", { name: /Check headers/ })).toBeNull();
+});
+
 it("keeps previous orchestrators in project history instead of rendering them as agents", async () => {
   const old = { ...session, id: "old-project-chat", title: "Previous project conversation", isOrchestrator: true, projectId: "repo", workspaceId: "workspace" };
   mocks.initialSessions = [old];

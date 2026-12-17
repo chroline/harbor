@@ -203,7 +203,12 @@ export default function App() {
   } = useStore();
   const [history, setHistory] = useState(restoreHistory);
   const [warmChatSwitch, setWarmChatSwitch] = useState(false);
-  const view = history.entries[history.index];
+  const entry = history.entries[history.index];
+  // Older builds saved project agents as tabs of the project lead.
+  const view: View = typeof entry === "object" && entry.child && projectsEnabled &&
+    data.sessions.some((s) => s.id === entry.child && s.parentSessionId === entry.session && !s.archived)
+      ? { session: entry.child }
+      : entry;
   const {
     sidebar,
     setSidebar,
@@ -365,7 +370,7 @@ export default function App() {
   const runningAgents = useMemo(() => {
     const groups = new Map<string, { title: string; target: { session: string; child: string }; parentId?: string }[]>();
     for (const session of data.sessions) {
-      if (session.archived || isProjectSession(session)) continue;
+      if (session.archived || session.isOrchestrator) continue;
       const workers = activeSubagents[session.id]?.filter((w) => traceStatus(w.status) === "running");
       if (!workers?.length) continue;
       const genericTitle = findAdapter(session.providerId)?.behavior.workers.titleFromDescription;
@@ -1244,7 +1249,7 @@ export default function App() {
                 key={active.id}
                 session={active}
                 warmChatSwitch={warmChatSwitch}
-                selectedWorker={selectedChild ?? (active.isOrchestrator ? null : undefined)}
+                selectedWorker={active.isOrchestrator ? null : selectedChild}
                 chatSelectionVersion={chatSelectionVersion}
                 onOpenProjectAgent={(id) => go({ session: id })}
                 onConversationChange={(child) => go({ session: active.id, ...(child ? { child } : {}) })}
