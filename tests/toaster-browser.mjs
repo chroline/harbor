@@ -8,8 +8,25 @@ const main = async (fn) => (await page.cdp("Runtime.evaluate", {
 await page.goto("http://127.0.0.1:1420/tests/ui.html?empty");
 await page.waitForSelector('button[aria-label="Start task"]');
 assert.equal(await page.evaluate(() => document.querySelector('.topbar-notification-button, .notification-menu')), null);
-await main(() => window.__harborFixture.notification("Could not save workspace"));
+await main(() => window.__harborFixture.notification(
+  "Harbor-owned agent messaging has not passed live acceptance for this provider installation. Ordinary chats remain available."
+));
 await page.waitForSelector('.ui-tsc__toast[data-type="error"]');
+await page.waitForFunction(() => document.querySelector(".ui-tsc__toast")?.style.opacity === "1");
+const errorLayout = await page.evaluate(() => {
+  const card = document.querySelector(".ui-tsc__card");
+  const title = card.querySelector(".ui-tsc__title").getBoundingClientRect();
+  return [...card.querySelectorAll(".ui-tsc__icon, .ui-tsc__close")].map(control => ({
+    offset: control.getBoundingClientRect().top - title.top,
+    translate: getComputedStyle(control).translate,
+  }));
+});
+assert.equal(errorLayout.length, 2);
+for (const control of errorLayout) {
+  assert.ok(Math.abs(control.offset) < 0.5);
+  // An unresolved percentage top in WebKit must never leave a negative translation.
+  assert.equal(control.translate, "none");
+}
 assert.equal(await page.evaluate(() => document.querySelectorAll('.app-error-banner').length), 0);
 const first = await page.evaluate(() => document.querySelector('.ui-tsc__toast').dataset.toastId);
 await main(() => window.__harborFixture.notification("Could not reconnect to the agent"));
