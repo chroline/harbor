@@ -179,6 +179,8 @@ function ToastCard({
   const id = toastKey(e);
   const titleOnly = hasContent(e.title) && !hasContent(e.description);
   const titleRef = React.useRef<HTMLDivElement>(null);
+  const copyRef = React.useRef<HTMLDivElement>(null);
+  const copyPosition = React.useRef<React.CSSProperties | null>(null);
   const [compactTitle, setCompactTitle] = React.useState(false);
   let [u, d] = (0, React.useState)(!1),
     [f, p] = (0, React.useState)(!1),
@@ -205,9 +207,24 @@ function ToastCard({
       return () => cancelAnimationFrame(e);
     }, []),
     (0, React.useLayoutEffect)(() => {
+      const previous = y.current;
+      if (previous.version === e.version) return;
+      y.current = {
+        title: e.title,
+        description: e.description,
+        version: e.version,
+      };
+      if (previous.title === e.title && previous.description === e.description) return;
+      window.clearTimeout(T.current);
+      const position = copyPosition.current;
+      g(position ? { ...previous, position } : null);
+      if (position) T.current = window.setTimeout(() => g(null), 320);
+    }, [e.version, e.title, e.description]),
+    (0, React.useLayoutEffect)(() => {
       const content = _.current;
       if (!content) return;
       const title = titleRef.current;
+      const copy = copyRef.current;
       const measure = () => {
         const titleHeight = title?.offsetHeight ?? 0;
         const lineHeight = title && titleOnly
@@ -217,27 +234,24 @@ function ToastCard({
         if (title && !titleOnly) {
           content.style.setProperty("--ui-tsc-title-height", `${titleHeight}px`);
         }
+        const text = copy?.parentElement;
+        if (copy && text) {
+          // Keep the outgoing copy in the same place when the text layout changes.
+          copyPosition.current = {
+            top: text.offsetTop + copy.offsetTop,
+            left: text.offsetLeft + copy.offsetLeft,
+            width: getComputedStyle(copy).width,
+          };
+        }
         l(id, content.offsetHeight);
       };
       measure();
       const observer = new ResizeObserver(measure);
       observer.observe(content, { box: "border-box" });
       if (title) observer.observe(title);
+      if (copy) observer.observe(copy);
       return () => observer.disconnect();
     }, [id, e.version, l, titleOnly]),
-    (0, React.useLayoutEffect)(() => {
-      let t = y.current;
-      t.version !== e.version &&
-        ((y.current = {
-          title: e.title,
-          description: e.description,
-          version: e.version,
-        }),
-        (t.title !== e.title || t.description !== e.description) &&
-          (g(t),
-          window.clearTimeout(T.current),
-          (T.current = window.setTimeout(() => g(null), 320))));
-    }, [e.version]),
     (0, React.useEffect)(() => () => window.clearTimeout(T.current), []));
   let M = validDuration(e.duration) ?? validDuration(o) ?? 4e3,
     N = e.type !== `loading` && Number.isFinite(M),
@@ -413,60 +427,57 @@ function ToastCard({
                   onErrorCapture: () => j(!0),
                   children: V,
                 }),
-                (0, jsxRuntime.jsxs)(`div`, {
+                (0, jsxRuntime.jsx)(`div`, {
                   className: `ui-tsc__text`,
-                  children: [
-                    (0, jsxRuntime.jsxs)(
-                      `div`,
-                      {
-                        className: `ui-tsc__copy`,
-                        "data-changed": e.version > 0 || void 0,
-                        children: [
-                          hasContent(e.title) &&
-                            (0, jsxRuntime.jsx)(`div`, {
-                              className: `ui-tsc__title`,
-                              ref: titleRef,
-                              dir: `auto`,
-                              children: e.title,
-                            }),
-                          hasContent(e.description) &&
-                            (0, jsxRuntime.jsx)(`div`, {
-                              className: `ui-tsc__desc`,
-                              dir: `auto`,
-                              children: e.description,
-                            }),
-                        ],
-                      },
-                      e.version,
-                    ),
-                    m &&
-                      (0, jsxRuntime.jsx)(
-                        `div`,
-                        {
-                          className: `ui-tsc__ghost`,
-                          "aria-hidden": `true`,
-                          children: (0, jsxRuntime.jsxs)(`div`, {
-                            className: `ui-tsc__ghost-copy`,
-                            children: [
-                              hasContent(m.title) &&
-                                (0, jsxRuntime.jsx)(`div`, {
-                                  className: `ui-tsc__title`,
-                                  dir: `auto`,
-                                  children: m.title,
-                                }),
-                              hasContent(m.description) &&
-                                (0, jsxRuntime.jsx)(`div`, {
-                                  className: `ui-tsc__desc`,
-                                  dir: `auto`,
-                                  children: m.description,
-                                }),
-                            ],
+                  children: (0, jsxRuntime.jsxs)(
+                    `div`,
+                    {
+                      className: `ui-tsc__copy`,
+                      ref: copyRef,
+                      "data-changed": e.version > 0 || void 0,
+                      children: [
+                        hasContent(e.title) &&
+                          (0, jsxRuntime.jsx)(`div`, {
+                            className: `ui-tsc__title`,
+                            ref: titleRef,
+                            dir: `auto`,
+                            children: e.title,
                           }),
-                        },
-                        `ghost-${m.version}`,
-                      ),
-                  ],
+                        hasContent(e.description) &&
+                          (0, jsxRuntime.jsx)(`div`, {
+                            className: `ui-tsc__desc`,
+                            dir: `auto`,
+                            children: e.description,
+                          }),
+                      ],
+                    },
+                    e.version,
+                  ),
                 }),
+                m &&
+                  (0, jsxRuntime.jsxs)(
+                    `div`,
+                    {
+                      className: `ui-tsc__ghost`,
+                      "aria-hidden": `true`,
+                      style: m.position,
+                      children: [
+                        hasContent(m.title) &&
+                          (0, jsxRuntime.jsx)(`div`, {
+                            className: `ui-tsc__title`,
+                            dir: `auto`,
+                            children: m.title,
+                          }),
+                        hasContent(m.description) &&
+                          (0, jsxRuntime.jsx)(`div`, {
+                            className: `ui-tsc__desc`,
+                            dir: `auto`,
+                            children: m.description,
+                          }),
+                      ],
+                    },
+                    `ghost-${m.version}`,
+                  ),
                 e.action &&
                   (0, jsxRuntime.jsx)(Button, {
                     type: `button`,

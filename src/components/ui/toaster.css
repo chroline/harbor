@@ -172,6 +172,7 @@
   --ui-tsc-icon-offset: calc(var(--ui-tsc-icon-inset) - var(--ui-tsc-padding-start));
   --ui-tsc-control-align: center;
   --ui-tsc-control-offset: calc((var(--ui-tsc-padding-block) - var(--ui-tsc-padding-start)) / 2);
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-template-areas: "icon text action close";
@@ -202,7 +203,7 @@
   display: grid;
   align-content: center;
   min-height: var(--ui-tsc-icon-size);
-  translate: 0 var(--ui-tsc-icon-offset);
+  top: var(--ui-tsc-icon-offset);
 }
 .ui-tsc__content:has(.ui-tsc__copy:not(.ui-tsc__ghost) > .ui-tsc__desc:only-child) {
   --ui-tsc-control-align: start;
@@ -223,7 +224,7 @@
   overflow-wrap: anywhere;
 }
 .ui-tsc__copy,
-.ui-tsc__ghost-copy {
+.ui-tsc__ghost {
   text-box: trim-both cap alphabetic;
 }
 .ui-tsc__title {
@@ -245,16 +246,9 @@
 }
 .ui-tsc__ghost {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  overflow-wrap: anywhere;
   pointer-events: none;
   animation: ui-tsc-text-out 220ms ease both;
-}
-.ui-tsc__ghost:has(.ui-tsc__ghost-copy > :only-child) {
-  display: grid;
-  align-content: center;
-  min-height: var(--ui-tsc-icon-size);
 }
 .ui-tsc__icon {
   grid-area: icon;
