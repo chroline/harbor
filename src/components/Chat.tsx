@@ -1739,6 +1739,7 @@ export function Chat({
                 <ChatScroller
                   key={`${session.id}:${activeTab}`}
                   ready
+                  lastSequence={transcript.lastSequence}
                   heightCache={
                     (conversationHeights.current[
                       `${session.id}:${child ?? "root"}`

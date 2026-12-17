@@ -56,6 +56,7 @@ it("unmounts offscreen content, retains measured space and IDs, and protects foc
   const { container, unmount } = render(
     <ChatScroller
       ready
+      lastSequence={1}
       heightCache={heightCache}
       onScrollPosition={() => {}}
       minimapItems={[]}
@@ -103,6 +104,7 @@ it("unmounts offscreen content, retains measured space and IDs, and protects foc
   const restored = render(
     <ChatScroller
       ready
+      lastSequence={1}
       heightCache={heightCache}
       onScrollPosition={() => {}}
       minimapItems={[]}
@@ -135,9 +137,10 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
     frames.delete(id);
   });
 
-  const { container } = render(
+  const chat = (lastSequence: number) => (
     <ChatScroller
       ready
+      lastSequence={lastSequence}
       onScrollPosition={() => {}}
       minimapItems={[]}
     >
@@ -147,8 +150,9 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
       <VirtualTranscriptTurn id="live" live>
         <p>Streaming reply</p>
       </VirtualTranscriptTurn>
-    </ChatScroller>,
+    </ChatScroller>
   );
+  const { container, rerender } = render(chat(1));
 
   const viewport = container.querySelector<HTMLElement>(
     '[data-slot="message-scroller-viewport"]',
@@ -165,6 +169,14 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
   viewport.setAttribute("data-autoscrolling", "");
   viewport.removeAttribute("data-pending-scroll");
 
+  viewport.scrollTo({ top: 400, behavior: "auto" });
+  expect(Element.prototype.scrollTo).toHaveBeenLastCalledWith({
+    top: 400,
+    behavior: "auto",
+  });
+
+  rerender(chat(2));
+  viewport.setAttribute("data-autoscrolling", "");
   viewport.scrollTo({ top: 400, behavior: "auto" });
   // Glide waits for rAF rather than snapping immediately to 400.
   expect(viewport.scrollTop).toBe(300);
