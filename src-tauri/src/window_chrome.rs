@@ -20,6 +20,7 @@ use std::{
     collections::HashMap,
     ptr::NonNull,
     rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
     time::Instant,
 };
 use tauri::{utils::config::WindowConfig, Manager};
@@ -42,9 +43,10 @@ struct WindowChrome {
     observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
 }
 
+static HIDE_ON_EXIT: AtomicBool = AtomicBool::new(false);
+
 thread_local! {
     static CHROME: RefCell<HashMap<String, WindowChrome>> = RefCell::new(HashMap::new());
-    static HIDE_ON_EXIT: Cell<bool> = const { Cell::new(false) };
 }
 
 // Ordering a full-screen window out while macOS owns its Space can leave
@@ -59,22 +61,22 @@ pub fn hide_after_fullscreen_exit(window: &tauri::Window) -> bool {
 fn defer_hide(fullscreen: bool, exit_fullscreen: impl FnOnce() -> tauri::Result<()>) -> bool {
     // Repeated Cmd+W can arrive after the fullscreen flag clears but before
     // the animation finishes. Never hide in the middle of that animation.
-    if HIDE_ON_EXIT.get() {
+    if HIDE_ON_EXIT.load(Ordering::SeqCst) {
         return true;
     }
     if !fullscreen {
         return false;
     }
-    HIDE_ON_EXIT.set(true);
+    HIDE_ON_EXIT.store(true, Ordering::SeqCst);
     if exit_fullscreen().is_err() {
         // Leave the window visible rather than hiding a full-screen Space.
-        HIDE_ON_EXIT.set(false);
+        HIDE_ON_EXIT.store(false, Ordering::SeqCst);
     }
     true
 }
 
 pub fn take_pending_hide() -> bool {
-    HIDE_ON_EXIT.replace(false)
+    HIDE_ON_EXIT.swap(false, Ordering::SeqCst)
 }
 
 fn recovery_frame(config: &WindowConfig, size: NSSize, area: NSRect) -> Option<NSRect> {
@@ -97,7 +99,6 @@ fn recovery_frame(config: &WindowConfig, size: NSSize, area: NSRect) -> Option<N
 pub fn restore_main_size(window: &tauri::WebviewWindow) {
     let target = window.clone();
     let _ = window.run_on_main_thread(move || unsafe {
-        take_pending_hide();
         let Some(config) = target
             .config()
             .app

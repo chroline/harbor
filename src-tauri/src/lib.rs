@@ -2454,6 +2454,8 @@ fn keep_in_background(settings: &Value) -> bool {
 }
 
 fn show_main_window(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    window_chrome::take_pending_hide();
     let _ = window.show();
     let _ = window.unminimize();
     #[cfg(target_os = "macos")]
