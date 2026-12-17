@@ -169,9 +169,11 @@ function PromptQueueRow({
               <span
                 className="prompt-queue-attachment prompt-queue-attachment-count"
                 title={item.attachments.slice(1).join("\n")}
-                aria-label={`${extraAttachments} more attached ${extraAttachments === 1 ? "file" : "files"}: ${item.attachments.slice(1).join(", ")}`}
               >
-                +{extraAttachments}
+                <span aria-hidden="true">+{extraAttachments}</span>
+                <span className="sr-only">
+                  {`${extraAttachments} more attached ${extraAttachments === 1 ? "file" : "files"}: ${item.attachments.slice(1).join(", ")}`}
+                </span>
               </span>
             )}
           </span>

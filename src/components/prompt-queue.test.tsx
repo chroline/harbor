@@ -169,11 +169,11 @@ it("collapses extra attachments into a count chip and omits placeholder text on 
   );
 
   expect(screen.getByText("openapi.yaml")).toBeTruthy();
-  const overflow = screen.getByText("+2");
-  expect(overflow.title).toBe("schema.json\nrate-limit.test.ts");
-  expect(overflow.getAttribute("aria-label")).toBe(
-    "2 more attached files: schema.json, rate-limit.test.ts",
-  );
+  const overflow = screen.getByText("+2").parentElement;
+  expect(overflow?.title).toBe("schema.json\nrate-limit.test.ts");
+  expect(
+    screen.getByText("2 more attached files: schema.json, rate-limit.test.ts"),
+  ).toBeTruthy();
 
   expect(screen.getByText("screenshot.png")).toBeTruthy();
   expect(screen.queryByText("Attached files")).toBeNull();
