@@ -198,7 +198,6 @@
 }
 .ui-tsc__toast[data-compact-title] .ui-tsc__text,
 .ui-tsc__content:has(.ui-tsc__copy:not(.ui-tsc__ghost) > .ui-tsc__desc:only-child) > .ui-tsc__text {
-  --ui-tsc-ghost-center: 50%;
   align-self: start;
   display: grid;
   align-content: center;
@@ -223,7 +222,8 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.ui-tsc__copy {
+.ui-tsc__copy,
+.ui-tsc__ghost-copy {
   text-box: trim-both cap alphabetic;
 }
 .ui-tsc__title {
@@ -245,12 +245,16 @@
 }
 .ui-tsc__ghost {
   position: absolute;
-  top: var(--ui-tsc-ghost-center, 0%);
+  top: 0;
   left: 0;
   right: 0;
-  translate: 0 calc(0% - var(--ui-tsc-ghost-center, 0%));
   pointer-events: none;
   animation: ui-tsc-text-out 220ms ease both;
+}
+.ui-tsc__ghost:has(.ui-tsc__ghost-copy > :only-child) {
+  display: grid;
+  align-content: center;
+  min-height: var(--ui-tsc-icon-size);
 }
 .ui-tsc__icon {
   grid-area: icon;

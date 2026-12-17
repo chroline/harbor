@@ -440,25 +440,28 @@ function ToastCard({
                       e.version,
                     ),
                     m &&
-                      (0, jsxRuntime.jsxs)(
+                      (0, jsxRuntime.jsx)(
                         `div`,
                         {
-                          className: `ui-tsc__copy ui-tsc__ghost`,
+                          className: `ui-tsc__ghost`,
                           "aria-hidden": `true`,
-                          children: [
-                            hasContent(m.title) &&
-                              (0, jsxRuntime.jsx)(`div`, {
-                                className: `ui-tsc__title`,
-                                dir: `auto`,
-                                children: m.title,
-                              }),
-                            hasContent(m.description) &&
-                              (0, jsxRuntime.jsx)(`div`, {
-                                className: `ui-tsc__desc`,
-                                dir: `auto`,
-                                children: m.description,
-                              }),
-                          ],
+                          children: (0, jsxRuntime.jsxs)(`div`, {
+                            className: `ui-tsc__ghost-copy`,
+                            children: [
+                              hasContent(m.title) &&
+                                (0, jsxRuntime.jsx)(`div`, {
+                                  className: `ui-tsc__title`,
+                                  dir: `auto`,
+                                  children: m.title,
+                                }),
+                              hasContent(m.description) &&
+                                (0, jsxRuntime.jsx)(`div`, {
+                                  className: `ui-tsc__desc`,
+                                  dir: `auto`,
+                                  children: m.description,
+                                }),
+                            ],
+                          }),
                         },
                         `ghost-${m.version}`,
                       ),
