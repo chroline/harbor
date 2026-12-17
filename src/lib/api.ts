@@ -2,6 +2,7 @@ import { supportedProviders } from "./bindings/supported-providers";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Bootstrap } from "./bindings/Bootstrap";
 import type { CommandRequest } from "./bindings/CommandRequest";
+import { defaultFeatureFlags } from "./feature-flags";
 export const desktop = isTauri();
 export function json(value: unknown): Bootstrap["settings"] {
   return JSON.parse(JSON.stringify(value));
@@ -31,4 +32,8 @@ export const browserBootstrap: Bootstrap = {
   archives: [],
   settings: { theme: "dark", notifications: false },
   linearConnected: false,
+  featureFlags: {
+    flags: { ...defaultFeatureFlags },
+    path: "feature-flags.yaml",
+  },
 };

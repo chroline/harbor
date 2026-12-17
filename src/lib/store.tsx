@@ -26,6 +26,8 @@ import type { SessionRecord } from "./bindings/SessionRecord";
 import type { SessionEvent } from "./bindings/SessionEvent";
 import type { RecentEvents } from "./bindings/RecentEvents";
 import type { PullRequestSnapshot } from "./bindings/PullRequestSnapshot";
+import type { FeatureFlagsState } from "./bindings/FeatureFlagsState";
+import { applyFeatureFlags } from "./feature-flags";
 type Store = {
   data: Bootstrap;
   ready: boolean;
@@ -43,6 +45,7 @@ type Store = {
   /** In-memory pull requests, keyed by session. Not written onto SessionRecord. */
   pullRequests: Record<string, PullRequestSnapshot>;
   rememberPullRequest: (snapshot: PullRequestSnapshot) => void;
+  updateFeatureFlags: (next: FeatureFlagsState) => void;
 };
 const Context = createContext<Store | null>(null);
 export function StoreProvider({
@@ -74,6 +77,12 @@ export function StoreProvider({
   const [pullRequests, setPullRequests] = useState<Record<string, PullRequestSnapshot>>({});
   const rememberPullRequest = (snapshot: PullRequestSnapshot) => {
     setPullRequests((current) => ({ ...current, [snapshot.sessionId]: snapshot }));
+  };
+  const featureFlagsRevision = useRef(0);
+  const updateFeatureFlags = (next: FeatureFlagsState) => {
+    featureFlagsRevision.current += 1;
+    applyFeatureFlags(next.flags);
+    setData((current) => ({ ...current, featureFlags: next }));
   };
   const pending = useRef<SessionEvent[]>([]);
   const loading = useRef(new Set<string>());
@@ -126,17 +135,29 @@ export function StoreProvider({
   const refresh = async () => {
     if (desktop) {
       const request = ++installationScan.current.started;
+      const flagsRevision = featureFlagsRevision.current;
       const next = await call<Bootstrap>("bootstrap");
+      const featureFlagsAreCurrent =
+        next.featureFlags !== undefined &&
+        featureFlagsRevision.current === flagsRevision;
+      if (featureFlagsAreCurrent && next.featureFlags) {
+        applyFeatureFlags(next.featureFlags.flags);
+      }
       const ids = new Set(next.sessions.map((s) => s.id));
       try { reconcileStorage(localStorage, ids); } catch { /* Storage may be unavailable. */ }
       pruneDraftFiles(ids);
       void pruneTranscriptCache(ids);
       const installScanIsCurrent =
         next.installedProviderIds !== undefined && acceptInstallationScan(request);
-      setData((current) => installScanIsCurrent
-        ? next
-        : { ...next, installedProviderIds: current.installedProviderIds }
-      );
+      setData((current) => ({
+        ...next,
+        installedProviderIds: installScanIsCurrent
+          ? next.installedProviderIds
+          : current.installedProviderIds,
+        featureFlags: featureFlagsAreCurrent
+          ? next.featureFlags
+          : current.featureFlags,
+      }));
     }
     setReady(true);
   };
@@ -234,6 +255,10 @@ export function StoreProvider({
           [
             "pull-request-changed",
             (payload: PullRequestSnapshot) => rememberPullRequest(payload),
+          ],
+          [
+            "feature-flags-changed",
+            (payload: FeatureFlagsState) => updateFeatureFlags(payload),
           ],
           [
             "subagent-activity-changed",
@@ -353,6 +378,7 @@ export function StoreProvider({
         configuration,
         pullRequests,
         rememberPullRequest,
+        updateFeatureFlags,
       }}
     >
       {children}

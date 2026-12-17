@@ -116,11 +116,7 @@ import { PullRequestPanel } from "./PullRequestPanel";
 import { NativeTerminal } from "./NativeTerminal";
 import { useStore } from "../lib/store";
 import { call, desktop, json } from "../lib/api";
-import {
-  chatSidebarEnabled,
-  projectsEnabled,
-  sidebarPullRequestIconsEnabled,
-} from "../lib/feature-flags";
+import { getFeatureFlags, useFeatureFlags } from "../lib/feature-flags";
 import {
   toolImageSource,
   emptyTranscript,
@@ -162,7 +158,7 @@ const PROJECT_SECTIONS = SIDEBAR_SECTIONS.map(item =>
 );
 function hasProjectContext(session: SessionRecord): boolean {
   return (
-    projectsEnabled &&
+    getFeatureFlags().projectsEnabled &&
     Boolean(session.projectId) &&
     (session.isOrchestrator || Boolean(session.parentSessionId))
   );
@@ -251,6 +247,8 @@ export function Chat({
     pullRequests = {},
     rememberPullRequest = () => {},
   } = useStore();
+  const { chatSidebarEnabled, sidebarPullRequestIconsEnabled, projectsEnabled } =
+    useFeatureFlags();
   const project = hasProjectContext(session);
   const projectRoot = session.parentSessionId ?? session.id;
   const projectSessions = project ? (data.sessions ?? []).filter(
@@ -353,6 +351,23 @@ export function Chat({
   const [section, setSection] = useState<SidebarSection | null>(
     () => initialSidebarTabs(session, initialTasks).active,
   );
+  useEffect(() => {
+    const valid = new Set(sidebarSectionsFor(session).map((entry) => entry.id));
+    setOpenSections((tabs) => {
+      const next = tabs.filter((id) => valid.has(id));
+      return next.length === tabs.length ? tabs : next;
+    });
+    setSection((current) => {
+      if (!current || valid.has(current)) return current;
+      return openSections.find((id) => valid.has(id)) ?? null;
+    });
+  }, [
+    projectsEnabled,
+    session.id,
+    session.projectId,
+    session.isOrchestrator,
+    session.parentSessionId,
+  ]);
   // In the top-bar strip the section tabs sit far from the column in document
   // order. There they leave the Tab sequence and rejoin it at the column:
   // entry guard, selected tab (or add menu), Close, then the section's content.
@@ -641,7 +656,7 @@ export function Chat({
   useEffect(() => {
     if (!desktop || !(chatSidebarEnabled || sidebarPullRequestIconsEnabled)) return;
     void loadPullRequest().catch((error) => setError(String(error)));
-  }, [session.id]);
+  }, [session.id, chatSidebarEnabled, sidebarPullRequestIconsEnabled]);
   const seenPullRequest = useRef<boolean | null>(null);
   const seenAgents = useRef<string | null>(null);
   const seenSession = useRef(session.id);
@@ -1450,6 +1465,13 @@ export function Chat({
     ? data.projects.find((project) => project.id === session.projectId)
     : undefined;
   const availableSections = sidebarSectionsFor(session);
+  const visibleSections = openSections.filter((id) =>
+    availableSections.some((entry) => entry.id === id),
+  );
+  const activeSection =
+    section && availableSections.some((entry) => entry.id === section)
+      ? section
+      : (visibleSections[0] ?? null);
   const sidebarAddMenu = (
     <DropdownMenu size="compact">
       <DropdownTrigger
@@ -1513,10 +1535,10 @@ export function Chat({
       }
     >
       <div className="sidebar-section-switcher">
-        {openSections.length > 0 && (
+        {visibleSections.length > 0 && (
           <Tabs.Root
             className="sidebar-section-tabs"
-            value={section ?? undefined}
+            value={activeSection ?? undefined}
             activationMode="manual"
             onValueChange={(value) => setSection(value as SidebarSection)}
           >
@@ -1526,8 +1548,9 @@ export function Chat({
               aria-label="Sidebar sections"
               tabIndex={sidebarStripped ? -1 : undefined}
             >
-              {openSections.map((id) => {
-                const item = availableSections.find((entry) => entry.id === id)!;
+              {visibleSections.map((id) => {
+                const item = availableSections.find((entry) => entry.id === id);
+                if (!item) return null;
                 const Icon = item.icon;
                 return (
                   <div className="task-tab-item" key={item.id}>
@@ -1535,11 +1558,11 @@ export function Chat({
                       <TaskTab
                         value={item.id}
                         title={item.label}
-                        active={section === item.id}
+                        active={activeSection === item.id}
                         icon={<Icon size={rem(14)} aria-hidden="true" />}
                         status={sectionStatus(item.id)}
                         id={sidebarTabId(item.id)}
-                        controls={section === item.id ? sidebarPanelId : undefined}
+                        controls={activeSection === item.id ? sidebarPanelId : undefined}
                         tabIndex={sidebarStripped ? -1 : undefined}
                       />
                       <Button
@@ -2025,12 +2048,12 @@ export function Chat({
               <div
                 ref={sidebarPanel}
                 className="review-card"
-                role={section ? "tabpanel" : undefined}
-                id={section ? sidebarPanelId : undefined}
-                aria-labelledby={section ? sidebarTabId(section) : undefined}
+                role={activeSection ? "tabpanel" : undefined}
+                id={activeSection ? sidebarPanelId : undefined}
+                aria-labelledby={activeSection ? sidebarTabId(activeSection) : undefined}
                 tabIndex={-1}
               >
-              {section === null && (
+              {activeSection === null && (
                 <div className="sidebar-launcher" role="group" aria-label="Open a sidebar view">
                   <div className="sidebar-launcher-list">
                     {availableSections.map((item) => {
@@ -2058,7 +2081,7 @@ export function Chat({
                   </div>
                 </div>
               )}
-              {section === "context" &&
+              {activeSection === "context" &&
                 project &&
                 session.projectId && (
                   <ProjectContext
@@ -2068,15 +2091,15 @@ export function Chat({
                     sessionId={session.id}
                   />
                 )}
-              {section === "changes" && <Review sessionId={session.id} />}
-              {section === "pull_request" && (
+              {activeSection === "changes" && <Review sessionId={session.id} />}
+              {activeSection === "pull_request" && (
                 <PullRequestPanel
                   sessionId={session.id}
                   snapshot={pullRequests[session.id]}
                   onRefresh={desktop ? loadPullRequest : undefined}
                 />
               )}
-              {section === "processes" && (
+              {activeSection === "processes" && (
                 <BackgroundProcesses
                   sessionId={session.id}
                   sessionCwd={session.cwd}
@@ -2084,7 +2107,7 @@ export function Chat({
                   onOpen={openProcess}
                 />
               )}
-              {section === "agents" && project && (
+              {activeSection === "agents" && project && (
                 <ProjectTasks
                   sessions={projectSessions}
                   workers={agents}
@@ -2095,7 +2118,7 @@ export function Chat({
                   onWorkerOpen={(id) => openWorkerTabRef.current(id)}
                 />
               )}
-              {section === "agents" && !project && (
+              {activeSection === "agents" && !project && (
                 <div className="sidebar-section sidebar-agents">
                   {agents.length ? (
                     <>

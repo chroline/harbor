@@ -5,15 +5,30 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "./Settings";
 import { invalidateProviderConfig } from "../lib/provider-config";
+import {
+  applyFeatureFlags,
+  getFeatureFlags,
+  resetFeatureFlags,
+} from "../lib/feature-flags";
+import type { FeatureFlagsState } from "../lib/bindings/FeatureFlagsState";
 import type { ProviderDefinition } from "../lib/bindings/ProviderDefinition";
 
 const mock = vi.hoisted(() => ({
   call: vi.fn(),
   refresh: vi.fn(),
   setError: vi.fn(),
+  updateFeatureFlags: vi.fn(),
   settings: { editor: "/Applications/Zed.app" } as Record<string, unknown>,
   providers: [] as ProviderDefinition[],
   linearConnected: false,
+  featureFlags: {
+    flags: {
+      chatSidebarEnabled: true,
+      sidebarPullRequestIconsEnabled: true,
+      projectsEnabled: true,
+    },
+    path: "/Users/test/Library/Application Support/dev.harbor.desktop/feature-flags.yaml",
+  } as FeatureFlagsState,
   open: vi.fn(),
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mock.open }));
@@ -28,9 +43,11 @@ vi.mock("../lib/store", () => ({
       providers: mock.providers,
       settings: mock.settings,
       linearConnected: mock.linearConnected,
+      featureFlags: mock.featureFlags,
     },
     refresh: mock.refresh,
     setError: mock.setError,
+    updateFeatureFlags: mock.updateFeatureFlags,
   }),
 }));
 
@@ -76,15 +93,29 @@ beforeAll(() => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  resetFeatureFlags();
   for (const provider of supportedProviders) {
     invalidateProviderConfig(provider.id);
   }
   mock.settings = { editor: "/Applications/Zed.app" };
   mock.providers = [];
   mock.linearConnected = false;
+  mock.featureFlags = {
+    flags: {
+      chatSidebarEnabled: true,
+      sidebarPullRequestIconsEnabled: true,
+      projectsEnabled: true,
+    },
+    path: "/Users/test/Library/Application Support/dev.harbor.desktop/feature-flags.yaml",
+  };
+  applyFeatureFlags(mock.featureFlags.flags);
   mock.refresh.mockResolvedValue(undefined);
   mock.open.mockResolvedValue(null);
   mockSettingsCommands();
+});
+afterEach(() => {
+  cleanup();
+  resetFeatureFlags();
 });
 
 const grok: ProviderDefinition = {
@@ -549,4 +580,100 @@ it("reports Linear as connected from bootstrap without a key in settings", () =>
     editor: "/Applications/Zed.app",
     theme: "dark",
   });
+});
+
+it("edits, discards, saves, and applies feature flags from the centralized YAML config", async () => {
+  mockSettingsCommands(undefined, false, (command, args) => {
+    if (command === "save_feature_flags") {
+      const { flags } = args as { flags: FeatureFlagsState["flags"] };
+      mock.featureFlags = { flags, path: mock.featureFlags.path };
+      return mock.featureFlags;
+    }
+  });
+  const user = userEvent.setup();
+  const { rerender } = render(<Settings />);
+
+  const projectsToggle = screen.getByRole("switch", { name: "Projects" });
+  const saveButton = screen.getByRole("button", { name: "Save & apply" }) as HTMLButtonElement;
+  expect(projectsToggle.getAttribute("aria-checked")).toBe("true");
+  expect(saveButton.disabled).toBe(true);
+  expect(screen.getByText(mock.featureFlags.path)).toBeTruthy();
+
+  // Toggling edits draft state only; nothing is saved or applied yet.
+  await user.click(projectsToggle);
+  expect(projectsToggle.getAttribute("aria-checked")).toBe("false");
+  expect(saveButton.disabled).toBe(false);
+  expect(getFeatureFlags().projectsEnabled).toBe(true);
+  expect(mock.call).not.toHaveBeenCalledWith("save_feature_flags", expect.anything());
+
+  // Discard resets unapplied edits.
+  await user.click(screen.getByRole("button", { name: "Discard" }));
+  expect(projectsToggle.getAttribute("aria-checked")).toBe("true");
+  expect(saveButton.disabled).toBe(true);
+
+  // Edit two flags, then Save & apply.
+  await user.click(projectsToggle);
+  await user.click(screen.getByRole("switch", { name: "Chat sidebar" }));
+  await user.click(saveButton);
+
+  await waitFor(() => {
+    expect(mock.call).toHaveBeenCalledWith("save_feature_flags", {
+      flags: {
+        chatSidebarEnabled: false,
+        sidebarPullRequestIconsEnabled: true,
+        projectsEnabled: false,
+      },
+    });
+  });
+  expect(getFeatureFlags()).toEqual({
+    chatSidebarEnabled: false,
+    sidebarPullRequestIconsEnabled: true,
+    projectsEnabled: false,
+  });
+  expect(mock.updateFeatureFlags).toHaveBeenCalledWith(mock.featureFlags);
+  expect(mock.refresh).toHaveBeenCalled();
+
+  rerender(<Settings />);
+  expect((screen.getByRole("button", { name: "Save & apply" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Discard" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("status").textContent).toContain("Saved & applied");
+});
+
+it("surfaces a YAML parse error and allows saving valid flags over it", async () => {
+  mock.featureFlags = {
+    flags: {
+      chatSidebarEnabled: true,
+      sidebarPullRequestIconsEnabled: true,
+      projectsEnabled: true,
+    },
+    path: "/tmp/feature-flags.yaml",
+    error: "Invalid boolean for `projectsEnabled` on line 1 of feature-flags.yaml: expected true or false",
+  };
+  render(<Settings />);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Invalid boolean for `projectsEnabled`",
+  );
+  expect((screen.getByRole("button", { name: "Save & apply" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("keeps the saved state when refresh fails after save_feature_flags succeeds", async () => {
+  mockSettingsCommands(undefined, false, (command, args) => {
+    if (command === "save_feature_flags") {
+      const { flags } = args as { flags: FeatureFlagsState["flags"] };
+      mock.featureFlags = { flags, path: mock.featureFlags.path };
+      return mock.featureFlags;
+    }
+  });
+  mock.refresh.mockRejectedValueOnce(new Error("refresh failed"));
+  const user = userEvent.setup();
+  render(<Settings />);
+
+  await user.click(screen.getByRole("switch", { name: "Projects" }));
+  await user.click(screen.getByRole("button", { name: "Save & apply" }));
+
+  await waitFor(() => {
+    expect(mock.setError).toHaveBeenCalledWith("refresh failed");
+  });
+  expect(screen.getByRole("status").textContent).toContain("Saved & applied");
+  expect(screen.queryByRole("alert")).toBeNull();
 });

@@ -3,20 +3,15 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Worktrees } from "./Worktrees";
+import { applyFeatureFlags, resetFeatureFlags } from "../lib/feature-flags";
 
 const mock = vi.hoisted(() => ({
   call: vi.fn(),
   refresh: vi.fn(),
   setError: vi.fn(),
-  projectsEnabled: true,
   projects: [] as unknown[],
   sessions: [] as unknown[],
   archives: [] as unknown[],
-}));
-vi.mock("../lib/feature-flags", () => ({
-  get projectsEnabled() {
-    return mock.projectsEnabled;
-  },
 }));
 vi.mock("../lib/api", () => ({ call: mock.call }));
 vi.mock("../lib/store", () => ({
@@ -60,12 +55,15 @@ beforeAll(() => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
-  mock.projectsEnabled = true;
+  resetFeatureFlags();
   mock.projects = [];
   mock.sessions = [];
   mock.archives = [];
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetFeatureFlags();
+});
 
 it("distinguishes pending and failed loads from an empty workspace, and allows retry", async () => {
   let reject!: (error: Error) => void;
@@ -120,7 +118,11 @@ it("keeps previously loaded rows visible when refresh fails", async () => {
 });
 
 it("hides project worktree archives when projectsEnabled is false", async () => {
-  mock.projectsEnabled = false;
+  applyFeatureFlags({
+    chatSidebarEnabled: true,
+    sidebarPullRequestIconsEnabled: true,
+    projectsEnabled: false,
+  });
   mock.call.mockResolvedValue([]);
   mock.projects = [{ id: "proj-1", name: "Secret Project" }];
   mock.sessions = [

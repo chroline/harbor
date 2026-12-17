@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { Archive, Pin, PinOff } from "@/lib/icons";
 import type { IconComponent } from "../lib/icon-context";
-import { sidebarPullRequestIconsEnabled } from "../lib/feature-flags";
+import { useFeatureFlags } from "../lib/feature-flags";
 import { summarizeSessionMarks } from "../lib/protocol";
 import type { PullRequestDetails } from "../lib/bindings/PullRequestDetails";
 import { PullRequestMark, pullRequestLabel } from "./PullRequestMark";
@@ -28,6 +28,7 @@ export function SidebarConversationRow({
   const Row = topLevel ? SidebarMenuItem : SidebarMenuSubItem;
   const RowButton = topLevel ? SidebarMenuButton : SidebarMenuSubButton;
   const mark = summarizeSessionMarks([status], unseen ? 1 : 0);
+  const { sidebarPullRequestIconsEnabled } = useFeatureFlags();
   const pullRequest = sidebarPullRequestIconsEnabled ? request : null;
   const pullLabel = pullRequest ? pullRequestLabel(pullRequest) : "";
   const statusLabel = mark.loading ?? mark.attention ?? mark.unseen;

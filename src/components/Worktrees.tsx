@@ -28,7 +28,7 @@ import {
 import { Button } from "./ui/button";
 import { useStore } from "../lib/store";
 import { call } from "../lib/api";
-import { projectsEnabled } from "../lib/feature-flags";
+import { useFeatureFlags } from "../lib/feature-flags";
 import { array, record, str, elapsed } from "../lib/protocol";
 export function Worktrees({
   onSession,
@@ -38,6 +38,7 @@ export function Worktrees({
   onNew: () => void;
 }) {
   const { data, refresh, setError } = useStore();
+  const { projectsEnabled } = useFeatureFlags();
   const [tab, setTab] = useState<"active" | "archives">("active");
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [busy, setBusy] = useState(false);
