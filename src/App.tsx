@@ -202,7 +202,12 @@ export default function App() {
   } = useStore();
   const [history, setHistory] = useState(restoreHistory);
   const [warmChatSwitch, setWarmChatSwitch] = useState(false);
-  const view = history.entries[history.index];
+  const entry = history.entries[history.index];
+  // Older builds saved project agents as tabs of the project lead.
+  const view: View = typeof entry === "object" && entry.child && projectsEnabled &&
+    data.sessions.some((s) => s.id === entry.child && s.parentSessionId === entry.session && !s.archived)
+      ? { session: entry.child }
+      : entry;
   const {
     sidebar,
     setSidebar,
@@ -358,11 +363,11 @@ export default function App() {
     ...sessions,
     ...archiving.values(),
   ];
-  const workspaceChats = sidebarSessions.filter((s) => !s.isOrchestrator && !s.parentSessionId);
+  const workspaceChats = sidebarSessions.filter((s) => !isProjectSession(s));
   const runningAgents = useMemo(() => {
-    const groups = new Map<string, { title: string; target: { session: string; child?: string }; parentId?: string }[]>();
+    const groups = new Map<string, { title: string; target: { session: string; child: string }; parentId?: string }[]>();
     for (const session of data.sessions) {
-      if (session.archived) continue;
+      if (session.archived || session.isOrchestrator) continue;
       const workers = activeSubagents[session.id]?.filter((w) => traceStatus(w.status) === "running");
       if (!workers?.length) continue;
       const genericTitle = findAdapter(session.providerId)?.behavior.workers.titleFromDescription;
@@ -371,13 +376,6 @@ export default function App() {
         target: { session: session.id, child: worker.sessionId },
         parentId: workers.find((w) => sameWorker(worker.parentId, w.sessionId))?.sessionId,
       })));
-    }
-    // Project agents have their own chat, while provider subagents open in a tab.
-    for (const session of data.sessions) {
-      if (!session.parentSessionId || session.archived || session.status !== "working") continue;
-      const group = groups.get(session.parentSessionId) ?? [];
-      group.push({ title: session.title, target: { session: session.id } });
-      groups.set(session.parentSessionId, group);
     }
     return groups;
   }, [activeSubagents, data.sessions]);
@@ -994,9 +992,8 @@ export default function App() {
                   { label: "Edit project…", icon: Settings2, onSelect: () => setProjectDialog(project) },
                   { label: "Delete project…", icon: Trash2, destructive: true, onSelect: () => void requestProjectDelete(project) },
                 ]}>
-                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectGlyph(project.icon)} isActive={active?.id === current?.id && !!current && !selectedAgent} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
+                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectGlyph(project.icon)} isActive={active?.id === current?.id && !!current} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
                 </SidebarRowMenu>
-                {current && agentRows(current.id, project.name, 1)}
               </SidebarMenuItem>;
               })}</SidebarMenu>
             </SidebarGroup>
@@ -1245,8 +1242,9 @@ export default function App() {
                 key={active.id}
                 session={active}
                 warmChatSwitch={warmChatSwitch}
-                selectedWorker={selectedChild ?? (active.isOrchestrator ? null : undefined)}
+                selectedWorker={active.isOrchestrator ? null : selectedChild}
                 chatSelectionVersion={chatSelectionVersion}
+                onOpenProjectAgent={(id) => go({ session: id })}
                 onConversationChange={(child) => go({ session: active.id, ...(child ? { child } : {}) })}
                 tabsTarget={chatTabsTarget}
                 sidebarTabsTarget={sidebarTabsTarget}

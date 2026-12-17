@@ -1400,6 +1400,20 @@ it("keeps an announced position when reconnect preserves the transcript order", 
   expect(withSubagents(timeline(t), t).map(label)).toEqual(["Before", "Worker", "After"]);
 });
 
+it("keeps a project agent's subagent transcript separate when reconnecting", () => {
+  let t = reduceEvent(emptyTranscript(), event("user_message", { text: "Review the API" }));
+  t = reduceEvent(t, update({ sessionUpdate: "subagent_update", sessionId: "native", title: "Check headers" }));
+  const reply = { sessionUpdate: "agent_message_chunk", messageId: "reply", content: { type: "text", text: "Headers checked" } };
+  t = reduceEvent(t, update(reply, "native"));
+  t = reduceEvent(t, event("history_reset", { preserveAuthored: true, preserveSubagents: true }));
+  expect(t.children.native.title).toBe("Check headers");
+  expect(t.messages.map((m) => m.text)).toEqual(["Review the API", "Headers checked"]);
+  t = reduceEvent(t, update(reply, "native"));
+  t = reduceEvent(t, event("connected", {}));
+  expect(timeline(t, "native")).toMatchObject([{ type: "message", message: { text: "Headers checked" } }]);
+  expect(timeline(t)).toMatchObject([{ type: "message", message: { text: "Review the API" } }]);
+});
+
 it("replaces replayed worker message streams instead of appending them to saved history", () => {
   let t = reduceEvent(emptyTranscript(), update({ sessionUpdate: "subagent_update", sessionId: "child", title: "Worker" }));
   const chunk = (text: string) => update({ sessionUpdate: "agent_message_chunk", messageId: "native-message", content: { type: "text", text } }, "child");

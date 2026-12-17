@@ -320,7 +320,8 @@ export function reduceEvent(
         (r) => str(r.params.sessionId) !== targetChild,
       );
   }
-  if (event.kind === "history_reset")
+  if (event.kind === "history_reset") {
+    const keepSubagents = !p.preserveAuthored || p.preserveSubagents;
     return {
       ...emptyTranscript(),
       lastSequence: event.sequence,
@@ -349,10 +350,10 @@ export function reduceEvent(
       // worker's old event number is no longer a place in the chat. Nested
       // workers stay anchored in the child transcript this reset keeps.
       childSequences: p.preserveAuthored ? t.childSequences : nestedChildSequences(t),
-      children: p.preserveAuthored ? {} : t.children,
-      childTurns: p.preserveAuthored ? {} : t.childTurns,
+      children: keepSubagents ? t.children : {},
+      childTurns: keepSubagents ? t.childTurns : {},
       replayMessageIds: t.messages.filter((m) => !!m.childId).map((m) => JSON.stringify([m.childId, m.role, m.streamId])),
-      messages: t.messages.filter((m) => p.preserveAuthored ? m.authored && !m.childId : !!m.childId),
+      messages: t.messages.filter((m) => m.childId ? keepSubagents : p.preserveAuthored && m.authored),
       tools: Object.fromEntries(
         Object.entries(t.tools).filter(
           ([, tool]) => !!t.children[tool.sessionId],
@@ -380,6 +381,7 @@ export function reduceEvent(
         }),
       ),
     };
+  }
   if (event.kind === "connected") {
     t.replayToolDetails = {};
     t.replayMessageIds = [];

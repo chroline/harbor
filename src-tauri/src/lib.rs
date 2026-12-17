@@ -101,9 +101,10 @@ impl AppState {
         if kind == "session/update" {
             if let Ok(session)=self.db.get::<SessionRecord>("session",id) {
                 if project_agents::is_agent(&session) {
+                    if !project_agents::accepts_update(&self.db, &session, &payload) {
+                        return;
+                    }
                     project_agents::history_order(&self.db,id,&mut payload);
-                    let update=payload["update"]["sessionUpdate"].as_str().unwrap_or("");
-                    if update=="user_message_chunk" || update.starts_with("subagent_") || payload["sessionId"].as_str().is_some_and(|wire|session.acp_session_id.as_deref().is_some_and(|root|wire!=root)) {return;}
                 }
             }
         }
@@ -666,7 +667,7 @@ async fn connect(
    if let Err(e)=model_config::apply(&rpc,&acp_id,&mut config,&selected,false).await{state.emit(&session.id,"diagnostic",json!({"message":format!("Remembered setting could not be applied: {e}")}));}
    response["configOptions"]=config.config_options;response["models"]=config.models;response["modes"]=config.modes.unwrap_or(Value::Null);
   }}
-  if load&&method=="session/load"{state.emit(&session.id,"history_reset",json!({"preserveAuthored":project_agents::is_agent(session)}));}
+  if load&&method=="session/load"{state.emit(&session.id,"history_reset",json!({"preserveAuthored":project_agents::is_agent(session),"preserveSubagents":session.parent_session_id.is_some()}));}
   rpc.restore_async_questions(&acp_id, &state.db.answered_request_ids(&session.id)?).await?;
   let has_requests = !rpc.inbound.lock().await.is_empty();
   state.update(&session.id,|s|{s.acp_session_id=Some(acp_id.clone());s.native_session_id=if caps.native_handoff{Some(acp_id.clone())}else{None};s.status=if has_requests {"needs_input"} else {"idle"}.into();s.mode="gui".into();s.error=None;s.capabilities=caps;s.config_options=response.get("configOptions").cloned().unwrap_or(json!([]));s.models=response["models"].clone();s.modes=response["modes"].clone();})?;
@@ -1230,11 +1231,11 @@ async fn send_subagent_prompt_locked(state: &Arc<AppState>, session_id: String, 
     let files = attachments.unwrap_or_default();
     if text.trim().is_empty() && files.is_empty() { return Err("Write a message or attach a file first".into()); }
     state.connection(&session_id).await?;
-    if project_agents::is_agent(&state.db.get::<SessionRecord>("session",&session_id)?) {return Err("Project agents are ordinary chats; open their own session to send a message".into());}
+    let previous: SessionRecord = state.db.get("session", &session_id)?;
+    if previous.is_orchestrator {return Err("Project agents are ordinary chats; open their own session to send a message".into());}
     let child: SubagentRecord = state.db.get("subagent", &worker_key(&session_id,&child_id))?;
     let activity = child.state["type"].as_str().or_else(|| child.state["state"].as_str()).unwrap_or("");
     let slot = state.child_connections.lock().await.get(&worker_key(&session_id,&child_id)).cloned().ok_or("Open this worker before messaging it")?;
-    let previous: SessionRecord = state.db.get("session",&session_id)?;
     if previous.mode != "gui" || previous.archived { return Err("Return to the active chat before messaging its worker".into()); }
     let (rpc,wire_id,via_parent,capabilities) = {
         let slot = slot.lock().await; let c = slot.as_ref().ok_or("The worker is disconnected")?;

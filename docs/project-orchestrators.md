@@ -6,11 +6,11 @@ Projects are ongoing areas of work. Each project has an active orchestrator conv
 
 Children are ordinary Harbor sessions, linked to the orchestrator by nullable `parentSessionId`. Project association and `isOrchestrator` are separate fields. Each child owns its ACP connection, configuration, transcript, questions, approvals, direct human input, and ordinary prompt queue. Its model initially inherits the orchestrator's selection; later model changes use normal chat controls and do not overwrite the project's default.
 
-The sidebar uses the standard conversation row and menus. Children remain nested under their project and are excluded from workspace lists and separate top-level tabs. They start in the project workspace. Worktrees are created only through existing explicit controls.
+The navigation sidebar shows the project itself. Project agents and their native subagents stay out of Projects, Pinned, and Workspaces even while running. Open project agents from the project's Agents panel and native subagents from their owning chat. Each project agent starts in the project workspace. Worktrees are created only through existing explicit controls.
 
 ## Tools and delivery
 
-The orchestrator receives `harbor_project.create_agent`, `send_message`, `list_agents`, and `stop_agent`. Children receive `send_message`, `list_agents`, and their own `ask_user` question interface. They cannot create or stop other agents. Provider-native project delegation is disabled through supported provider configuration.
+The orchestrator receives `harbor_project.create_agent`, `send_message`, `list_agents`, and `stop_agent`. Children receive `send_message`, `list_agents`, and their own `ask_user` question interface. Only the orchestrator can create or stop Harbor project agents. Native delegation stays disabled for the orchestrator. Each project agent can use native subagents for its assignment with the same provider settings as an ordinary chat.
 
 The MCP stdio process calls an authenticated loopback IPC server. Credentials identify the calling session; the backend independently checks its active project and role. Tools cannot address another project's agents or a previous orchestrator's family. Session stop revokes its credentials. Credentials are transport configuration, never transcript content.
 
@@ -37,6 +37,8 @@ Queued or dispatching agent messages become `interrupted` after process restart.
 Project deletion uses the existing ownership-aware archive and cleanup path for all associated ordinary sessions and owned worktrees. Shared workspace folders and worktrees with other consumers remain protected.
 
 ## Verification
+
+The historical live checks below predate support for native subagents within project agents. Automated tests cover the role settings, stream ownership, sidebar visibility, and transcript recovery for this addition.
 
 Fixture tests and live provider acceptance are separate evidence. The browser fixture is `tests/project-orchestrators-browser.mjs`; it checks startup, ordinary-child navigation, sidebar placement, context, and fresh conversations. Rust tests cover transactional migration/rollback, project isolation, role catalogs, context paths, replay ordering, and the existing queue/deletion services. Frontend tests cover authorship, attachments, reconnect, normal child menus, model controls, and pending-question state.
 

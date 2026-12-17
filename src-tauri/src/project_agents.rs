@@ -325,6 +325,25 @@ fn record_input_db(
     Ok(event)
 }
 
+/// Project chats already store authored inputs. Only native subagents of a
+/// project worker can contribute a separate stream of provider messages.
+pub fn accepts_update(db: &crate::db::Database, session: &SessionRecord, payload: &Value) -> bool {
+    let update = payload["update"]["sessionUpdate"].as_str().unwrap_or("");
+    let worker = !session.is_orchestrator && session.parent_session_id.is_some();
+    if let (Some(wire), Some(root)) = (payload["sessionId"].as_str(), session.acp_session_id.as_deref()) {
+        if wire != root {
+            if !worker {
+                return false;
+            }
+            let known = |id| db.get::<SubagentRecord>("subagent", &crate::worker_key(&session.id, id)).is_ok();
+            return known(wire) || wire.rsplit_once(":generation:").is_some_and(|(id, generation)| {
+                generation.parse::<u64>().is_ok() && known(id)
+            });
+        }
+    }
+    update != "user_message_chunk" && (worker || !update.starts_with("subagent_"))
+}
+
 pub fn history_order(db: &crate::db::Database, session: &str, payload: &mut Value) {
     let u = &payload["update"];
     let (field, key) = if let Some(id) = u["messageId"].as_str() {
@@ -354,6 +373,39 @@ mod tests {
     fn session(project: &Project, id: &str, parent: Option<&str>) -> SessionRecord {
         serde_json::from_value(json!({"id":id,"title":"Agent","projectId":project.id,"parentSessionId":parent,"isOrchestrator":parent.is_none(),"providerId":"codex","cwd":"/tmp","status":"idle","mode":"gui","createdAt":0,"updatedAt":0,"configOptions":[],"modes":null,"models":null,"capabilities":AgentCapabilities::default(),"error":null,"draft":"","scrollTop":0,"reviewOpen":false,"archived":false})).unwrap()
     }
+    #[test]
+    fn only_the_owning_project_agent_receives_native_subagent_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Database::open(&dir.path().join("test.sqlite")).unwrap();
+        let project = db.save_project(None, "A", "📁", dir.path().to_str().unwrap()).unwrap();
+        let mut lead = session(&project, "lead", None);
+        let mut agent = session(&project, "agent", Some("lead"));
+        let mut peer = session(&project, "peer", Some("lead"));
+        for chat in [&mut lead, &mut agent, &mut peer] {
+            chat.acp_session_id = Some("root".into());
+        }
+        let update = |wire: &str, kind: &str| json!({"sessionId":wire,"update":{"sessionUpdate":kind}});
+        for kind in ["subagent_spawned", "subagent_update", "subagent_state_update"] {
+            assert!(accepts_update(&db, &agent, &update("root", kind)));
+            assert!(!accepts_update(&db, &lead, &update("root", kind)));
+        }
+        assert!(!accepts_update(&db, &agent, &update("root", "user_message_chunk")));
+        assert!(accepts_update(&db, &agent, &update("root", "agent_message_chunk")));
+        let native = SubagentRecord {
+            session_id: "native".into(), parent_id: "root".into(), title: "Check types".into(),
+            description: None, state: json!({"type":"working"}), capabilities: json!({}),
+        };
+        db.put("subagent", "agent:native", &native).unwrap();
+        for wire in ["native", "native:generation:2"] {
+            for kind in ["user_message_chunk", "agent_message_chunk", "subagent_update"] {
+                assert!(accepts_update(&db, &agent, &update(wire, kind)));
+                assert!(!accepts_update(&db, &peer, &update(wire, kind)));
+                assert!(!accepts_update(&db, &lead, &update(wire, kind)));
+            }
+        }
+        assert!(!accepts_update(&db, &agent, &update("unknown", "agent_message_chunk")));
+    }
+
     #[test]
     fn regular_session_ownership_scopes_messages_to_current_project_and_original_parent() {
         let dir = tempfile::tempdir().unwrap();

@@ -1162,14 +1162,28 @@ mod tests {
         assert!(rpc.inbound.lock().await.is_empty());
     }
     #[test]
-    fn project_config_enables_native_questions_without_changing_other_settings() {
-        let config = adapters::codex::project_codex_config(Some(r#"{"model":"kept","features":{"other":true},"sandbox_mode":"workspace-write"}"#)).unwrap();
+    fn only_project_workers_inherit_native_subagent_settings() {
+        let server = |role: &str| json!({
+            "command": "harbor", "args": ["--harbor-project-tools"],
+            "env": [{"name":"HARBOR_AGENT_ROLE","value":role}]
+        });
+        let existing = Some(r#"{"model":"kept","features":{"other":true,"multi_agent":true,"multi_agent_v2":false},"sandbox_mode":"workspace-write"}"#);
+        let config = adapters::codex::project_codex_config(existing, Some(server("worker"))).unwrap();
         assert_eq!(config["features"]["default_mode_request_user_input"], false);
-        for feature in ["multi_agent", "multi_agent_v2", "multi_agent_v2_dynamic_tools"] { assert_eq!(config["features"][feature], false); }
+        assert_eq!(config["features"]["multi_agent"], true);
+        assert_eq!(config["features"]["multi_agent_v2"], false);
+        assert!(config["features"].get("multi_agent_v2_dynamic_tools").is_none());
+        assert_eq!(config["mcp_servers"]["harbor_project"]["env"]["HARBOR_AGENT_ROLE"], "worker");
         assert_eq!(config["sandbox_mode"], "workspace-write");
         assert_eq!(config["model"], "kept");
         assert_eq!(config["features"]["other"], true);
-        assert!(adapters::codex::project_codex_config(Some("[]")).is_err());
+        for lead in [Some(server("orchestrator")), None] {
+            let config = adapters::codex::project_codex_config(existing, lead).unwrap();
+            for feature in ["multi_agent", "multi_agent_v2", "multi_agent_v2_dynamic_tools"] {
+                assert_eq!(config["features"][feature], false);
+            }
+        }
+        assert!(adapters::codex::project_codex_config(Some("[]"), None).is_err());
     }
     #[tokio::test]
     async fn projects_reject_synthetic_answer_prompts_but_accept_native_responses() {
