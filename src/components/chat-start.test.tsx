@@ -466,6 +466,35 @@ it("discards obsolete project agent tabs and saved tab selections in the lead ch
   expect(mock.call.mock.calls.some(([command]) => command === "open_subagent")).toBe(false);
 });
 
+it("keeps the lead and its workers in stable tabs without opening unrelated chats", () => {
+  const tabsTarget = document.createElement("div");
+  tabsTarget.className = "test-chat-actions";
+  document.body.appendChild(tabsTarget);
+  const lead = { ...session, projectId: "project", isOrchestrator: true };
+  const worker = { ...session, projectId: "project", parentSessionId: lead.id, id: "worker", title: "Trace requests", createdAt: 10 };
+  const peer = { ...worker, id: "peer", title: "Check flags", createdAt: 20 };
+  mock.sessions = [
+    peer, { ...worker, id: "old", parentSessionId: "old-root" }, lead,
+    { ...worker, id: "hidden", archived: true }, worker,
+  ];
+  const open = vi.fn();
+  const close = vi.fn();
+  const props = { tabsTarget, onOpenProjectAgent: open, onCloseProjectAgent: close };
+  const view = render(<Chat {...props} session={lead} />);
+  const tabs = () => within(screen.getByRole("tablist", { name: "Task conversations" })).getAllByRole("tab");
+  expect(tabs().map(tab => tab.textContent)).toEqual([lead.title, worker.title, peer.title]);
+  expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
+  fireEvent.mouseDown(tabs()[2], {button:0, ctrlKey:false});
+  expect(open).toHaveBeenCalledWith(peer.id, undefined);
+  view.rerender(<Chat {...props} key={peer.id} session={peer} />);
+  expect(tabs().map(tab => tab.textContent)).toEqual([lead.title, worker.title, peer.title]);
+  expect(tabs()[2].getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByRole("button", {name:"Close Trace requests"}));
+  expect(close).toHaveBeenCalledWith(worker.id);
+  view.rerender(<Chat {...props} key={peer.id} session={peer} closedAgentTabs={[worker.id]} />);
+  expect(tabs().map(tab => tab.textContent)).toEqual([lead.title, peer.title]);
+});
+
 it("opens a project agent's own chat from Tasks", async () => {
   const onOpenProjectAgent = vi.fn();
   const onConversationChange = vi.fn();

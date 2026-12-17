@@ -24,12 +24,16 @@ impl Adapter for OpenCode {
         Ok(())
     }
     fn project_orchestration(&self) -> ProjectOrchestration {
-        crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
+        ProjectOrchestration {
+            tested_versions: ("1.19.6", "1.19.6"),
+            setup: ProjectSetup::Command(project_command),
+            questions: ProjectQuestions::Harbor,
+            execution_mode: "build",
+        }
     }
     fn runtime(&self) -> RuntimeContract {
         RuntimeContract {
             native_runtime: NativeRuntime::Direct,
-            project_server: ProjectServer::Session,
             turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
             turn_notifications: None,
             worker_notifications: Some(WorkerNotifications {
@@ -106,5 +110,34 @@ impl Adapter for OpenCode {
     }
     fn worker_announcements(&self, kind: &str, payload: &Value) -> Vec<WorkerAnnouncement> {
         workers::announcements(kind, payload)
+    }
+}
+
+fn project_command(
+    command: &mut tokio::process::Command,
+    lead: bool,
+) -> Result<Option<tempfile::TempDir>, String> {
+    // Use additive instructions for every mode without replacing custom agent prompts.
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let rules = dir.path().join("harbor-role.md");
+    std::fs::write(&rules, crate::projects::role(lead)).map_err(|e| e.to_string())?;
+    let mut config = env_object("OPENCODE_CONFIG_CONTENT")?;
+    config.entry("instructions").or_insert_with(|| serde_json::json!([]))
+        .as_array_mut().ok_or("OpenCode instructions must be an array")?
+        .push(serde_json::json!(rules));
+    command.env("OPENCODE_CONFIG_CONTENT", Value::Object(config).to_string());
+    if lead {
+        let mut permissions = env_object("OPENCODE_PERMISSION")?;
+        permissions.insert("task".into(), Value::from("deny"));
+        command.env("OPENCODE_PERMISSION", Value::Object(permissions).to_string());
+    }
+    Ok(Some(dir))
+}
+
+fn env_object(key: &str) -> Result<serde_json::Map<String, Value>, String> {
+    match std::env::var(key) {
+        Err(std::env::VarError::NotPresent) => Ok(Default::default()),
+        Ok(value) => serde_json::from_str(&value).map_err(|_| format!("{key} must be a JSON object")),
+        Err(_) => Err(format!("{key} must be UTF-8")),
     }
 }

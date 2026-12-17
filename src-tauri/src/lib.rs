@@ -13,6 +13,8 @@ mod live_plan_tests;
 mod live_question_tests;
 #[cfg(test)]
 mod provider_contract_tests;
+#[cfg(test)]
+mod project_contract_tests;
 mod model_config;
 mod message_images;
 pub mod adapters;
@@ -542,9 +544,9 @@ async fn connect(
     load: bool,
 ) -> Result<SessionRecord, String> {
     let provider = state.provider(&session.provider_id)?;
-    if session.is_orchestrator {
+    if project_agents::is_agent(session) {
         let support = projects::support(&provider).await?;
-        if support["verified"] != true { return Err(support["reason"].as_str().unwrap_or("Project provider is unverified").into()); }
+        if support["available"] != true { return Err(support["reason"].as_str().unwrap_or("Project agent is unavailable").into()); }
     }
     let session_id = session.id.clone();
     let generation = id();
@@ -628,10 +630,11 @@ async fn connect(
         }
     });
     let agent_server=if project_agents::is_agent(session) {Some(state.agent_bridge.server(state,session).await?)} else {None};
-    let started = if let Some(server)=&agent_server { Rpc::start_project_server(&provider,&session.cwd,sink,server.clone()).await } else { Rpc::start(&provider, &session.cwd, sink).await };
+    let started = if let Some((server, _))=&agent_server { Rpc::start_project_server(&provider,&session.cwd,sink,server,session.is_orchestrator).await } else { Rpc::start(&provider, &session.cwd, sink).await };
     let rpc = match started {
         Ok(r) => r,
         Err(e) => {
+            state.agent_bridge.revoke(&session.id);
             state.update(&session.id, |s| {
                 s.status = "error".into();
                 s.error = Some(e.clone())
@@ -654,15 +657,18 @@ async fn connect(
   state.update(&session.id,|s|s.capabilities=caps.clone())?;
   // Existing CLI login is reused. Explicit authentication choices remain available on errors.
   let (method,mut params)=sessions::request(session,&caps,load)?;
-  if let Some(setup)=projects::system_prompt(&state.db,session)? {
-    if !init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"].is_object() {return Err("This provider does not advertise the systemPrompt channel required for Harbor project roles".into());}
-    params["systemPrompt"]=setup;
-  }
-  if matches!(rpc.runtime.project_server, adapters::contract::ProjectServer::Session) {
-      if let Some(server) = &agent_server { params["mcpServers"] = json!([server]); }
+  if let Some((server, _)) = &agent_server {
+      let instructions = projects::instruction(&state.db, session)?.ok_or("Missing project role")?;
+      projects::configure_session(&adapters::resolve(&provider.id)?.project_orchestration(),
+          &mut params, &init["agentCapabilities"], &instructions, session.is_orchestrator, server)?;
   }
   let mut response=rpc.request(method,params,Some(Duration::from_secs(90))).await?;
   let acp_id=sessions::identity(&response,session.acp_session_id.as_deref(),load)?;
+  if let Some((_, ready)) = agent_server {
+      tokio::time::timeout(Duration::from_secs(15), ready).await
+          .map_err(|_| format!("{} did not load Harbor project tools. Check MCP settings and retry.", provider.name))?
+          .map_err(|_| "Project connection closed during tool discovery")?;
+  }
   caps.config_options=response["configOptions"].is_array();
   if load && rpc.plan_protocol.is_supported() && !response["modes"]["currentModeId"].is_string() {
     if let Some(mode)=session.modes["currentModeId"].as_str() {

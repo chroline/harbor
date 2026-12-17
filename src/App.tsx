@@ -106,6 +106,7 @@ import {
   record,
   str,
   sameWorker,
+  sessionActivityGroup,
   summarizeSessionMarks,
 } from "./lib/protocol";
 import type { SessionRecord } from "./lib/bindings/SessionRecord";
@@ -422,8 +423,12 @@ export default function App() {
     });
   };
   const [taskView, setTaskView] = useState<TaskView>();
+  // Closing a worker tab only hides it. Tasks can reopen the same conversation.
+  const [closedAgentTabs, setClosedAgentTabs] = useState<string[]>([]);
   const go = (next: View, tasks?: TaskView) => {
     setSearch(false);
+    if (typeof next === "object" && closedAgentTabs.includes(next.session))
+      setClosedAgentTabs(ids => ids.filter(id => id !== next.session));
     navigationGeneration.current++;
     setStartingProject(null);
     if (typeof next === "object" && viewKey(next) === viewKey(view)) return;
@@ -981,7 +986,12 @@ export default function App() {
                 const roots = sessions.filter((s) => s.isOrchestrator && s.projectId === project.id);
                 const current = roots.find((s) => s.id === project.activeOrchestratorSessionId);
                 const previous = roots.filter((s) => s.id !== current?.id);
-                const mark = summarizeSessionMarks(current ? [current.status] : [], roots.filter((s) => unseen.has(s.id)).length);
+                const statuses = current ? [current.status] : [];
+                if (current && sessionActivityGroup(current.status) !== "working" && sessions.some((s) =>
+                  s.projectId === project.id && s.parentSessionId === current.id &&
+                  (sessionActivityGroup(s.status) === "working" || runningAgents.has(s.id))
+                )) statuses.push("working");
+                const mark = summarizeSessionMarks(statuses, roots.filter((s) => unseen.has(s.id)).length);
                 return <SidebarMenuItem key={project.id}>
                 <SidebarRowMenu label={project.name} actions={[
                   { label: "Open project", icon: FolderOpen, onSelect: () => void openProject(project) },
@@ -1245,6 +1255,11 @@ export default function App() {
                 selectedWorker={active.isOrchestrator ? null : selectedChild}
                 chatSelectionVersion={chatSelectionVersion}
                 initialTasks={taskView?.root === (active.parentSessionId ?? active.id) ? taskView : undefined}
+                closedAgentTabs={closedAgentTabs}
+                onCloseProjectAgent={(id) => {
+                  setClosedAgentTabs(ids => [...ids, id]);
+                  if (id === active.id && active.parentSessionId) go({ session: active.parentSessionId }, taskView);
+                }}
                 onOpenProjectAgent={(id, tasks, child) => go({ session: id, ...(child ? { child } : {}) }, tasks)}
                 onConversationChange={(child) => go({ session: active.id, ...(child ? { child } : {}) })}
                 tabsTarget={chatTabsTarget}

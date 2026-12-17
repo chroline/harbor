@@ -358,21 +358,32 @@ pub enum WorkerState {
     Unknown,
 }
 
-/// No default methods: every integration must make each policy decision explicit.
-///
-/// ```compile_fail
-/// use harbor_lib::adapters::contract::Adapter;
-/// struct Incomplete;
-/// impl Adapter for Incomplete {}
-/// ```
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ProjectOrchestration {
-    pub version: String,
-    pub parent: String,
-    pub worker: String,
-    pub verification: FeatureSupport,
-    pub available_message: Option<String>,
+    /// Exact adapter and runtime from the isolated live project checks.
+    pub tested_versions: (&'static str, &'static str),
+    pub setup: ProjectSetup,
+    pub questions: ProjectQuestions,
+    /// The provider's ordinary execution mode when starting from Plan.
+    pub execution_mode: &'static str,
+}
+
+pub enum ProjectQuestions {
+    Mcp,
+    Harbor,
+}
+
+/// Each variant installs both the private role and Harbor's stdio tools.
+/// The role is reapplied on every connection, including load and resume.
+pub enum ProjectSetup {
+    /// Standard ACP systemPrompt, with MCP configured at process launch.
+    Environment(fn(Option<Value>) -> Result<(&'static str, String), String>),
+    /// Session MCP, with provider-specific role setup in the session request.
+    Session {
+        configure: fn(&mut Value, &Value, &str, bool) -> Result<(), String>,
+        lead_command: Option<fn(&mut tokio::process::Command) -> Result<tempfile::TempDir, String>>,
+    },
+    /// Session MCP, with private rules configured before the process starts.
+    Command(fn(&mut tokio::process::Command, bool) -> Result<Option<tempfile::TempDir>, String>),
 }
 
 pub enum NativeRuntime {
@@ -381,11 +392,6 @@ pub enum NativeRuntime {
         override_variable: &'static str,
         executable: Option<&'static str>,
     },
-}
-
-pub enum ProjectServer {
-    Session,
-    Environment(fn(Option<Value>) -> Result<(&'static str, String), String>),
 }
 
 pub struct AsyncQuestions {
@@ -425,7 +431,6 @@ pub enum TurnStatusMetadata {
 
 pub struct RuntimeContract {
     pub native_runtime: NativeRuntime,
-    pub project_server: ProjectServer,
     pub turn_status_metadata: TurnStatusMetadata,
     pub turn_notifications: Option<TurnNotifications>,
     pub worker_notifications: Option<WorkerNotifications>,
@@ -436,6 +441,13 @@ pub struct RuntimeContract {
     pub session_files: Option<fn(&Path, &Path, &str) -> Option<PathBuf>>,
 }
 
+/// No default methods: every integration must make each policy decision explicit.
+///
+/// ```compile_fail
+/// use harbor_lib::adapters::contract::Adapter;
+/// struct Incomplete;
+/// impl Adapter for Incomplete {}
+/// ```
 pub trait Adapter: Send + Sync {
     fn project_orchestration(&self) -> ProjectOrchestration;
     fn runtime(&self) -> RuntimeContract;

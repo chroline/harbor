@@ -358,7 +358,7 @@ function TaskCard({
 }) {
   const { session, title, steps, pr, group, native, ownerTitle } = task;
   const activeStep = steps.find((step) => step.status === "in_progress");
-  const detail = expanded ? task.detail : activeStep?.title || task.detail;
+  const detail = task.detail || (!expanded && activeStep?.title);
   const visibleDetail = detail && detail !== title ? detail : null;
   const isError = group === "attention" && session.status === "error";
   const badge = group === "attention" ? attentionBadge(session.status) : null;

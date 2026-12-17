@@ -294,19 +294,6 @@
 .project-task-card[data-current="true"] {
   background: var(--active);
   border-color: color-mix(in srgb, var(--foreground) 22%, transparent);
-  box-shadow: inset 0.15625rem 0 0 var(--foreground);
-}
-
-.project-task-card[data-current="true"][data-tone="working"] {
-  box-shadow: inset 0.15625rem 0 0 light-dark(#2563eb, var(--info));
-}
-
-.project-task-card[data-current="true"][data-tone="attention"] {
-  box-shadow: inset 0.15625rem 0 0 light-dark(#d97706, var(--warning));
-}
-
-.project-task-card[data-current="true"][data-tone="error"] {
-  box-shadow: inset 0.15625rem 0 0 var(--destructive);
 }
 
 .project-task-main {

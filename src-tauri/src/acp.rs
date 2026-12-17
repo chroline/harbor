@@ -1,7 +1,7 @@
 //! ACP v1 JSON-RPC transport. Unknown extension payloads are retained verbatim.
 use crate::types::ProviderDefinition;
 use crate::adapters::{self, Capability};
-use crate::adapters::contract::{PlanProtocol, PermissionResponse, ProjectServer, RuntimeContract};
+use crate::adapters::contract::{PlanProtocol, PermissionResponse, ProjectSetup, RuntimeContract};
 use crate::adapters::SupportedProviderId;
 use serde_json::{json, Value};
 use std::{
@@ -62,11 +62,40 @@ impl ToolTerminal {
         result
     }
 }
+pub(crate) fn configure_project_command(
+    command: &mut Command,
+    args: &[String],
+    setup: ProjectSetup,
+    server: &Value,
+    lead: bool,
+) -> Result<Option<tempfile::TempDir>, String> {
+    match setup {
+        ProjectSetup::Environment(environment) => {
+            let (key, value) = environment(Some(server.clone()))?;
+            command.args(args).env(key, value);
+            Ok(None)
+        }
+        ProjectSetup::Command(configure) => {
+            let rules = configure(command, lead)?;
+            command.args(args);
+            Ok(rules)
+        }
+        ProjectSetup::Session { lead_command, .. } => {
+            command.args(args);
+            if lead {
+                return lead_command.map(|configure| configure(command)).transpose();
+            }
+            Ok(None)
+        }
+    }
+}
+
 pub struct Rpc {
     input: Mutex<ChildStdin>,
     child: Mutex<Child>,
     pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
     pub inbound: Mutex<HashMap<String, Value>>,
+    project_questions: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     tools: Mutex<HashMap<String, Arc<ToolTerminal>>>,
     completed_tools: Mutex<Vec<(String, Arc<ToolTerminal>)>>,
     attachment_reads: Mutex<HashSet<PathBuf>>,
@@ -82,6 +111,7 @@ pub struct Rpc {
     pub(crate) runtime: RuntimeContract,
     async_question_bridge: AtomicBool,
     project: bool,
+    _project_rules: Option<tempfile::TempDir>,
     answered_async_questions: Mutex<HashSet<String>>,
     pub plan_protocol: Capability<&'static dyn PlanProtocol>,
     session_ids: Mutex<HashSet<String>>,
@@ -145,45 +175,44 @@ impl Rpc {
         cwd: &str,
         sink: Sink,
     ) -> Result<Arc<Self>, String> {
-        Self::start_with_policy(provider, cwd, sink, ClientPolicy::Interactive, false, None).await
+        Self::start_with_policy(provider, cwd, sink, ClientPolicy::Interactive, None).await
     }
-    pub async fn start_project_server(provider:&ProviderDefinition,cwd:&str,sink:Sink,server:Value)->Result<Arc<Self>,String> {
-        Self::start_with_policy(provider,cwd,sink,ClientPolicy::Interactive,true,Some(server)).await
+    pub async fn start_project_server(provider:&ProviderDefinition,cwd:&str,sink:Sink,server:&Value,lead:bool)->Result<Arc<Self>,String> {
+        Self::start_with_policy(provider,cwd,sink,ClientPolicy::Interactive,Some((server, lead))).await
     }
     pub async fn start_discovery(
         provider: &ProviderDefinition,
         cwd: &str,
     ) -> Result<Arc<Self>, String> {
-        Self::start_with_policy(provider, cwd, Arc::new(|_, _| {}), ClientPolicy::Background, false, None).await
+        Self::start_with_policy(provider, cwd, Arc::new(|_, _| {}), ClientPolicy::Background, None).await
     }
     pub async fn start_catalog_discovery(
         provider: &ProviderDefinition,
         cwd: &str,
         sink: Sink,
     ) -> Result<Arc<Self>, String> {
-        Self::start_with_policy(provider, cwd, sink, ClientPolicy::Background, false, None).await
+        Self::start_with_policy(provider, cwd, sink, ClientPolicy::Background, None).await
     }
     pub async fn start_title_generation(
         provider: &ProviderDefinition,
         cwd: &str,
         sink: Sink,
     ) -> Result<Arc<Self>, String> {
-        Self::start_with_policy(provider, cwd, sink, ClientPolicy::Background, false, None).await
+        Self::start_with_policy(provider, cwd, sink, ClientPolicy::Background, None).await
     }
     pub async fn start_text_generation(
         provider: &ProviderDefinition,
         cwd: &str,
         sink: Sink,
     ) -> Result<Arc<Self>, String> {
-        Self::start_with_policy(provider, cwd, sink, ClientPolicy::TextOnly, false, None).await
+        Self::start_with_policy(provider, cwd, sink, ClientPolicy::TextOnly, None).await
     }
     async fn start_with_policy(
         provider: &ProviderDefinition,
         cwd: &str,
         sink: Sink,
         policy: ClientPolicy,
-        project: bool,
-        project_server: Option<Value>,
+        project: Option<(&Value, bool)>,
     ) -> Result<Arc<Self>, String> {
         let adapter = adapters::resolve(&provider.id)?;
         let exe = resolve_executable(&provider.command).ok_or_else(|| {
@@ -194,11 +223,16 @@ impl Rpc {
         })?;
         let mut cmd = Command::new(&exe);
         let provider_id = adapter.descriptor().id;
-        if policy == ClientPolicy::TextOnly {
-            adapter.configure_text_generation(&mut cmd, &provider.args)?;
+        let project_rules = if let Some((server, lead)) = project {
+            configure_project_command(&mut cmd, &provider.args, adapter.project_orchestration().setup, server, lead)?
         } else {
-            cmd.args(&provider.args);
-        }
+            if policy == ClientPolicy::TextOnly {
+                adapter.configure_text_generation(&mut cmd, &provider.args)?;
+            } else {
+                cmd.args(&provider.args);
+            }
+            None
+        };
         cmd.current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -207,12 +241,6 @@ impl Rpc {
         #[cfg(unix)]
         cmd.process_group(0);
         let runtime = adapter.runtime();
-        if project {
-            if let ProjectServer::Environment(environment) = runtime.project_server {
-                let (key, value) = environment(project_server)?;
-                cmd.env(key, value);
-            }
-        }
         let mut child = cmd.spawn().map_err(err)?;
         let input = child.stdin.take().ok_or("Missing stdin")?;
         let stdout = child.stdout.take().ok_or("Missing stdout")?;
@@ -230,7 +258,8 @@ impl Rpc {
             provider_id,
             runtime,
             async_question_bridge: AtomicBool::new(false),
-            project,
+            project: project.is_some(),
+            _project_rules: project_rules,
             answered_async_questions: Mutex::new(HashSet::new()),
             plan_protocol,
             session_ids: Mutex::new(HashSet::new()),
@@ -239,6 +268,7 @@ impl Rpc {
             child: Mutex::new(child),
             pending: Mutex::new(HashMap::new()),
             inbound: Mutex::new(HashMap::new()),
+            project_questions: Mutex::new(HashMap::new()),
             tools: Mutex::new(HashMap::new()),
             completed_tools: Mutex::new(Vec::new()),
             attachment_reads: Mutex::new(HashSet::new()),
@@ -448,6 +478,25 @@ impl Rpc {
         Ok(())
     }
 
+    // MCP clients without elicitation still use the same chat-owned form.
+    // The answer goes back to the blocked tool, never into a synthetic prompt.
+    pub async fn project_question(&self, wire: &str, mut form: Value) -> Reply {
+        let id = json!(format!("harbor:project:{}", uuid::Uuid::new_v4()));
+        form["sessionId"] = json!(wire);
+        let request = json!({"id":id,"method":"elicitation/create","params":form});
+        let (sender, answer) = oneshot::channel();
+        {
+            let mut inbound = self.inbound.lock().await;
+            if !self.project || !self.alive.load(Ordering::SeqCst) || !self.busy.load(Ordering::SeqCst) {
+                return Err("No active project turn".into());
+            }
+            self.project_questions.lock().await.insert(id.to_string(), sender);
+            inbound.insert(id.to_string(), request.clone());
+            (self.sink)("request", request);
+        }
+        answer.await.map_err(|_| "Project question disconnected".into())
+    }
+
     pub async fn answer(&self, id: Value, result: Value) -> Result<(), String> {
         let is_async = self.inbound.lock().await.get(&id.to_string()).is_some_and(adapters::is_recorded_async_question);
         if is_async {
@@ -481,8 +530,11 @@ impl Rpc {
             Ok(value)=>value,
             Err(error)=>{self.inbound.lock().await.insert(id.to_string(),request);return Err(error);}
         };
-        self.send(json!({"jsonrpc":"2.0","id":id,"result":result}))
-            .await?;
+        if let Some(sender) = self.project_questions.lock().await.remove(&id.to_string()) {
+            let _ = sender.send(result);
+        } else {
+            self.send(json!({"jsonrpc":"2.0","id":id,"result":result})).await?;
+        }
         (self.sink)("answered", json!({"id":id,"result":recorded_result}));
         Ok(())
     }
@@ -819,6 +871,11 @@ impl Rpc {
                 continue;
             }
             let recorded_result = if req["method"] == "elicitation/create" || self.native_question(&req).is_some() { json!({"action":"cancel"}) } else { json!({"outcome":{"outcome":"cancelled"}}) };
+            if let Some(sender) = self.project_questions.lock().await.remove(&req["id"].to_string()) {
+                let _ = sender.send(recorded_result.clone());
+                (self.sink)("answered", json!({"id":req["id"],"result":recorded_result}));
+                continue;
+            }
             let reply=match self.encode_response(&req,&recorded_result) {
                 Ok(result)=>json!({"jsonrpc":"2.0","id":req["id"],"result":result}),
                 Err(message)=>json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32603,"message":message}}),
@@ -833,6 +890,7 @@ impl Rpc {
                 let _ = tx.send(Err(reason.into()));
             }
             self.inbound.lock().await.clear();
+            self.project_questions.lock().await.clear();
             (self.sink)("disconnected", json!({"message":reason}));
         }
     }
@@ -901,7 +959,7 @@ mod tests {
             &provider,
             temp.path().to_str().unwrap(),
             Arc::new(move |kind, v| copy.lock().unwrap().push((kind.into(), v))),
-            ClientPolicy::Interactive, project, None,
+            ClientPolicy::Interactive, project.then_some((&json!({"env":[]}), true)),
         )
         .await
         .unwrap();
@@ -1161,6 +1219,38 @@ mod tests {
         rpc.stop().await;
         assert!(rpc.inbound.lock().await.is_empty());
     }
+    #[tokio::test]
+    async fn project_tool_questions_return_to_the_waiting_tool_and_cancel_with_its_turn() {
+        let (rpc, _temp, events, wire) = fixture_policy("codex", true).await;
+        let form = crate::project_tools::form(&json!({"question":"Which file?"})).unwrap();
+        assert!(rpc.project_question(&wire, form.clone()).await.is_err());
+        rpc.busy.store(true, Ordering::SeqCst);
+        for cancel in [false, true] {
+            let question = rpc.project_question(&wire, form.clone());
+            tokio::pin!(question);
+            tokio::select! {
+                biased;
+                _ = &mut question => panic!("Question did not block"),
+                _ = tokio::task::yield_now() => {}
+            }
+            let request = rpc.inbound.lock().await.values().next().unwrap().clone();
+            assert_eq!(request["params"]["sessionId"], wire);
+            let id = request["id"].clone();
+            if cancel {
+                rpc.cancel_finished_turn_requests(&wire).await;
+                assert_eq!(question.await.unwrap()["action"], "cancel");
+            } else {
+                let response = json!({"action":"accept","content":{"answer":"notes.md"}});
+                rpc.answer(id.clone(), response.clone()).await.unwrap();
+                assert_eq!(question.await.unwrap(), response);
+            }
+            assert!(rpc.answer(id, json!({"action":"cancel"})).await.is_err());
+            assert!(rpc.project_questions.lock().await.is_empty());
+        }
+        assert!(events.lock().unwrap().iter().all(|(k,_)|k!="user_message"));
+        rpc.stop().await;
+    }
+
     #[test]
     fn only_project_workers_inherit_native_subagent_settings() {
         let server = |role: &str| json!({

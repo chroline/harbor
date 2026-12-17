@@ -125,12 +125,16 @@ impl Adapter for Codex {
         Ok(())
     }
     fn project_orchestration(&self) -> ProjectOrchestration {
-        crate::projects::communication(FeatureSupport::Implemented, Some("Ordinary Codex chats and Harbor MCP messaging are available."))
+        ProjectOrchestration {
+            tested_versions: ("@agentclientprotocol/codex-acp 2.3.0", "codex-cli 0.164.0"),
+            setup: ProjectSetup::Environment(project_environment),
+            questions: ProjectQuestions::Mcp,
+            execution_mode: "default",
+        }
     }
     fn runtime(&self) -> RuntimeContract {
         RuntimeContract {
             native_runtime: NativeRuntime::Bundled { override_variable: "CODEX_PATH", executable: Some("@openai/codex/bin/codex.js") },
-            project_server: ProjectServer::Environment(project_environment),
             turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
             turn_notifications: None,
             worker_notifications: None,

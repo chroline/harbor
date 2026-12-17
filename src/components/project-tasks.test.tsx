@@ -48,6 +48,7 @@ const session = (id: string, status: string) =>
     updatedAt: Date.now(),
     lastActivityAt: Date.now(),
     isOrchestrator: id === "root",
+    parentSessionId: id === "root" ? null : "root",
   }) as SessionRecord;
 
 const event = (
@@ -98,14 +99,14 @@ it("shows current plans, including changes arriving while saved work is loading"
   expect(screen.queryByText("Old step")).toBeNull();
   expect(screen.queryByText("Prepare release")).toBeNull();
   click("Plan for Build, 0 of 1 complete");
-  expect(screen.getByText("Prepare release")).toBeTruthy();
+  expect(screen.queryByText("Prepare release")).toBeNull();
   expect(screen.getByText("Plan · 0 of 1")).toBeTruthy();
   expect(screen.getByText("in progress")).toBeTruthy();
   click("Plan for Build, 0 of 1 complete");
   click("Open Build conversation");
   expect(props.onOpen).toHaveBeenCalledWith(
     "Build",
-    expect.objectContaining({ root: "Build" }),
+    expect.objectContaining({ root: "root" }),
   );
   act(() =>
     mock.listener!({
@@ -113,7 +114,7 @@ it("shows current plans, including changes arriving while saved work is loading"
     }),
   );
   expect(screen.queryByText("Run checks")).toBeNull();
-  expect(screen.getByText("New assignment")).toBeTruthy();
+  expect(screen.queryByText("New assignment")).toBeNull();
 });
 
 it("uses task groups, opens provider workers, and searches stopped work", async () => {
@@ -263,7 +264,7 @@ it("keeps live updates through a failed read and a later retry", async () => {
   await waitFor(() => expect(mock.call).toHaveBeenCalledOnce());
   await act(async () => {
     mock.listener!({
-      payload: event(1, "agent_message", { text: "Make a build" }),
+      payload: event(1, "project_task", { status: "Make a build" }),
     });
     fail(new Error("offline"));
   });
@@ -456,7 +457,7 @@ it("retries all failed pull request lookups and handles combined task failures",
 
 it("ignores live subagent updates even when acpSessionId is not set yet", async () => {
   mock.call.mockResolvedValue([
-    event(1, "agent_message", { text: "Parent task" }),
+    event(1, "project_task", { status: "Parent task" }),
   ]);
   render(
     <ProjectTasks
@@ -546,4 +547,28 @@ it("retains in-flight sibling pull request results when another sibling finishes
     resolveSecond(secondSnap);
   });
   expect(mock.rememberPullRequest).toHaveBeenCalledWith(secondSnap);
+});
+
+it("shows only workers and their own task updates across messages and shell commands", async () => {
+  mock.call.mockImplementation(async (_, { sessionId }) => sessionId === "root"
+    ? [event(1, "user_message", { text: "whats it doing" }, "root")]
+    : [event(2, "project_task", { status: "Reading code", plan: [{title:"Review changes",status:"in_progress"}] })]);
+  render(<ProjectTasks {...props} sessions={[session("root","working"), session("Build","working")]} />);
+  await screen.findByText("Reading code");
+  expect(screen.queryByText("whats it doing")).toBeNull();
+  act(() => {
+    mock.listener!({payload:event(3,"user_message",{text:"Follow up"})});
+    mock.listener!({payload:event(4,"project_task",{status:"Checking traces"})});
+    mock.listener!({payload:event(5,"session/update",{update:{sessionUpdate:"tool_call",title:"git show HEAD"}})});
+    mock.listener!({payload:event(6,"session/update",{update:{sessionUpdate:"plan",entries:[{content:"Lead plan"}]}},"root")});
+  });
+  expect(screen.getByText("Checking traces")).toBeTruthy();
+  expect(screen.queryByText("git show HEAD")).toBeNull();
+  expect(screen.queryByText("Follow up")).toBeNull();
+  expect(screen.queryByText("Lead plan")).toBeNull();
+  expect(screen.queryByRole("button", {name:"Open root conversation"})).toBeNull();
+  click("Plan for Build, 0 of 1 complete");
+  expect(screen.getByText("Review changes")).toBeTruthy();
+  act(() => mock.listener!({payload:event(7,"project_task",{status:"Done",plan:[]})}));
+  expect(screen.queryByText("Review changes")).toBeNull();
 });

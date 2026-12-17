@@ -27,6 +27,7 @@ Live lookup uses `SupportedProviderId`; raw persisted provider records remain re
 ## Adding an adapter
 
 1. Create a backend directory and implement every method of `Adapter`. Explicitly return unsupported/unverified reasons for capabilities that are unavailable or lack acceptance evidence. Do not enable terminal handoff based only on a resume flag.
+   Implement the [project contract](project-orchestrators.md#project-provider-contract) for both roles. Run the isolated project checks and add the verified summary to `docs/project-acceptance.json`.
 2. Add one row to `register_adapters!` in `src-tauri/src/adapters/mod.rs`. This defines the persisted ID, module, exhaustive lookup, registry list, and generated ID type together.
 3. Run `cargo test --manifest-path src-tauri/Cargo.toml` to regenerate checked-in TypeScript bindings, adapter descriptors, and bootstrap defaults. Missing Rust methods fail compilation.
 4. Create the frontend module implementing `Adapter<"your-id">`, then add it to `src/adapters/index.ts`. Missing entries, mismatched IDs/descriptors, and missing frontend hooks fail `tsc` in `npm run build`.

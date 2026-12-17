@@ -15,7 +15,15 @@ impl Adapter for ClaudeCode {
         }))
     }
     fn project_orchestration(&self) -> ProjectOrchestration {
-        crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
+        ProjectOrchestration {
+            tested_versions: ("0.97.0", "2.1.310 (Claude Code)"),
+            setup: ProjectSetup::Session {
+                configure: project_session,
+                lead_command: None,
+            },
+            questions: ProjectQuestions::Mcp,
+            execution_mode: "default",
+        }
     }
     fn runtime(&self) -> RuntimeContract {
         RuntimeContract {
@@ -24,7 +32,6 @@ impl Adapter for ClaudeCode {
                 executable: cfg!(all(target_os = "macos", target_arch = "aarch64"))
                     .then_some("@anthropic-ai/claude-agent-sdk-darwin-arm64/claude"),
             },
-            project_server: ProjectServer::Session,
             turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
             turn_notifications: Some(TurnNotifications {
                 configure_session: turns::configure_session,
@@ -111,4 +118,18 @@ impl Adapter for ClaudeCode {
     fn worker_announcements(&self, _: &str, _: &Value) -> Vec<WorkerAnnouncement> {
         vec![]
     }
+}
+
+fn project_session(
+    params: &mut Value,
+    capabilities: &Value,
+    instructions: &str,
+    lead: bool,
+) -> Result<(), String> {
+    crate::projects::acp_role(params, capabilities, instructions)?;
+    if lead {
+        params["_meta"]["claudeCode"]["options"]["disallowedTools"] =
+            serde_json::json!(["Agent", "Task", "TeamCreate", "SendMessage"]);
+    }
+    Ok(())
 }

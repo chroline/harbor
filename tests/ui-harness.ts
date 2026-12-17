@@ -22,7 +22,9 @@ const pullRequestFor = (sessionId: string) => ({
 });
 const attachmentPreviews = new Map<string, string>();
 const showcase = new URLSearchParams(location.search).has("showcase");
+const projectProvider = new URLSearchParams(location.search).get("project-provider");
 const data: Bootstrap = {
+  installedProviderIds: projectProvider ? [projectProvider] : undefined,
   projects: [
     {
       activeOrchestratorSessionId: null,
@@ -663,7 +665,9 @@ Object.assign(window, {
       const parent=data.sessions.filter(s=>s.isOrchestrator && !s.archived).at(-1)!;
       const child={...structuredClone(parent),id:"sidebar-worker",title,isOrchestrator:false,parentSessionId:parent.id,status:"completed",acpSessionId:"wire-sidebar-worker"};
       data.sessions.push(child);await changed(child);
+      await event(parent, "user_message", {text:"Whats it doing?"});
       await event(child,"agent_message",{messageId:"fixture-assignment",senderId:parent.id,senderTitle:parent.title,label:"Parent",text:"Investigate billing."});
+      await event(child, "project_task", {status:"Checked organization billing",plan:[{title:"Review invoices",status:"completed"}]});
       await event(child,"session/update",{sessionId:child.acpSessionId,update:{sessionUpdate:"agent_message_chunk",messageId:"saved-worker-reply",content:{type:"text",text:"Saved project worker findings"}}});
     },
     setToolProcesses: (processes: typeof toolProcesses) => { toolProcesses.splice(0, toolProcesses.length, ...processes); },

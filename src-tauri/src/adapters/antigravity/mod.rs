@@ -38,12 +38,19 @@ impl Adapter for Antigravity {
         Ok(())
     }
     fn project_orchestration(&self) -> ProjectOrchestration {
-        crate::projects::communication(FeatureSupport::Unverified { reason: crate::projects::UNVERIFIED_COMMUNICATION.into() }, None)
+        ProjectOrchestration {
+            tested_versions: ("1.5.29", "1.5.29"),
+            setup: ProjectSetup::Session {
+                configure: project_session,
+                lead_command: Some(project_lead),
+            },
+            questions: ProjectQuestions::Harbor,
+            execution_mode: "default",
+        }
     }
     fn runtime(&self) -> RuntimeContract {
         RuntimeContract {
             native_runtime: NativeRuntime::Direct,
-            project_server: ProjectServer::Session,
             turn_status_metadata: TurnStatusMetadata::BareOrNamespaced,
             turn_notifications: None,
             worker_notifications: None,
@@ -224,4 +231,33 @@ mod tests {
         std::fs::remove_dir_all(&root_dir).ok();
         result.unwrap();
     }
+}
+
+fn project_session(
+    params: &mut Value,
+    capabilities: &Value,
+    instructions: &str,
+    _lead: bool,
+) -> Result<(), String> {
+    if capabilities["_meta"]["antigravity"]["systemPrompt"]["append"] != true {
+        return Err("Update Antigravity to a version that supports appending project instructions.".into());
+    }
+    params["_meta"]["antigravity"]["systemPrompt"]["append"] = Value::from(instructions);
+    params["_meta"]["antigravity"]["eagerMcpServers"] = serde_json::json!(["harbor_project"]);
+    Ok(())
+}
+
+// An isolated additional directory supplies a main agent with an explicit
+// tool list. Never edit the user's .agents directory or global permissions.
+fn project_lead(command: &mut tokio::process::Command) -> Result<tempfile::TempDir, String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let agents = dir.path().join(".agents/agents");
+    std::fs::create_dir_all(&agents).map_err(|e| e.to_string())?;
+    let definition = format!(
+        "---\nname: harbor-project-lead\ndescription: Harbor project lead\nmainAgent: true\nsubagent: false\nexcludeDefaultComponents: true\ntools: [read_file, edit_file, write_file, run_command, manage_task, search_web]\n---\n{}\n",
+        crate::projects::ORCHESTRATOR
+    );
+    std::fs::write(agents.join("harbor-project-lead.md"), definition).map_err(|e| e.to_string())?;
+    command.arg("--add-dir").arg(dir.path()).args(["--agent", "harbor-project-lead"]);
+    Ok(dir)
 }
