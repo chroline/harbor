@@ -245,7 +245,7 @@ it("opens a worker tab, keeps the parent mounted while it renders, and allows sw
   expect(document.querySelector(".review-pane [role='textbox']")).toBeNull();
 });
 
-it("closes a worker tab and selects the parent conversation", async () => {
+it.each(["button", "shortcut"])("closes a worker tab with the %s and selects the parent conversation", async (trigger) => {
   const tabsTarget = document.createElement("div");
   tabsTarget.className = "test-chat-actions";
   document.body.appendChild(tabsTarget);
@@ -264,7 +264,8 @@ it("closes a worker tab and selects the parent conversation", async () => {
   const taskTabs = () => within(screen.getByRole("tablist", { name: "Task conversations" }));
   expect(taskTabs().getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
   await waitFor(() => expect(localStorage.getItem("harbor.worker-tabs.chat")).toBe(JSON.stringify(["worker"])));
-  fireEvent.click(screen.getByRole("button", { name: "Close Worker" }));
+  if (trigger === "button") fireEvent.click(screen.getByRole("button", { name: "Close Worker" }));
+  else fireEvent.keyDown(window, { key: "w", metaKey: true });
   expect(taskTabs().queryByRole("tab", { name: "Worker" })).toBeNull();
   expect(taskTabs().getByRole("tab", { name: session.title }).getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("textbox", { name: "Message your agent" })).toBeTruthy();
@@ -272,6 +273,29 @@ it("closes a worker tab and selects the parent conversation", async () => {
   await waitFor(() => expect(localStorage.getItem("harbor.worker-tabs.chat")).toBe("[]"));
   fireEvent.click(screen.getByRole("button", { name: "Open Worker conversation" }));
   expect(taskTabs().getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
+});
+
+it("closes only the selected shell before returning home from the parent chat", async () => {
+  const close = vi.fn();
+  const shell = { id: "shell:chat:one", title: "Shell", alive: true };
+  mock.call.mockImplementation(async (command) => command === "list_shell_terminals" ? [shell] : undefined);
+  localStorage.setItem("harbor.task-tab-selection.chat", "shell:" + shell.id);
+  render(<Chat session={session} onCloseConversation={close} />);
+  await act(async () => {});
+  fireEvent.keyDown(window, { key: "w", metaKey: true });
+  await waitFor(() => expect(mock.call).toHaveBeenCalledWith("close_shell_terminal", { terminalId: shell.id }));
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "w", metaKey: true, repeat: true });
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "w", metaKey: true });
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+it("leaves standalone window shortcuts to the standalone window", () => {
+  const close = vi.fn();
+  render(<Chat session={session} standaloneTab="parent" onCloseConversation={close} />);
+  fireEvent.keyDown(window, { key: "w", metaKey: true });
+  expect(close).not.toHaveBeenCalled();
 });
 it("marks only the working subagent until the parent starts its own turn", () => {
   mock.children = {
@@ -489,6 +513,9 @@ it("keeps the lead and its workers in stable tabs without opening unrelated chat
   view.rerender(<Chat {...props} key={peer.id} session={peer} />);
   expect(tabs().map(tab => tab.textContent)).toEqual([lead.title, worker.title, peer.title]);
   expect(tabs()[2].getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(window, { key: "w", metaKey: true });
+  expect(close).toHaveBeenCalledWith(peer.id);
+  close.mockClear();
   fireEvent.click(screen.getByRole("button", {name:"Close Trace requests"}));
   expect(close).toHaveBeenCalledWith(worker.id);
   view.rerender(<Chat {...props} key={peer.id} session={peer} closedAgentTabs={[worker.id]} />);

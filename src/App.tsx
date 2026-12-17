@@ -1256,6 +1256,7 @@ export default function App() {
                 chatSelectionVersion={chatSelectionVersion}
                 initialTasks={taskView?.root === (active.parentSessionId ?? active.id) ? taskView : undefined}
                 closedAgentTabs={closedAgentTabs}
+                onCloseConversation={() => go("home")}
                 onCloseProjectAgent={(id) => {
                   setClosedAgentTabs(ids => [...ids, id]);
                   if (id === active.id && active.parentSessionId) go({ session: active.parentSessionId }, taskView);

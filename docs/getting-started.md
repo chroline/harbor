@@ -50,7 +50,7 @@ the mode picker beside the model shows the current working mode. changes made du
 | ⌘ k | search workspaces and conversations |
 | ⌘ b | toggle sidebar |
 | ⌘ t | new terminal tab in the current task |
-| ⌘ w | close the active terminal tab |
+| ⌘ w | close the active tab. closing the main conversation returns to Home and keeps the agent running. |
 | ⌘ ⇧ t | switch chat / native terminal when supported |
 | enter / shift enter | send / newline |
 | shift tab in the chat input | cycle the modes advertised by the connected provider |

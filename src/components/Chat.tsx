@@ -1,4 +1,5 @@
 import { ThinkingIndicator, ThinkingIndicatorGlyph } from "./ui/thinking-indicator";
+import { listen } from "@tauri-apps/api/event";
 import { ProcessTerminal } from "./ProcessTerminal";
 import type { ToolProcess } from "../hooks/use-tool-processes";
 import { PromptQueue } from "./PromptQueue";
@@ -81,6 +82,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -214,6 +216,7 @@ export function Chat({
   chatSelectionVersion = 0,
   onOpenProjectAgent,
   closedAgentTabs = [],
+  onCloseConversation,
   onCloseProjectAgent,
   onConversationChange,
   initialTasks,
@@ -227,6 +230,7 @@ export function Chat({
   selectedWorker?: string | null;
   chatSelectionVersion?: number;
   closedAgentTabs?: string[];
+  onCloseConversation?: () => void;
   onCloseProjectAgent?: (id: string) => void;
   onOpenProjectAgent?: (id: string, view?: TaskView, child?: string) => void;
   initialTasks?: TaskView;
@@ -924,21 +928,9 @@ export function Chat({
           void terminals.create();
           return;
         }
-        if (
-          e.key.toLowerCase() === "w" &&
-          activeProcess
-        ) {
+        if (e.key.toLowerCase() === "w" && !standaloneTab) {
           e.preventDefault();
-          closeProcessTab(activeProcess);
-          return;
-        }
-        if (
-          e.key.toLowerCase() === "w" &&
-          terminals.active &&
-          !taskTabs.detached.includes(`shell:${terminals.active}`)
-        ) {
-          e.preventDefault();
-          void terminals.close(terminals.active);
+          if (!e.repeat) closeActiveTab();
           return;
         }
       }
@@ -953,7 +945,7 @@ export function Chat({
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [session, terminals, standaloneTab, taskTabs.detached, activeProcess]);
+  }, [session, terminals, standaloneTab]);
   const messages = useMemo(
     () =>
       conversationReady
@@ -1403,6 +1395,34 @@ export function Chat({
     setChild(null);
     if (showingWorker && selectedWorker) onConversationChange?.(null);
   };
+  const closeTab = (id: string) => {
+    if (standaloneTab || taskTabs.detached.includes(id)) return;
+    if (id.startsWith("process:")) closeProcessTab(id.slice("process:".length));
+    else if (id.startsWith("shell:")) void terminals.close(id.slice("shell:".length));
+    else if (id === "terminal") void closeNativeTerminal();
+    else if (id.startsWith("worker:")) closeWorkerTab(id.slice("worker:".length));
+    else if (id.startsWith("project:")) onCloseProjectAgent?.(id.slice("project:".length));
+    else if (id === "parent" && session.parentSessionId) onCloseProjectAgent?.(session.id);
+    else if (id === "parent") onCloseConversation?.();
+  };
+  const closeActiveTab = useEffectEvent(() => closeTab(activeTab));
+  useEffect(() => {
+    if (!desktop || standaloneTab) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void listen("close-active-tab", () => {
+      if (!disposed) closeActiveTab();
+    }, { target: "main" }).then((unlisten) => {
+      if (disposed) unlisten();
+      else stop = unlisten;
+    }).catch((error) => {
+      if (!disposed) setError(String(error));
+    });
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, [standaloneTab]);
   const selectTab = (value: string) => {
     if (value.startsWith("project:")) {
       const tasks = review && section === "agents"
@@ -1717,12 +1737,7 @@ export function Chat({
                           size="icon-compact"
                           className="terminal-tab-close"
                           disabled={tab.id === "terminal" && busy}
-                          onClick={() => {
-                            if (canCloseAgent) onCloseProjectAgent(agentId);
-                            else if (tab.id.startsWith("worker:")) closeWorkerTab(tab.id.slice("worker:".length));
-                            else if (tab.id === "terminal") void closeNativeTerminal();
-                            else void terminals.close(tab.shellId);
-                          }}
+                          onClick={() => closeTab(tab.id)}
                         >
                           <X size={rem(12)} />
                         </IconButton>

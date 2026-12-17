@@ -2461,9 +2461,69 @@ fn show_main_window(window: &tauri::WebviewWindow) {
     let _ = window.set_focus();
 }
 
+// The default macOS File and Window menus both bind Cmd+W to Close Window,
+// which consumes the shortcut before it can reach the active tab.
+#[cfg(target_os = "macos")]
+fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{
+        AboutMetadata, Menu, MenuItem, SubmenuBuilder, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID,
+    };
+    let info = app.package_info();
+    let application = SubmenuBuilder::new(app, &info.name)
+        .about(Some(AboutMetadata {
+            name: Some(info.name.clone()),
+            version: Some(info.version.to_string()),
+            copyright: app.config().bundle.copyright.clone(),
+            ..Default::default()
+        }))
+        .separator()
+        .services()
+        .separator()
+        .hide_others()
+        .separator()
+        .quit()
+        .build()?;
+    let close = MenuItem::with_id(app, "close-tab", "Close Tab", true, Some("Cmd+W"))?;
+    let file = SubmenuBuilder::new(app, "File").item(&close).build()?;
+    let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+    let view = SubmenuBuilder::new(app, "View").fullscreen().build()?;
+    let window = SubmenuBuilder::with_id(app, WINDOW_SUBMENU_ID, "Window")
+        .minimize()
+        .maximize()
+        .build()?;
+    let help = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "Help").build()?;
+    Menu::with_items(app, &[&application, &file, &edit, &view, &window, &help])
+}
+
 pub fn run() {
     setup_path();
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(macos_menu).on_menu_event(|app, event| {
+        if event.id.as_ref() != "close-tab" {
+            return;
+        }
+        if let Some(window) = app
+            .webview_windows()
+            .into_values()
+            .find(|w| w.is_focused().unwrap_or(false))
+        {
+            if window.label() == "main" {
+                let _ = window.emit_to("main", "close-active-tab", ());
+            } else if window.label().starts_with("tab-") {
+                let _ = window.close();
+            }
+        }
+    });
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
