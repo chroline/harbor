@@ -379,27 +379,6 @@ function useScheduleCountdown(startedAt: number | undefined, duration: unknown) 
   return `${minutes}:${seconds} left`;
 }
 
-function TranscriptTurn({
-  id,
-  anchor,
-  live,
-  header,
-  children,
-}: {
-  id: string;
-  anchor: boolean;
-  live: boolean;
-  header: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <VirtualTranscriptTurn id={id} anchor={anchor} live={live} user>
-      <div className="transcript-prompt-header">{header}</div>
-      <div className="transcript-responses">{children}</div>
-    </VirtualTranscriptTurn>
-  );
-}
-
 export function ChatTranscript({
   entries,
   providerId,
@@ -624,6 +603,12 @@ export function ChatTranscript({
     user?: Extract<TimelineEntry, { type: "message" }>["message"];
     rows: ReactNode[];
   }[] = [];
+  // A project can start with a working indicator, tools or a greeting.
+  // Give these the same response column without a sticky prompt.
+  const first = groups[0];
+  if (first?.type !== "message" || first.entry.message.role !== "user") {
+    turns.push({ id: "leading-activity", rows: [] });
+  }
   groups.forEach((group, index) => {
     if (group.type === "message" && group.entry.message.role === "user") {
       turns.push({
@@ -631,8 +616,6 @@ export function ChatTranscript({
         user: group.entry.message,
         rows: [],
       });
-    } else if (!turns.length) {
-      turns.push({ id: "leading-activity", rows: [] });
     }
     turns.at(-1)!.rows.push(rows[index]);
   });
@@ -655,39 +638,28 @@ export function ChatTranscript({
   );
   return (
     <Container {...(inScroller ? {} : { className: "chat-transcript" })}>
-      {turns.map((turn, index) => {
-        const content = (
-          <>
-            {turn.rows}
+      {turns.map((turn, index) => (
+        <VirtualTranscriptTurn
+          key={turn.id}
+          id={turn.id}
+          live={index === turns.length - 1}
+          user={!!turn.user}
+          anchor={
+            !!turn.user &&
+            latestUser?.type === "message" &&
+            latestUser.message.id === turn.user.id &&
+            !historyUsers.current.has(turn.user.id)
+          }
+        >
+          {turn.user && (
+            <div className="transcript-prompt-header">{turn.rows[0]}</div>
+          )}
+          <div className="transcript-responses">
+            {turn.user ? turn.rows.slice(1) : turn.rows}
             {index === turns.length - 1 && trailing}
-          </>
-        );
-        return turn.user ? (
-          <TranscriptTurn
-            key={turn.id}
-            id={turn.id}
-            live={index === turns.length - 1}
-            header={turn.rows[0]}
-            anchor={
-              latestUser?.type === "message" &&
-              latestUser.message.id === turn.user.id &&
-              !historyUsers.current.has(turn.user.id)
-            }
-          >
-            {turn.rows.slice(1)}
-            {index === turns.length - 1 && trailing}
-          </TranscriptTurn>
-        ) : (
-          <VirtualTranscriptTurn
-            key={turn.id}
-            id={turn.id}
-            live={index === turns.length - 1}
-          >
-            {content}
-          </VirtualTranscriptTurn>
-        );
-      })}
-      {!turns.length && trailing}
+          </div>
+        </VirtualTranscriptTurn>
+      ))}
     </Container>
   );
 }
