@@ -363,24 +363,65 @@ export default function App() {
   ];
   const workspaceChats = sidebarSessions.filter((s) => !s.isOrchestrator && !s.parentSessionId);
   const runningAgents = useMemo(() => {
-    const groups = new Map<string, { title: string; target: { session: string; child?: string }; parentId?: string }[]>();
+    type SidebarAgent = {
+      title: string;
+      status: "working" | "needs_input";
+      target: { session: string; child?: string };
+      parentId?: string;
+    };
+    const groups = new Map<string, SidebarAgent[]>();
+    const sessionsById = new Map(data.sessions.map((s) => [s.id, s]));
+    const push = (groupId: string, entry: SidebarAgent) => {
+      const group = groups.get(groupId) ?? [];
+      group.push(entry);
+      groups.set(groupId, group);
+    };
+    const visibleHostId = (startId: string | null | undefined) => {
+      const visited = new Set<string>();
+      let currentId = startId;
+      while (currentId && !visited.has(currentId)) {
+        visited.add(currentId);
+        const current = sessionsById.get(currentId);
+        if (!current || current.archived) return null;
+        if (!current.parentSessionId || current.status === "working") {
+          return current.id;
+        }
+        currentId = current.parentSessionId;
+      }
+      return null;
+    };
+    const workerStatus = (status: string): "working" | "needs_input" | null =>
+      status === "needs_input" || status === "requires_action"
+        ? "needs_input"
+        : traceStatus(status) === "running"
+          ? "working"
+          : null;
     for (const session of data.sessions) {
       if (session.archived) continue;
-      const workers = activeSubagents[session.id]?.filter((w) => traceStatus(w.status) === "running");
+      const workers = activeSubagents[session.id]?.flatMap((worker) => {
+        const status = workerStatus(worker.status);
+        return status ? [{ worker, status }] : [];
+      });
       if (!workers?.length) continue;
+      const hostId = visibleHostId(session.id);
+      if (!hostId) continue;
       const genericTitle = findAdapter(session.providerId)?.behavior.workers.titleFromDescription;
-      groups.set(session.id, workers.map((worker) => ({
-        title: (worker.title === genericTitle && worker.description?.trim()) || worker.title || "Subagent",
-        target: { session: session.id, child: worker.sessionId },
-        parentId: workers.find((w) => sameWorker(worker.parentId, w.sessionId))?.sessionId,
-      })));
+      for (const { worker, status } of workers) {
+        const parentId = workers.find(({ worker: w }) => sameWorker(worker.parentId, w.sessionId))?.worker.sessionId;
+        push(parentId ? session.id : hostId, {
+          title: (worker.title === genericTitle && worker.description?.trim()) || worker.title || "Subagent",
+          status,
+          target: { session: session.id, child: worker.sessionId },
+          parentId,
+        });
+      }
     }
     // Project agents have their own chat, while provider subagents open in a tab.
     for (const session of data.sessions) {
       if (!session.parentSessionId || session.archived || session.status !== "working") continue;
-      const group = groups.get(session.parentSessionId) ?? [];
-      group.push({ title: session.title, target: { session: session.id } });
-      groups.set(session.parentSessionId, group);
+      const hostId = visibleHostId(session.parentSessionId);
+      if (!hostId) continue;
+      push(hostId, { title: session.title, status: "working", target: { session: session.id } });
     }
     return groups;
   }, [activeSubagents, data.sessions]);
@@ -801,29 +842,41 @@ export default function App() {
     (s) => !s.workspaceId || !workspaceIds.has(s.workspaceId),
   );
   const selectedChild = typeof view === "object" ? view.child : undefined;
-  const selectedAgent = active && runningAgents.get(active.id)?.find((agent) =>
-    selectedChild && agent.target.child === selectedChild
-  );
+  const selectedAgent =
+    active && selectedChild
+      ? [...runningAgents.values()]
+          .flat()
+          .find(
+            (agent) =>
+              agent.target.session === active.id &&
+              agent.target.child === selectedChild,
+          )
+      : undefined;
   const agentRows = (sessionId: string, label: string, depth: number, parentId?: string): React.ReactNode => {
     const agents = runningAgents.get(sessionId)?.filter((agent) => agent.parentId === parentId);
     if (!agents?.length) return null;
     return (
       <SidebarMenuSub className={sidebarChildrenClassName} aria-label={`Agents in ${label}`}>
-        {agents.map(({ title, target }) => (
-          <SidebarMenuSubItem key={viewKey(target)}>
-            <SidebarMenuSubButton
-              asChild
-              style={{ "--agent-indent": rem(8 + 24 * depth) } as CSSProperties}
-              className="sidebar-subagent"
-              isActive={active?.id === target.session && selectedAgent?.target.child === target.child}
-              loading="Working"
-              title={title}
-            >
-              <button onClick={() => go(target)}>{title}</button>
-            </SidebarMenuSubButton>
-            {agentRows(target.session, title, depth + 1, target.child)}
-          </SidebarMenuSubItem>
-        ))}
+        {agents.map(({ title, status, target }) => {
+          const mark = summarizeSessionMarks([status]);
+          return (
+            <SidebarMenuSubItem key={viewKey(target)}>
+              <SidebarMenuSubButton
+                asChild
+                style={{ "--agent-indent": rem(8 + 24 * depth) } as CSSProperties}
+                className="sidebar-subagent"
+                isActive={active?.id === target.session && selectedAgent?.target.child === target.child}
+                loading={mark.loading}
+                attention={mark.attention}
+                attentionTone={mark.attentionTone}
+                title={title}
+              >
+                <button onClick={() => go(target)}>{title}</button>
+              </SidebarMenuSubButton>
+              {agentRows(target.session, title, depth + 1, target.child)}
+            </SidebarMenuSubItem>
+          );
+        })}
       </SidebarMenuSub>
     );
   };
@@ -1030,7 +1083,7 @@ export default function App() {
                   const workspaceMark = summarizeSessionMarks(
                     open ? [] : marked.flatMap((s) => [
                       s.status,
-                      ...(runningAgents.get(s.id) ?? []).map(() => "working"),
+                      ...(runningAgents.get(s.id) ?? []).map((agent) => agent.status),
                     ]),
                     open
                       ? 0

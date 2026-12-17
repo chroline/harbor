@@ -1362,6 +1362,49 @@ it("nests running subagents under pinned and workspace chats until each one fini
   expect(screen.getByTestId("selected-worker").textContent).toBe("two");
 });
 
+it("keeps waiting subagents visible in the sidebar and summarizes them on a collapsed workspace", () => {
+  mocks.initialSessions = [session];
+  const needsInput = { sessionId: "ask", parentId: "root", title: "Approve edit", status: "needs_input", description: null };
+  const requiresAction = { sessionId: "act", parentId: "ask", title: "Confirm command", status: "requires_action", description: null };
+  mocks.activeSubagents = { [session.id]: [needsInput, requiresAction] };
+  render(<App />);
+  const workspaces = within(screen.getByRole("region", { name: "Workspaces" }));
+  const children = within(workspaces.getByRole("list", { name: `Agents in ${session.title}` }));
+  const askButton = children.getByRole("button", { name: "Approve edit, Needs you" });
+  expect(askButton.getAttribute("aria-busy")).toBeNull();
+  expect(askButton.querySelector('[data-state="attention"]')).toBeTruthy();
+  const nested = within(children.getByRole("list", { name: "Agents in Approve edit" }));
+  expect(nested.getByRole("button", { name: "Confirm command, Needs you" }).querySelector('[data-state="attention"]')).toBeTruthy();
+  fireEvent.click(workspaces.getByRole("button", { name: "No workspace" }));
+  const collapsed = workspaces.getByRole("button", { name: "No workspace, 2 need attention" });
+  expect(collapsed.querySelector('[data-state="attention"]')).toBeTruthy();
+});
+
+it("promotes running descendants when a parent project agent stops working", () => {
+  const root = { ...session, id: "project-chat", title: "Project orchestrator", isOrchestrator: true, projectId: "repo", workspaceId: "workspace" };
+  const finishedParent = { ...session, id: "worker-parent", title: "Parent worker", parentSessionId: root.id, isOrchestrator: false, projectId: "repo", workspaceId: "workspace", status: "completed" };
+  const nestedProject = { ...session, id: "worker-child", title: "Nested project agent", parentSessionId: finishedParent.id, isOrchestrator: false, projectId: "repo", workspaceId: "workspace", status: "working" };
+  mocks.initialSessions = [root, finishedParent, nestedProject];
+  mocks.projectActiveId = root.id;
+  mocks.activeSubagents = {
+    [finishedParent.id]: [
+      { sessionId: "sub-1", parentId: "root", title: "Run tests", status: "working", description: null },
+      { sessionId: "sub-2", parentId: "sub-1", title: "Lint check", status: "running", description: null },
+    ],
+  };
+  render(<App />);
+  const projects = within(screen.getByRole("region", { name: "Projects" }));
+  expect(projects.queryByRole("button", { name: /Parent worker/ })).toBeNull();
+  const agents = within(projects.getByRole("list", { name: "Agents in Harbor" }));
+  expect(agents.getByRole("button", { name: "Nested project agent, Working" })).toBeTruthy();
+  const subButton = agents.getByRole("button", { name: "Run tests, Working" });
+  const nestedList = within(agents.getByRole("list", { name: "Agents in Run tests" }));
+  expect(nestedList.getByRole("button", { name: "Lint check, Working" })).toBeTruthy();
+  fireEvent.click(subButton);
+  expect(screen.getByTestId("selected-worker").textContent).toBe("sub-1");
+  expect(agents.getByRole("button", { name: "Run tests, Working" }).getAttribute("aria-current")).toBe("page");
+});
+
 it("opens a running project agent in its own chat and the project in its parent chat", async () => {
   const root={...session,id:"project-chat",title:"Project orchestrator",isOrchestrator:true,projectId:"repo",workspaceId:"workspace"};
   const child={...session,id:"worker-a",title:"Billing implementation",parentSessionId:root.id,isOrchestrator:false,projectId:"repo",workspaceId:"workspace",status:"working"};
