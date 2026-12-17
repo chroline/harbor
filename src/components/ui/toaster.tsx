@@ -23,6 +23,15 @@ import { AlertTriangle, Bell, CheckCircle, CircleAlert, Info, X } from "@/lib/ic
   ),
   getSnapshot = () => toasts,
   getServerSnapshot = () => serverToasts;
+const fallbackTitles = {
+  default: "Notification",
+  info: "Info",
+  success: "Success",
+  warning: "Warning",
+  error: "Error",
+  loading: "Loading",
+};
+
 function upsertToast(e, t, n = {}, r = !1) {
   isMessage(t) &&
     ((n = {
@@ -30,6 +39,9 @@ function upsertToast(e, t, n = {}, r = !1) {
       ...n,
     }),
     (t = t.title));
+  if (t == null || typeof t === "boolean" || (typeof t === "string" && !t.trim())) {
+    t = fallbackTitles[e];
+  }
   let { id: a, ...o } = n,
     l =
       a === void 0
@@ -99,7 +111,7 @@ var isMessage = (e) =>
     !!e &&
     !(0, React.isValidElement)(e) &&
     !Array.isArray(e) &&
-    `title` in e,
+    (`title` in e || `description` in e),
   asMessage = (e) =>
     isMessage(e)
       ? e
@@ -177,11 +189,8 @@ function ToastCard({
   onHeight: l,
 }) {
   const id = toastKey(e);
-  const titleOnly = hasContent(e.title) && !hasContent(e.description);
-  const titleRef = React.useRef<HTMLDivElement>(null);
   const copyRef = React.useRef<HTMLDivElement>(null);
   const copyPosition = React.useRef<React.CSSProperties | null>(null);
-  const [compactTitle, setCompactTitle] = React.useState(false);
   let [u, d] = (0, React.useState)(!1),
     [f, p] = (0, React.useState)(!1),
     [m, g] = (0, React.useState)(null),
@@ -223,17 +232,8 @@ function ToastCard({
     (0, React.useLayoutEffect)(() => {
       const content = _.current;
       if (!content) return;
-      const title = titleRef.current;
       const copy = copyRef.current;
       const measure = () => {
-        const titleHeight = title?.offsetHeight ?? 0;
-        const lineHeight = title && titleOnly
-          ? parseFloat(getComputedStyle(title).lineHeight)
-          : 0;
-        setCompactTitle(titleHeight > 0 && titleHeight < lineHeight * 1.5);
-        if (title && !titleOnly) {
-          content.style.setProperty("--ui-tsc-title-height", `${titleHeight}px`);
-        }
         const text = copy?.parentElement;
         if (copy && text) {
           // Keep the outgoing copy in the same place when the text layout changes.
@@ -248,10 +248,9 @@ function ToastCard({
       measure();
       const observer = new ResizeObserver(measure);
       observer.observe(content, { box: "border-box" });
-      if (title) observer.observe(title);
       if (copy) observer.observe(copy);
       return () => observer.disconnect();
-    }, [id, e.version, l, titleOnly]),
+    }, [id, e.version, l]),
     (0, React.useEffect)(() => () => window.clearTimeout(T.current), []));
   let M = validDuration(e.duration) ?? validDuration(o) ?? 4e3,
     N = e.type !== `loading` && Number.isFinite(M),
@@ -360,7 +359,6 @@ function ToastCard({
     className: `ui-tsc__toast`,
     "data-toast-id": id,
     "data-type": e.type,
-    "data-compact-title": (titleOnly && compactTitle) || void 0,
     "data-behind": t.behind || void 0,
     "data-removing": k || void 0,
     "data-swiping": f || void 0,
@@ -439,7 +437,6 @@ function ToastCard({
                         hasContent(e.title) &&
                           (0, jsxRuntime.jsx)(`div`, {
                             className: `ui-tsc__title`,
-                            ref: titleRef,
                             dir: `auto`,
                             children: e.title,
                           }),
@@ -786,7 +783,7 @@ function ToasterComponent({
 }
 export type ToastId = string | number;
 export type ToastMessage =
-  React.ReactNode | { title: React.ReactNode; description?: React.ReactNode };
+  React.ReactNode | { title?: React.ReactNode; description?: React.ReactNode };
 export type ToastOptions = {
   id?: ToastId;
   description?: React.ReactNode;
@@ -822,7 +819,7 @@ export type ToasterProps = {
   label?: string;
   className?: string;
 };
-type ToastFunction = (title: ToastMessage, options?: ToastOptions) => ToastId;
+type ToastFunction = (title?: ToastMessage, options?: ToastOptions) => ToastId;
 export type ToastApi = ToastFunction & {
   success: ToastFunction;
   error: ToastFunction;

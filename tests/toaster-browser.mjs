@@ -61,14 +61,18 @@ await main(async () => {
   const {toast}=await import('/src/components/ui/toaster.tsx');
   toast.promise(new Promise(resolve => {window.__resolveToast=resolve;}), {
     loading:"Exporting report",success:"Report exported",error:"Export failed"
-  }, {id:"qa-export",duration:Infinity});
+  }, {id:"qa-export",duration:60000});
 });
 await page.waitForSelector('.ui-tsc__toast[data-type="loading"]');
 await main(() => window.__resolveToast());
 await page.waitForSelector('.ui-tsc__toast[data-toast-id="qa-export"][data-type="success"]');
 await main(async () => {
   const {toast}=await import('/src/components/ui/toaster.tsx');
-  toast.warning("Agent needs your input",{description:"Review the implementation plan",duration:Infinity});
+  toast.warning("Agent needs your input", {
+    description: "Review the implementation plan before the agent continues.",
+    action: { label: "Review", onClick: () => {} },
+    duration: 60000,
+  });
   toast.error("Could not sync the workspace because the connection to the agent was interrupted during the update",{duration:Infinity});
 });
 await page.waitForFunction(() => document.querySelectorAll('.ui-tsc__toast:not([data-removing])').length === 3);
@@ -81,10 +85,22 @@ const titleAlignment = await page.evaluate(() => {
   const measure = (type) => {
     const toast = document.querySelector(`.ui-tsc__toast[data-type="${type}"]`);
     const icon = toast.querySelector(".ui-tsc__icon").getBoundingClientRect();
+    const card = toast.querySelector(".ui-tsc__card").getBoundingClientRect();
+    const timer = toast.querySelector(".ui-tsc__timer")?.getBoundingClientRect();
+    const body = toast.querySelector(".ui-tsc__desc")?.getBoundingClientRect();
     const title = toast.querySelector(".ui-tsc__title");
     const rect = title.getBoundingClientRect();
+    const controls = toast.querySelectorAll(".ui-tsc__action, .ui-tsc__close");
     return {
+      controlOffsets: Array.from(controls, (control) => {
+        const box = control.getBoundingClientRect();
+        return (box.top + box.bottom - icon.top - icon.bottom) / 2;
+      }),
       topOffset: rect.top - icon.top,
+      titleGap: rect.top - card.top,
+      bottomGap: (timer?.top ?? card.bottom) - (body ?? rect).bottom,
+      topGap: icon.top - card.top,
+      timerGap: timer ? timer.top - icon.bottom : null,
       centerOffset: (rect.top + rect.bottom - icon.top - icon.bottom) / 2,
       height: rect.height,
       lineHeight: parseFloat(getComputedStyle(title).lineHeight),
@@ -94,8 +110,21 @@ const titleAlignment = await page.evaluate(() => {
 });
 assert.ok(titleAlignment.wrapped.height > 2 * titleAlignment.wrapped.lineHeight);
 assert.ok(Math.abs(titleAlignment.wrapped.topOffset) < 0.5);
-assert.ok(Math.abs(titleAlignment.withBody.topOffset) < 0.5);
+assert.equal(titleAlignment.withBody.controlOffsets.length, 2);
+assert.ok(titleAlignment.withBody.controlOffsets.every(offset => Math.abs(offset) < 0.5));
+const rem = await page.evaluate(() =>
+  parseFloat(getComputedStyle(document.documentElement).fontSize)
+);
+for (const { titleGap, bottomGap } of Object.values(titleAlignment)) {
+  assert.ok(titleGap >= 0.875 * rem - 0.5);
+  assert.ok(Math.abs(titleGap - bottomGap) < 0.5);
+}
+for (const { titleGap } of [titleAlignment.withBody, titleAlignment.wrapped]) {
+  assert.ok(Math.abs(titleGap - 0.875 * rem) < 0.5);
+}
 assert.ok(Math.abs(titleAlignment.single.centerOffset) < 0.5);
+assert.ok(titleAlignment.single.topGap > 0);
+assert.ok(Math.abs(titleAlignment.single.topGap - titleAlignment.single.timerGap) < 0.5);
 const readSurfaces = () => page.evaluate(() => {
   const surface = (selector) => {
     const style = getComputedStyle(document.querySelector(selector));
