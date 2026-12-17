@@ -46,10 +46,14 @@ export function travel(
 export function pruneHistory(
   history: NavigationHistory,
   sessionIds: ReadonlySet<string>,
+  normalize: (view: View) => View = (view) => view,
 ): NavigationHistory {
   const entries: View[] = [];
   let index = 0;
-  history.entries.forEach((entry, oldIndex) => {
+  let changed = false;
+  history.entries.forEach((raw, oldIndex) => {
+    const entry = normalize(raw);
+    if (viewKey(entry) !== viewKey(raw)) changed = true;
     if (typeof entry !== "string" && !sessionIds.has(entry.session)) return;
     if (
       !entries.length ||
@@ -59,7 +63,11 @@ export function pruneHistory(
     if (oldIndex <= history.index) index = entries.length - 1;
   });
   if (!entries.length) return initialHistory;
-  if (entries.length === history.entries.length && index === history.index)
+  if (
+    !changed &&
+    entries.length === history.entries.length &&
+    index === history.index
+  )
     return history;
   return { entries, index };
 }

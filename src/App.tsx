@@ -203,12 +203,20 @@ export default function App() {
   } = useStore();
   const [history, setHistory] = useState(restoreHistory);
   const [warmChatSwitch, setWarmChatSwitch] = useState(false);
-  const entry = history.entries[history.index];
   // Older builds saved project agents as tabs of the project lead.
-  const view: View = typeof entry === "object" && entry.child && projectsEnabled &&
-    data.sessions.some((s) => s.id === entry.child && s.parentSessionId === entry.session && !s.archived)
-      ? { session: entry.child }
-      : entry;
+  const normalizeView = (target: View): View =>
+    typeof target === "object" &&
+    target.child &&
+    projectsEnabled &&
+    data.sessions.some(
+      (s) =>
+        s.id === target.child &&
+        s.parentSessionId === target.session &&
+        !s.archived,
+    )
+      ? { session: target.child }
+      : target;
+  const view = normalizeView(history.entries[history.index]);
   const {
     sidebar,
     setSidebar,
@@ -428,11 +436,12 @@ export default function App() {
     });
   };
   const go = (next: View) => {
+    const target = normalizeView(next);
     navigationGeneration.current++;
-    changePage(next, () => {
-      if (typeof next === "object")
+    changePage(target, () => {
+      if (typeof target === "object")
         setChatSelectionVersion((version) => version + 1);
-      setHistory((current) => visit(current, next));
+      setHistory((current) => visit(current, target));
     });
     setSearch(false);
     setContextOpen(false);
@@ -597,13 +606,13 @@ export default function App() {
       .finally(settle);
   };
   const goBack = () => {
-    changePage(history.entries[history.index - 1] ?? view, () =>
+    changePage(normalizeView(history.entries[history.index - 1] ?? view), () =>
       setHistory((current) => travel(current, -1)),
     );
     setSearch(false);
   };
   const goForward = () => {
-    changePage(history.entries[history.index + 1] ?? view, () =>
+    changePage(normalizeView(history.entries[history.index + 1] ?? view), () =>
       setHistory((current) => travel(current, 1)),
     );
     setSearch(false);
@@ -618,6 +627,7 @@ export default function App() {
             .filter((s) => !s.archived && (projectsEnabled || !isProjectSession(s)))
             .map((s) => s.id),
         ),
+        normalizeView,
       ),
     );
   }, [ready, data.sessions]);

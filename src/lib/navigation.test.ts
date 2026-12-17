@@ -113,3 +113,18 @@ it("persists worker navigation and distinguishes it from its project orchestrato
   expect(worker.index).toBe(first.index + 1);
   expect(travel(worker, -1).entries[first.index]).toEqual({ session: "project-root" });
 });
+
+it("rewrites normalized entries in history and deduplicates them", () => {
+  const restored = visit(initialHistory, { session: "lead", child: "agent" });
+  const normalize = (view: (typeof restored.entries)[number]) =>
+    typeof view === "object" && view.session === "lead" && view.child === "agent"
+      ? { session: "agent" }
+      : view;
+  const rewritten = pruneHistory(restored, new Set(["agent"]), normalize);
+  expect(rewritten).toEqual({
+    entries: ["home", { session: "agent" }],
+    index: 1,
+  });
+  expect(visit(rewritten, { session: "agent" })).toBe(rewritten);
+  expect(pruneHistory(rewritten, new Set(["agent"]), normalize)).toBe(rewritten);
+});
