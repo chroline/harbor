@@ -768,9 +768,11 @@ a {
   overflow: auto;
   min-height: 0;
   border-radius: 0;
-  view-transition-name: harbor-page;
   /* Clear the floating title row, which starts at the sidebar card inset. */
   padding-top: calc(var(--shell-card-inset) + 2.75rem);
+}
+:root[data-page-transition] .main-content {
+  view-transition-name: harbor-page;
 }
 .app-shell:has(.topbar-task-tabs) .main-content {
   /* The 2rem tab row with the same inset above and below it, so the tabs sit
@@ -3268,6 +3270,11 @@ html.standalone {
   .app-shell {
     background-color: var(--chrome-solid);
   }
+  .home-composer-heading .workspace-picker-trigger,
+  .home-composer-heading .worktree-picker-trigger {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 @media (max-width: 68.75rem) {
   .page-width {
@@ -5028,8 +5035,10 @@ html.transitioning *::after {
 .skyline-scene {
   --skyline-opacity: 0.7;
   position: relative;
-  isolation: isolate;
   color: var(--foreground);
+}
+.skyline-scene[data-skyline-background="true"] {
+  isolation: isolate;
 }
 .skyline-scene.light {
   --skyline-opacity: 0.4;
@@ -5131,16 +5140,28 @@ html:not(.desktop) body {
 .home-composer-heading .workspace-picker-trigger,
 .home-composer-heading .worktree-picker-trigger {
   background: color-mix(in oklab, var(--surface-2) 25%, transparent);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
 }
 .home-message-card {
   min-width: 0;
 }
+html.desktop .home-page.light {
+  --shell-card: color-mix(in srgb, var(--cursor-bg-chrome) 60%, transparent);
+}
 .home-page.light .workspace-picker-trigger,
 .home-page.light .worktree-picker-trigger {
-  background: rgb(255 255 255 / 0.5);
+  background: rgb(255 255 255 / 0.35);
   color: var(--color-neutral-700);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html.desktop .home-page.light {
+    --shell-card: var(--frame-solid);
+  }
+  .home-page.light .workspace-picker-trigger,
+  .home-page.light .worktree-picker-trigger {
+    background: var(--frame-solid);
+  }
 }
 .home-content.chat-composer-wrap {
   padding: 0 2.125rem;
@@ -5711,6 +5732,7 @@ html:not(.desktop) body {
   -webkit-backdrop-filter: var(--shell-card-backdrop-filter);
   backdrop-filter: var(--shell-card-backdrop-filter);
   box-shadow: var(--shell-card-shadow);
+  opacity: var(--home-sheet-opacity, 1);
 }
 .home-card-header {
   display: flex;

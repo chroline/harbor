@@ -11,6 +11,8 @@ export function transitionPage(update: () => void, { snapshot = true } = {}) {
     !document.startViewTransition ||
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
   ) {
+    running = undefined;
+    document.documentElement.removeAttribute("data-page-transition");
     directNavigations++;
     update();
     return;
@@ -22,15 +24,27 @@ export function transitionPage(update: () => void, { snapshot = true } = {}) {
     "--page-frame-radius",
     frame ? getComputedStyle(frame).borderRadius : "0px",
   );
+  // Only name the content frame during a transition: a persistent
+  // view-transition-name establishes a backdrop root that blocks backdrop-filter.
+  document.documentElement.setAttribute("data-page-transition", "");
   const before = directNavigations;
-  const transition = document.startViewTransition(() => {
-    // A skipped transition can still invoke its update callback later.
-    if (before === directNavigations) flushSync(update);
-  });
+  let transition: ViewTransition;
+  try {
+    transition = document.startViewTransition(() => {
+      // A skipped transition can still invoke its update callback later.
+      if (before === directNavigations) flushSync(update);
+    });
+  } catch (error) {
+    document.documentElement.removeAttribute("data-page-transition");
+    throw error;
+  }
   running = transition;
   // A superseded transition can reject `ready`; navigation must still complete.
   void transition.ready.catch(() => {});
   void transition.finished.finally(() => {
-    if (running === transition) running = undefined;
+    if (running === transition) {
+      running = undefined;
+      document.documentElement.removeAttribute("data-page-transition");
+    }
   });
 }

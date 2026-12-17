@@ -10,6 +10,7 @@ import {
   useMotionValue,
   useReducedMotion,
   useTransform,
+  type MotionStyle,
 } from "framer-motion";
 
 // While the composer is in use, the cards sit this far beneath it.
@@ -191,7 +192,15 @@ export function HomePager({ children, sheet }: { children: ReactNode; sheet: Rea
         <motion.div
           ref={sheetRef}
           className="home-pager-sheet"
-          style={{ y: sheetY, opacity: sheetOpacity, scale: sheetScale }}
+          // Keep opacity off the sheet wrapper so it does not form a backdrop
+          // root that blocks backdrop-filter on each card while composing.
+          style={
+            {
+              y: sheetY,
+              scale: sheetScale,
+              "--home-sheet-opacity": sheetOpacity,
+            } as MotionStyle
+          }
           onFocusCapture={() => setRevealed(true)}
         >
           {sheet}
