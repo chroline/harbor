@@ -655,7 +655,7 @@ export function Settings() {
       <div className="settings-footnote">
         <PlugZap size={rem(14)} />
         <span>
-          Harbor 0.3.0
+          Harbor 0.4.0
           <span className="separator-dot">·</span> ACP v1
         </span>
         {!desktop && <span className="settings-preview-pill">Browser preview</span>}
