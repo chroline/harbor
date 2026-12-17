@@ -126,7 +126,6 @@ import {
   str,
   array,
   sameWorker,
-  sessionActivityStatus,
   type Interaction,
   type TimelineEntry,
   type Tool,
@@ -181,9 +180,9 @@ export function Chat({
   initialDraft,
   processRequest,
   onProcessOpened,
-  projectChild,
-  projectSelectionVersion = 0,
-  onProjectConversationChange,
+  selectedWorker,
+  chatSelectionVersion = 0,
+  onConversationChange,
   starting,
   warmChatSwitch = false,
 }: {
@@ -191,9 +190,9 @@ export function Chat({
   /** The first prompt of a task whose worktree or agent is still starting. */
   starting?: { text: string; worktree: boolean };
   warmChatSwitch?: boolean;
-  projectChild?: string | null;
-  projectSelectionVersion?: number;
-  onProjectConversationChange?: (child: string | null) => void;
+  selectedWorker?: string | null;
+  chatSelectionVersion?: number;
+  onConversationChange?: (child: string | null) => void;
   tabsTarget?: HTMLDivElement | null;
   /** Top-bar strip aligned with this chat's sidebar. Section tabs render here. */
   sidebarTabsTarget?: HTMLDivElement | null;
@@ -207,7 +206,6 @@ export function Chat({
     data,
     transcripts,
     loadedTranscripts,
-    activeSubagentSessions,
     loadTranscript,
     setActiveSession,
     setError,
@@ -216,7 +214,7 @@ export function Chat({
     rememberPullRequest = () => {},
   } = useStore();
   const [initialTab] = useState(
-    () => standaloneTab ?? (session.isOrchestrator && projectChild !== undefined ? projectChild ? `worker:${projectChild}` : "parent" : readTaskTabSelection(session.id)),
+    () => standaloneTab ?? (selectedWorker !== undefined ? selectedWorker ? `worker:${selectedWorker}` : "parent" : readTaskTabSelection(session.id)),
   );
   const terminals = useTerminalTabs(
     session.id,
@@ -573,17 +571,22 @@ export function Chat({
     setChildOpeningState({});
     setChildSendingState({});
   }, [session.id]);
+  // Preserve the saved tab on first open. A later sidebar selection, including
+  // returning from a worker to the parent, takes precedence.
+  const previousSelection = useRef({ selectedWorker, chatSelectionVersion });
   useEffect(() => {
-    // After the session reset above, so a project worker survives that reset.
-    if (!session.isOrchestrator || standaloneTab || projectChild === undefined) return;
-    if (projectChild) {
-      setWorkerTabs((tabs) => (tabs.includes(projectChild) ? tabs : [...tabs, projectChild]));
-      setChild(projectChild);
+    if (standaloneTab) return;
+    const previous = previousSelection.current;
+    previousSelection.current = { selectedWorker, chatSelectionVersion };
+    if (previous.selectedWorker === selectedWorker && previous.chatSelectionVersion === chatSelectionVersion) return;
+    if (selectedWorker) {
+      setWorkerTabs((tabs) => (tabs.includes(selectedWorker) ? tabs : [...tabs, selectedWorker]));
+      setChild(selectedWorker);
     } else setChild(null);
     terminals.setActive(null);
     setActiveProcess(null);
     setNativeTerminal(false);
-  }, [session.id, projectChild, projectSelectionVersion, standaloneTab]);
+  }, [session.id, selectedWorker, chatSelectionVersion, standaloneTab]);
   const loadPullRequest = () =>
     call<PullRequestSnapshot>("pull_request_for_session", { sessionId: session.id }).then(
       rememberPullRequest,
@@ -977,7 +980,7 @@ export function Chat({
     if (child && !known(child)) {
       setChild(null);
       setWorkerTabs((tabs) => tabs.filter((id) => id !== child));
-      if (session.isOrchestrator) onProjectConversationChange?.(null);
+      if (selectedWorker) onConversationChange?.(null);
       return;
     }
     setWorkerTabs((tabs) => {
@@ -1034,8 +1037,7 @@ export function Chat({
       shellId: "",
     }];
   });
-  const parentWorking =
-    sessionActivityStatus(session.status, activeSubagentSessions?.has(session.id)) === "working";
+  const parentWorking = session.status === "working";
   const tabItems = orderTaskTabs(
     [
       { id: "parent", title: session.title, status: parentWorking ? "working" : "", shellId: "" },
@@ -1302,7 +1304,7 @@ export function Chat({
     if (child !== id) return;
     const showingWorker = !activeProcess && !terminals.active && !nativeTerminal;
     setChild(null);
-    if (showingWorker && session.isOrchestrator) onProjectConversationChange?.(null);
+    if (showingWorker && selectedWorker) onConversationChange?.(null);
   };
   const selectTab = (value: string) => {
     if (taskTabs.detached.includes(value)) {
@@ -1324,8 +1326,9 @@ export function Chat({
     } else {
       terminals.setActive(null);
       setNativeTerminal(false);
-      setChild(value === "parent" ? null : value.slice("worker:".length));
-      if (session.isOrchestrator && value === "parent") onProjectConversationChange?.(null);
+      const nextChild = value === "parent" ? null : value.slice("worker:".length);
+      setChild(nextChild);
+      if (nextChild !== child) onConversationChange?.(nextChild);
       if (session.mode === "terminal" || nativeTerminal) void reconnect();
     }
   };
@@ -1336,6 +1339,7 @@ export function Chat({
     setActiveProcess(null);
     setNativeTerminal(false);
     setChild(id);
+    if (child !== id) onConversationChange?.(id);
     if (leavingTerminal) void reconnect();
   };
   const agents: SubagentRecord[] = [

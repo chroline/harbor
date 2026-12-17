@@ -152,7 +152,7 @@ impl AppState {
                 }
             }
         }
-        let mut valid_subagent_update = false;
+        let mut subagent = None;
         if payload["update"]["sessionUpdate"] == "subagent_update" {
             let u = &payload["update"];
             if let (Some(child), Some(parent)) =
@@ -171,7 +171,6 @@ impl AppState {
                             capabilities: json!({}),
                         });
                 if record.parent_id == parent && child != parent {
-                    valid_subagent_update = true;
                     // A legacy receipt can omit the title even though OpenCode has
                     // already saved it on the child session.
                     let recovered_title = if u["title"].is_null()
@@ -196,6 +195,7 @@ impl AppState {
                         record.capabilities = caps.clone()
                     }
                     let _ = self.db.put("subagent", &key, &record);
+                    subagent = Some(record);
                     if let Some(title) = recovered_title {
                         payload["update"]["title"] = Value::String(title);
                     }
@@ -204,10 +204,15 @@ impl AppState {
         }
         match self.db.event(id, kind, payload) {
             Ok(event) => {
-                if valid_subagent_update || matches!(kind, "child_status" | "child_disconnected" | "disconnected") {
+                if kind == "child_status" && event.payload["state"] == "working" {
+                    if let Some(child) = event.payload["childId"].as_str() {
+                        subagent = self.db.get("subagent", &worker_key(id, child)).ok();
+                    }
+                }
+                if subagent.is_some() || matches!(kind, "child_status" | "child_disconnected" | "disconnected") {
                     let mut activity = self.subagent_activity.lock().unwrap();
-                    if let Some(active) = activity.observe(id, kind, &event.payload) {
-                        let _ = self.app.emit("subagent-activity-changed", json!({"sessionId":id,"active":active}));
+                    if let Some(workers) = activity.observe(id, kind, &event.payload, subagent.as_ref()) {
+                        let _ = self.app.emit("subagent-activity-changed", json!({"sessionId":id,"workers":workers}));
                     }
                 }
                 let _ = self.app.emit("session-event", event);
@@ -391,7 +396,7 @@ async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Bootstrap, 
     let state = state.inner().clone();
     tokio::task::spawn_blocking(move || {
         let providers = state.db.list::<ProviderDefinition>("provider")?;
-        let active_subagent_sessions = state.subagent_activity.lock().unwrap().active_sessions();
+        let active_subagents = state.subagent_activity.lock().unwrap().sessions.clone();
         Ok(Bootstrap {
             projects: state.db.list("project")?,
             workspaces: state
@@ -402,7 +407,7 @@ async fn bootstrap(state: tauri::State<'_, Arc<AppState>>) -> Result<Bootstrap, 
                 .collect(),
             installed_provider_ids: Some(installed_provider_ids(&providers)),
             providers,
-            active_subagent_sessions: Some(active_subagent_sessions),
+            active_subagents: Some(active_subagents),
             sessions: state
                 .db
                 .list::<SessionRecord>("session")?
