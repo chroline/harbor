@@ -56,7 +56,6 @@ it("unmounts offscreen content, retains measured space and IDs, and protects foc
   const { container, unmount } = render(
     <ChatScroller
       ready
-      lastSequence={1}
       heightCache={heightCache}
       onScrollPosition={() => {}}
       minimapItems={[]}
@@ -104,7 +103,6 @@ it("unmounts offscreen content, retains measured space and IDs, and protects foc
   const restored = render(
     <ChatScroller
       ready
-      lastSequence={1}
       heightCache={heightCache}
       onScrollPosition={() => {}}
       minimapItems={[]}
@@ -137,10 +135,11 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
     frames.delete(id);
   });
 
-  const chat = (lastSequence: number) => (
+  const saved = { text: "Saved reply" };
+  const chat = (latestOutput: object) => (
     <ChatScroller
       ready
-      lastSequence={lastSequence}
+      latestOutput={latestOutput}
       onScrollPosition={() => {}}
       minimapItems={[]}
     >
@@ -152,7 +151,7 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
       </VirtualTranscriptTurn>
     </ChatScroller>
   );
-  const { container, rerender } = render(chat(1));
+  const { container, rerender } = render(chat(saved));
 
   const viewport = container.querySelector<HTMLElement>(
     '[data-slot="message-scroller-viewport"]',
@@ -169,13 +168,15 @@ it("glides new output and stops when user input or a scroll reset interrupts it"
   viewport.setAttribute("data-autoscrolling", "");
   viewport.removeAttribute("data-pending-scroll");
 
+  // An unrelated update leaves this conversation’s last message intact.
+  rerender(chat(saved));
   viewport.scrollTo({ top: 400, behavior: "auto" });
   expect(Element.prototype.scrollTo).toHaveBeenLastCalledWith({
     top: 400,
     behavior: "auto",
   });
 
-  rerender(chat(2));
+  rerender(chat({ text: "New reply" }));
   viewport.setAttribute("data-autoscrolling", "");
   viewport.scrollTo({ top: 400, behavior: "auto" });
   // Glide waits for rAF rather than snapping immediately to 400.

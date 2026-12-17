@@ -1007,6 +1007,11 @@ export function Chat({
         : entries,
     [entries, startingPrompt?.text, session.createdAt],
   );
+  // A parent and its workers share a sequence counter. Only a change to
+  // the visible conversation should end the saved transcript's initial hold.
+  const latest = shownEntries.at(-1);
+  const latestOutput = latest?.type === "message" ? latest.message
+    : latest?.type === "tool" ? latest.tool : latest?.worker;
   const startingLabel = startingPrompt
     ? startingPrompt.worktree && !session.worktreeId
       ? "Creating worktree…"
@@ -1738,7 +1743,7 @@ export function Chat({
                 <ChatScroller
                   key={`${session.id}:${activeTab}`}
                   ready
-                  lastSequence={transcript.lastSequence}
+                  latestOutput={latestOutput}
                   heightCache={
                     (conversationHeights.current[
                       `${session.id}:${child ?? "root"}`

@@ -217,13 +217,13 @@ export function VirtualTranscriptTurn({
 
 function ScrollContent({
   children,
-  lastSequence,
+  latestOutput,
   onScrollPosition,
   requestId,
   minimapItems,
 }: {
   children: ReactNode;
-  lastSequence: number;
+  latestOutput?: object;
   onScrollPosition: (top: number) => void;
   requestId?: string;
   minimapItems: readonly ChatMinimapItem[];
@@ -320,7 +320,7 @@ function ScrollContent({
   }, [minimapItems]);
   const onPosition = useRef(onScrollPosition);
   onPosition.current = onScrollPosition;
-  const initialSequence = useRef(lastSequence);
+  const initialOutput = useRef(latestOutput);
   const openingObserver = useRef<ResizeObserver | null>(null);
   const finishOpening = useCallback(() => {
     openingObserver.current?.disconnect();
@@ -335,7 +335,7 @@ function ScrollContent({
   useLayoutEffect(() => {
     const element = viewport.current;
     const content = element?.firstElementChild;
-    if (!element || !content || lastSequence !== initialSequence.current) return;
+    if (!element || !content || latestOutput !== initialOutput.current) return;
 
     // Measure the opening screen before paint instead of waiting for the
     // intersection observers to replace visible placeholders.
@@ -350,13 +350,13 @@ function ScrollContent({
     }
 
     // Saved content can keep resizing (e.g. images). Only start following
-    // with a glide once a new event arrives or the reader takes control.
+    // with a glide once this chat changes or the reader takes control.
     const observer = new ResizeObserver(pin);
     openingObserver.current = observer;
     observer.observe(element);
     observer.observe(content);
     return finishOpening;
-  }, [finishOpening, lastSequence, scrollToEnd]);
+  }, [finishOpening, latestOutput, scrollToEnd]);
 
   const attachViewport = useCallback((element: HTMLDivElement | null) => {
     // A conversation can switch before the browser dispatches its final scroll
@@ -606,7 +606,7 @@ export function ChatScroller({
   ...props
 }: {
   ready: boolean;
-  lastSequence: number;
+  latestOutput?: object;
   heightCache?: Map<string, number>;
   children: ReactNode;
   onScrollPosition: (top: number) => void;
