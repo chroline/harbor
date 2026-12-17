@@ -8,24 +8,26 @@
 .light,
 .dark {
   /* ── Surfaces (8-level ladder) ──
-     The paints are Tailwind neutral, and only three of them: light is
-     neutral-50 then white, dark is 900, then 800, then 700. */
+     Light uses neutral-50 then white; dark uses neutral-900 for the floor and
+     the opaque equivalent of a sent message (5% white over the dark canvas)
+     for raised surfaces. */
+  --surface-dark-raised: color-mix(in srgb, oklch(0.191 0 0), white 5%);
   --surface-1: light-dark(var(--color-neutral-50), var(--color-neutral-900));
-  --surface-2: light-dark(white, var(--color-neutral-800));
-  --surface-3: light-dark(white, var(--color-neutral-800));
-  --surface-4: light-dark(white, var(--color-neutral-700));
-  --surface-5: light-dark(white, var(--color-neutral-700));
-  --surface-6: light-dark(white, var(--color-neutral-700));
-  --surface-7: light-dark(white, var(--color-neutral-700));
-  --surface-8: light-dark(white, var(--color-neutral-700));
+  --surface-2: light-dark(white, var(--surface-dark-raised));
+  --surface-3: light-dark(white, var(--surface-dark-raised));
+  --surface-4: light-dark(white, var(--surface-dark-raised));
+  --surface-5: light-dark(white, var(--surface-dark-raised));
+  --surface-6: light-dark(white, var(--surface-dark-raised));
+  --surface-7: light-dark(white, var(--surface-dark-raised));
+  --surface-8: light-dark(white, var(--surface-dark-raised));
 
   /* ── Semantic tokens ── */
   --background: var(--surface-1);
   --foreground: light-dark(var(--color-neutral-900), var(--color-neutral-100));
   --card: var(--surface-3);
   --card-foreground: light-dark(var(--color-neutral-900), var(--color-neutral-100));
-  /* Muted reuses a surface step: neutral-100 on white, neutral-800 in the dark. */
-  --muted: light-dark(var(--color-neutral-100), var(--color-neutral-800));
+  /* Muted reuses a surface step: neutral-100 on white, raised surface in the dark. */
+  --muted: light-dark(var(--color-neutral-100), var(--surface-dark-raised));
   --muted-foreground: light-dark(var(--color-neutral-500), var(--color-neutral-400));
 
   /* ── Interactive states ── */
