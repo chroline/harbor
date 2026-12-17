@@ -1,16 +1,19 @@
-//! Keep native window controls on the sidebar card's top row, or aligned with
+//! Restore the main window after closing to the menu bar. Keep native
+//! window controls on the sidebar card's top row, or aligned with
 //! the tab bar when the sidebar is collapsed.
 //!
 //! AppKit can rebuild the title bar after appearance, title, and display
 //! changes. Observe native window and frame changes instead of repairing it by
 //! changing the window title (which itself triggers another native layout).
 use block2::RcBlock;
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2::{rc::Retained, runtime::ProtocolObject, MainThreadOnly};
 use objc2_app_kit::{
-    NSViewFrameDidChangeNotification, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSScreen, NSViewFrameDidChangeNotification, NSWindow, NSWindowButton,
+    NSWindowDidExitFullScreenNotification, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSNotificationCenter, NSObjectProtocol, NSPoint, NSRunLoop, NSRunLoopCommonModes, NSTimer,
+    NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes,
+    NSSize, NSTimer,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -19,6 +22,7 @@ use std::{
     rc::Rc,
     time::Instant,
 };
+use tauri::{utils::config::WindowConfig, Manager};
 
 const TRANSITION_DURATION_SECS: f64 = 0.42;
 const FRAME_INTERVAL_SECS: f64 = 1.0 / 120.0;
@@ -40,6 +44,89 @@ struct WindowChrome {
 
 thread_local! {
     static CHROME: RefCell<HashMap<String, WindowChrome>> = RefCell::new(HashMap::new());
+    static HIDE_ON_EXIT: Cell<bool> = const { Cell::new(false) };
+}
+
+// Ordering a full-screen window out while macOS owns its Space can leave
+// the window at thumbnail size. Let AppKit restore the windowed frame first.
+pub fn hide_after_fullscreen_exit(window: &tauri::Window) -> bool {
+    window.label() == "main"
+        && defer_hide(window.is_fullscreen().unwrap_or(false), || {
+            window.set_fullscreen(false)
+        })
+}
+
+fn defer_hide(fullscreen: bool, exit_fullscreen: impl FnOnce() -> tauri::Result<()>) -> bool {
+    // Repeated Cmd+W can arrive after the fullscreen flag clears but before
+    // the animation finishes. Never hide in the middle of that animation.
+    if HIDE_ON_EXIT.get() {
+        return true;
+    }
+    if !fullscreen {
+        return false;
+    }
+    HIDE_ON_EXIT.set(true);
+    if exit_fullscreen().is_err() {
+        // Leave the window visible rather than hiding a full-screen Space.
+        HIDE_ON_EXIT.set(false);
+    }
+    true
+}
+
+pub fn take_pending_hide() -> bool {
+    HIDE_ON_EXIT.replace(false)
+}
+
+fn recovery_frame(config: &WindowConfig, size: NSSize, area: NSRect) -> Option<NSRect> {
+    if size.width >= config.min_width.unwrap_or_default()
+        && size.height >= config.min_height.unwrap_or_default()
+    {
+        return None;
+    }
+    let width = config.width.min(area.size.width);
+    let height = config.height.min(area.size.height);
+    Some(NSRect::new(
+        NSPoint::new(
+            area.origin.x + ((area.size.width - width) / 2.).round(),
+            area.origin.y + ((area.size.height - height) / 2.).round(),
+        ),
+        NSSize::new(width, height),
+    ))
+}
+
+pub fn restore_main_size(window: &tauri::WebviewWindow) {
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || unsafe {
+        take_pending_hide();
+        let Some(config) = target
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == target.label())
+        else {
+            return;
+        };
+        let Ok(pointer) = target.ns_window() else {
+            return;
+        };
+        let Some(native) = Retained::retain(pointer.cast::<NSWindow>()) else {
+            return;
+        };
+        if native.styleMask().contains(NSWindowStyleMask::FullScreen) {
+            return;
+        }
+        // AppKit frames and the window configuration both use logical points.
+        let Some(screen) = native
+            .screen()
+            .or_else(|| NSScreen::mainScreen(native.mtm()))
+        else {
+            return;
+        };
+        if let Some(frame) = recovery_frame(config, native.frame().size, screen.visibleFrame()) {
+            native.setFrame_display(frame, true);
+        }
+    });
 }
 
 fn row_center_from_top(collapsed: bool) -> f64 {
@@ -211,6 +298,20 @@ pub fn install(window: &tauri::WebviewWindow) {
             None,
             &callback,
         )];
+        if label == "main" {
+            let main = native.clone();
+            let on_exit = RcBlock::new(move |_| {
+                if take_pending_hide() {
+                    main.orderOut(None);
+                }
+            });
+            observers.push(center.addObserverForName_object_queue_usingBlock(
+                Some(NSWindowDidExitFullScreenNotification),
+                Some(&native),
+                None,
+                &on_exit,
+            ));
+        }
         let buttons: Vec<_> = [
             NSWindowButton::CloseButton,
             NSWindowButton::MiniaturizeButton,
@@ -402,7 +503,61 @@ pub fn remove(window: &tauri::Window) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ease_sidebar, row_center_from_top};
+    use super::*;
+
+    fn main_config() -> WindowConfig {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        serde_json::from_value(config["app"]["windows"][0].clone()).unwrap()
+    }
+
+    #[test]
+    fn fullscreen_close_waits_for_exit_once_and_reopen_cancels_it() {
+        assert!(!defer_hide(false, || panic!(
+            "windowed close should hide immediately"
+        )));
+        assert!(defer_hide(true, || Ok(())));
+        assert!(defer_hide(false, || panic!(
+            "second close must wait for the first"
+        )));
+        assert!(take_pending_hide());
+        assert!(!take_pending_hide());
+
+        assert!(defer_hide(true, || Ok(())));
+        take_pending_hide(); // Open Harbor during the transition
+        assert!(
+            !take_pending_hide(),
+            "the exit notification must leave Harbor open"
+        );
+    }
+
+    #[test]
+    fn reopening_a_thumbnail_centers_the_configured_size_on_its_display() {
+        let config = main_config();
+        let area = NSRect::new(NSPoint::new(-1600., 40.), NSSize::new(1600., 1000.));
+        let frame = recovery_frame(&config, NSSize::new(138., 90.), area).unwrap();
+        assert_eq!(frame.size, NSSize::new(config.width, config.height));
+        assert_eq!(frame.origin, NSPoint::new(-1490., 90.));
+    }
+
+    #[test]
+    fn recovery_fits_a_small_screen_and_preserves_valid_user_sizes() {
+        let config = main_config();
+        let area = NSRect::new(NSPoint::new(0., 36.), NSSize::new(1280., 740.));
+        assert_eq!(
+            recovery_frame(&config, NSSize::new(920., 90.), area),
+            Some(area)
+        );
+        assert_eq!(
+            recovery_frame(&config, NSSize::new(138., 680.), area),
+            Some(area)
+        );
+        assert_eq!(recovery_frame(&config, NSSize::new(900., 620.), area), None);
+        assert_eq!(
+            recovery_frame(&config, NSSize::new(1100., 710.), area),
+            None
+        );
+    }
 
     #[test]
     fn stoplight_center_matches_expanded_and_collapsed_rows() {

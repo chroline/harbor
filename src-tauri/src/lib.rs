@@ -2452,6 +2452,15 @@ fn setup_path() {
 fn keep_in_background(settings: &Value) -> bool {
     settings["keepInBackground"].as_bool().unwrap_or(true)
 }
+
+fn show_main_window(window: &tauri::WebviewWindow) {
+    let _ = window.show();
+    let _ = window.unminimize();
+    #[cfg(target_os = "macos")]
+    window_chrome::restore_main_size(window);
+    let _ = window.set_focus();
+}
+
 pub fn run() {
     setup_path();
     let app = tauri::Builder::default()
@@ -2550,9 +2559,8 @@ pub fn run() {
             }
             tray.on_menu_event(|app, event| match event.id.as_ref() {
                 "show" => {
-                    if let Some(w) = app.get_webview_window("main") {
-                        let _ = w.show();
-                        let _ = w.set_focus();
+                    if let Some(window) = app.get_webview_window("main") {
+                        show_main_window(&window);
                     }
                 }
                 "quit" => {
@@ -2605,6 +2613,10 @@ pub fn run() {
                     .get::<Value>("settings", "app")
                     .unwrap_or(json!({}));
                 if keep_in_background(&settings) {
+                    #[cfg(target_os = "macos")]
+                    if window_chrome::hide_after_fullscreen_exit(window) {
+                        return;
+                    }
                     let _ = window.hide();
                 } else if !state.quitting.swap(true, Ordering::SeqCst) {
                     let app = window.app_handle().clone();
@@ -2699,6 +2711,19 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Harbor could not start");
     app.run(|handle, event| {
+        // Closing to the menu bar leaves the main window hidden. macOS can
+        // still report visible windows when a detached tab is open.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            if let Some(window) = handle.get_webview_window("main") {
+                if window_chrome::take_pending_hide()
+                    || !window.is_visible().unwrap_or(false)
+                    || window.is_minimized().unwrap_or(false)
+                {
+                    show_main_window(&window);
+                }
+            }
+        }
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
             let state = handle.state::<Arc<AppState>>().inner().clone();
             if !state.quitting.swap(true, Ordering::SeqCst) {
