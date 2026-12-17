@@ -99,12 +99,14 @@ import { useProviderConfig } from "./lib/provider-config";
 import { Chat } from "./components/Chat";
 import { Settings } from "./components/Settings";
 import { Worktrees } from "./components/Worktrees";
+import { findAdapter } from "./adapters";
+import { traceStatus } from "./components/AgentTrace";
 import { useStore } from "./lib/store";
 import { call, desktop, json } from "./lib/api";
 import {
   record,
   str,
-  sessionActivityStatus,
+  sameWorker,
   summarizeSessionMarks,
 } from "./lib/protocol";
 import type { SessionRecord } from "./lib/bindings/SessionRecord";
@@ -112,6 +114,7 @@ import {
   restoreHistory,
   pruneHistory,
   travel,
+  viewKey,
   visit,
   type View,
 } from "./lib/navigation";
@@ -196,7 +199,7 @@ const isProjectSession = (s: SessionRecord) =>
 export default function App() {
   const {
     data, ready, refresh, error, setError, updateSession, loadedTranscripts,
-    pullRequests = {}, activeSubagentSessions,
+    pullRequests = {}, activeSubagents = {},
   } = useStore();
   const [history, setHistory] = useState(restoreHistory);
   const [warmChatSwitch, setWarmChatSwitch] = useState(false);
@@ -359,8 +362,29 @@ export default function App() {
     ...archiving.values(),
   ];
   const workspaceChats = sidebarSessions.filter((s) => !s.isOrchestrator && !s.parentSessionId);
-  const projectWorkers = Object.fromEntries(sessions.filter(s=>s.isOrchestrator).map(root=>[root.id,sessions.filter(child=>child.parentSessionId===root.id)]));
-  const [projectSelectionVersion, setProjectSelectionVersion] = useState(0);
+  const runningAgents = useMemo(() => {
+    const groups = new Map<string, { title: string; target: { session: string; child?: string }; parentId?: string }[]>();
+    for (const session of data.sessions) {
+      if (session.archived) continue;
+      const workers = activeSubagents[session.id]?.filter((w) => traceStatus(w.status) === "running");
+      if (!workers?.length) continue;
+      const genericTitle = findAdapter(session.providerId)?.behavior.workers.titleFromDescription;
+      groups.set(session.id, workers.map((worker) => ({
+        title: (worker.title === genericTitle && worker.description?.trim()) || worker.title || "Subagent",
+        target: { session: session.id, child: worker.sessionId },
+        parentId: workers.find((w) => sameWorker(worker.parentId, w.sessionId))?.sessionId,
+      })));
+    }
+    // Project agents have their own chat, while provider subagents open in a tab.
+    for (const session of data.sessions) {
+      if (!session.parentSessionId || session.archived || session.status !== "working") continue;
+      const group = groups.get(session.parentSessionId) ?? [];
+      group.push({ title: session.title, target: { session: session.id } });
+      groups.set(session.parentSessionId, group);
+    }
+    return groups;
+  }, [activeSubagents, data.sessions]);
+  const [chatSelectionVersion, setChatSelectionVersion] = useState(0);
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const savedSessionIds = useMemo(() => ready ? new Set(data.sessions.map((s) => s.id)) : undefined, [ready, data.sessions]);
@@ -409,7 +433,7 @@ export default function App() {
     navigationGeneration.current++;
     changePage(next, () => {
       if (typeof next === "object")
-        setProjectSelectionVersion((version) => version + 1);
+        setChatSelectionVersion((version) => version + 1);
       setHistory((current) => visit(current, next));
     });
     setSearch(false);
@@ -776,23 +800,48 @@ export default function App() {
   const noWorkspaceSessions = workspaceChats.filter(
     (s) => !s.workspaceId || !workspaceIds.has(s.workspaceId),
   );
-  const activityStatus = (s: SessionRecord) =>
-    sessionActivityStatus(s.status, activeSubagentSessions?.has(s.id));
+  const selectedChild = typeof view === "object" ? view.child : undefined;
+  const selectedAgent = active && runningAgents.get(active.id)?.find((agent) =>
+    selectedChild && agent.target.child === selectedChild
+  );
+  const agentRows = (sessionId: string, label: string, depth: number, parentId?: string): React.ReactNode => {
+    const agents = runningAgents.get(sessionId)?.filter((agent) => agent.parentId === parentId);
+    if (!agents?.length) return null;
+    return (
+      <SidebarMenuSub className={sidebarChildrenClassName} aria-label={`Agents in ${label}`}>
+        {agents.map(({ title, target }) => (
+          <SidebarMenuSubItem key={viewKey(target)}>
+            <SidebarMenuSubButton
+              asChild
+              style={{ "--agent-indent": rem(8 + 24 * depth) } as CSSProperties}
+              className="sidebar-subagent"
+              isActive={active?.id === target.session && selectedAgent?.target.child === target.child}
+              loading="Working"
+              title={title}
+            >
+              <button onClick={() => go(target)}>{title}</button>
+            </SidebarMenuSubButton>
+            {agentRows(target.session, title, depth + 1, target.child)}
+          </SidebarMenuSubItem>
+        ))}
+      </SidebarMenuSub>
+    );
+  };
   const chatRows = (items: SessionRecord[], group: string, pinned = false) => {
     items = sidebarOrder.sort(group, pinned ? items : [...items].sort(newestFirst), (s) => s.id);
     const ids = items.map((item) => item.id);
     return items.map((s) => <SidebarConversationRow key={s.id}
-      title={s.title} icon={providerGlyph(s.providerId)} status={activityStatus(s)} unseen={unseen.has(s.id)}
+      title={s.title} icon={providerGlyph(s.providerId)} status={s.status} unseen={unseen.has(s.id)}
       pullRequest={pullRequests[s.id]?.pullRequest ?? null}
       topLevel={pinned} pinned={pinnedChatIds.includes(s.id)} leaving={archiving.has(s.id)}
-      active={active?.id === s.id && !(s.isOrchestrator && typeof view === "object" && view.child)}
+      active={active?.id === s.id && !selectedAgent}
       reorder={sidebarOrder.row(group,s.id,s.title,ids)}
       onOpen={()=>go({session:s.id})} onTogglePin={()=>togglePinnedChat(s.id)} onArchive={()=>void requestArchive(s)}>
+      {agentRows(s.id, s.title, pinned ? 1 : 2)}
     </SidebarConversationRow>);
   };
-  useEffect(()=>{if (typeof view==="object" && view.child && sessions.find(s=>s.id===view.session)?.isOrchestrator) go({session:view.session});},[data.sessions,view]);
   const title =
-    startingProject?.name ?? (typeof view === "object" && view.child ? projectWorkers[view.session]?.find((w) => w.id === view.child)?.title : undefined) ?? active?.title ??
+    startingProject?.name ?? selectedAgent?.title ?? active?.title ??
     (view === "worktrees"
       ? "Worktrees"
       : view === "settings"
@@ -941,7 +990,7 @@ export default function App() {
                 const roots = sessions.filter((s) => s.isOrchestrator && s.projectId === project.id);
                 const current = roots.find((s) => s.id === project.activeOrchestratorSessionId);
                 const previous = roots.filter((s) => s.id !== current?.id);
-                const mark = summarizeSessionMarks(current ? [activityStatus(current)] : [], roots.filter((s) => unseen.has(s.id)).length);
+                const mark = summarizeSessionMarks(current ? [current.status] : [], roots.filter((s) => unseen.has(s.id)).length);
                 return <SidebarMenuItem key={project.id}>
                 <SidebarRowMenu label={project.name} actions={[
                   { label: "Open project", icon: FolderOpen, onSelect: () => void openProject(project) },
@@ -952,8 +1001,9 @@ export default function App() {
                   { label: "Edit project…", icon: Settings2, onSelect: () => setProjectDialog(project) },
                   { label: "Delete project…", icon: Trash2, destructive: true, onSelect: () => void requestProjectDelete(project) },
                 ]}>
-                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectGlyph(project.icon)} isActive={active?.id === current?.id && !!current && !(typeof view === "object" && view.child)} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
+                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectGlyph(project.icon)} isActive={active?.id === current?.id && !!current && !selectedAgent} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
                 </SidebarRowMenu>
+                {current && agentRows(current.id, project.name, 1)}
               </SidebarMenuItem>;
               })}</SidebarMenu>
             </SidebarGroup>
@@ -975,12 +1025,13 @@ export default function App() {
                       : workspaceChats.filter((s) => s.workspaceId === w.id);
                   const open = !collapsedWorkspaces.has(w.id);
                   const chatsId = `workspace-chats-${w.id ?? "none"}`;
-                  // Expanded trees show the mark on each chat. Collapsed, the
-                  // parent is the only visible signal that something inside
-                  // is working or waiting.
+                  // Only a collapsed workspace summarizes hidden chats and subagents.
                   const marked = workspaceSessions.filter((s) => !archiving.has(s.id));
                   const workspaceMark = summarizeSessionMarks(
-                    open ? [] : marked.map(activityStatus),
+                    open ? [] : marked.flatMap((s) => [
+                      s.status,
+                      ...(runningAgents.get(s.id) ?? []).map(() => "working"),
+                    ]),
                     open
                       ? 0
                       : marked.filter((s) => unseen.has(s.id)).length,
@@ -1112,7 +1163,7 @@ export default function App() {
                 <HomePager
                   sheet={
                     <HomeDashboard
-                      sessions={sessions.map((s) => ({ ...s, status: activityStatus(s) }))}
+                      sessions={sessions}
                       workspaces={data.workspaces}
                       onOpenSession={(id) => go({ session: id })}
                       onNewTask={(id) => {
@@ -1201,9 +1252,9 @@ export default function App() {
                 key={active.id}
                 session={active}
                 warmChatSwitch={warmChatSwitch}
-                projectChild={active.isOrchestrator && typeof view === "object" ? view.child ?? null : undefined}
-                projectSelectionVersion={projectSelectionVersion}
-                onProjectConversationChange={(child) => go({ session: active.id, ...(child ? { child } : {}) })}
+                selectedWorker={selectedChild ?? (active.isOrchestrator ? null : undefined)}
+                chatSelectionVersion={chatSelectionVersion}
+                onConversationChange={(child) => go({ session: active.id, ...(child ? { child } : {}) })}
                 tabsTarget={chatTabsTarget}
                 sidebarTabsTarget={sidebarTabsTarget}
                 onTabDividerChange={setTabDividerVisible}

@@ -4181,6 +4181,12 @@ html.transitioning *::after {
   inset-inline-start: 0.5rem;
   margin-inline-start: 0;
 }
+.harbor-sidebar [data-sidebar="menu-sub-button"].sidebar-subagent {
+  padding-inline-start: calc(var(--agent-indent) + 1.5rem);
+}
+.harbor-sidebar .sidebar-subagent [data-sidebar="menu-status"] {
+  inset-inline-start: var(--agent-indent);
+}
 .harbor-picker {
   min-width: 0;
   width: 10.5rem;

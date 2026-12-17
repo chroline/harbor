@@ -101,17 +101,19 @@ it("does not reconnect saved chats or read their histories on startup", async ()
 });
 
 it("tracks working subagents in unopened chats across a refresh", async () => {
+  const worker = { sessionId: "a", title: "Check types", status: "working", parentId: "root", description: null };
   const snapshot = {
-    sessions, providers: [], projects: [], workspaces: [], activeSubagentSessions: ["background"],
+    sessions, providers: [], projects: [], workspaces: [], activeSubagents: { background: [worker] },
   };
   mock.call.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(snapshot);
   const { result } = await setup();
-  expect(result.current.activeSubagentSessions.has("background")).toBe(true);
   const onActivity = mock.handlers.get("subagent-activity-changed")!;
-  act(() => onActivity({ payload: { sessionId: "background", active: false } }));
-  act(() => onActivity({ payload: { sessionId: "other", active: true } }));
+  expect(result.current.activeSubagents.background).toEqual([worker]);
+  act(() => onActivity({ payload: { sessionId: "background", workers: [] } }));
+  act(() => onActivity({ payload: { sessionId: "other", workers: [worker] } }));
   await act(() => result.current.refresh());
-  expect([...result.current.activeSubagentSessions]).toEqual(["other"]);
+  expect(result.current.activeSubagents.other).toEqual([worker]);
+  expect(result.current.activeSubagents.background).toEqual([]);
   expect(mock.call.mock.calls.map(([command]) => command)).toEqual(["bootstrap", "bootstrap"]);
 });
 

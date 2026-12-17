@@ -21,7 +21,6 @@ const mock = vi.hoisted(() => ({
   requests: [] as ReturnType<typeof emptyTranscript>["requests"],
   messages: [] as ReturnType<typeof emptyTranscript>["messages"],
   loaded: true,
-  activeSubagentSessions: new Set<string>(),
   pendingRender: null as Promise<void> | null,
   openModel: vi.fn(),
   update: vi.fn(),
@@ -84,7 +83,6 @@ vi.mock("../lib/store", () => ({
     loadTranscript: mock.load,
     setActiveSession: mock.setActiveSession,
     loadedTranscripts: new Set(mock.loaded ? ["chat"] : []),
-    activeSubagentSessions: mock.activeSubagentSessions,
     visibleTranscripts: new Set(["chat"]),
     updateSession: mock.update,
     setError: vi.fn(),
@@ -120,7 +118,6 @@ afterEach(() => {
   mock.messages = [];
   mock.requests = [];
   mock.loaded = true;
-  mock.activeSubagentSessions.clear();
   mock.pendingRender = null;
   mock.configurationBlocked = false;
   cleanup();
@@ -271,24 +268,30 @@ it("closes a worker tab and selects the parent conversation", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open Worker conversation" }));
   expect(taskTabs().getByRole("tab", { name: "Worker" }).getAttribute("aria-selected")).toBe("true");
 });
-it("keeps the parent tab marked working when subagent activity is in the background", () => {
-  mock.activeSubagentSessions.add(session.id);
+it("marks only the working subagent until the parent starts its own turn", () => {
+  mock.children = {
+    worker: {
+      sessionId: "worker", parentId: "root", title: "Worker", description: null,
+      state: { type: "working" }, capabilities: { harborConnected: true },
+    },
+  };
+  localStorage.setItem("harbor.worker-tabs.chat", JSON.stringify(["worker"]));
   const completed = { ...session, status: "completed", error: null };
   const tabsTarget = document.createElement("div");
   tabsTarget.className = "test-chat-actions";
   document.body.appendChild(tabsTarget);
   const view = render(<Chat session={completed} tabsTarget={tabsTarget} />);
-  const tab = () => within(tabsTarget).getByRole("tab", { name: session.title });
+  const workingMark = (name: string) =>
+    within(tabsTarget).getByRole("tab", { name }).querySelector('[data-status="working"]');
 
-  expect(tab().querySelector('[data-status="working"]')).toBeTruthy();
+  expect(workingMark(session.title)).toBeNull();
+  expect(workingMark("Worker")).toBeTruthy();
   expect(screen.queryByText("Working...")).toBeNull();
   expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
 
-  mock.activeSubagentSessions.clear();
-  view.rerender(<Chat session={completed} tabsTarget={tabsTarget} />);
-  expect(tab().querySelector('[data-status="working"]')).toBeNull();
-
   view.rerender(<Chat session={{ ...completed, status: "working" }} tabsTarget={tabsTarget} />);
+  expect(workingMark(session.title)).toBeTruthy();
+  expect(workingMark("Worker")).toBeTruthy();
   expect(screen.getByText("Working...")).toBeTruthy();
 });
 
@@ -821,21 +824,21 @@ it("opens a process terminal without a top-bar tab and leaves it running", async
   tabsTarget.remove();
 });
 
-it("opens a project worker in a task tab when the sidebar selects it", async () => {
+it.each([true, false])("opens a worker in a task tab when the sidebar selects it (project %s)", async (isOrchestrator) => {
   const target = document.createElement("div"); document.body.appendChild(target);
   mock.children = { worker: { sessionId: "worker", parentId: "root", title: "Project worker", description: null, state: { type: "idle" }, capabilities: { harborConnected: true } } };
   mock.messages = [{ id: "project-worker-reply", streamId: "reply", sequence: 1, role: "assistant", text: "Project worker reply", childId: "worker", timestamp: 1 }];
   const change = vi.fn();
-  const props = { session: { ...session, isOrchestrator: true, projectId: "project" }, tabsTarget: target, onProjectConversationChange: change };
-  const view = render(<Chat {...props} projectChild="worker" />);
+  const props = { session: { ...session, isOrchestrator, projectId: isOrchestrator ? "project" : null }, tabsTarget: target, onConversationChange: change };
+  const view = render(<Chat {...props} selectedWorker="worker" />);
   expect(await screen.findByText("Project worker reply")).toBeTruthy();
   const taskTabs = within(screen.getByRole("tablist", { name: "Task conversations" }));
   expect(taskTabs.getByRole("tab", { name: "Project worker" }).getAttribute("aria-selected")).toBe("true");
   expect(taskTabs.getByRole("tab", { name: session.title })).toBeTruthy();
   expect(screen.queryByRole("complementary", { name: "Chat sidebar" })).toBeNull();
-  view.rerender(<Chat {...props} projectChild={null} projectSelectionVersion={1} />);
+  view.rerender(<Chat {...props} selectedWorker={null} chatSelectionVersion={1} />);
   await waitFor(() => expect(screen.queryByText("Project worker reply")).toBeNull());
-  view.rerender(<Chat {...props} projectChild="worker" projectSelectionVersion={2} />);
+  view.rerender(<Chat {...props} selectedWorker="worker" chatSelectionVersion={2} />);
   await screen.findByText("Project worker reply");
   expect(change).not.toHaveBeenCalled();
   view.unmount(); target.remove();
@@ -848,9 +851,9 @@ it("shows project questions only in their owning conversation and answers as nat
     requestedSchema: {type: "object", properties: {color: {type: "string", title: "Worker color?"}}, required: ["color"]},
   }}];
   const project = {...session, isOrchestrator: true, status: "needs_input", draft: "", error: null};
-  const view = render(<Chat session={project} projectChild={null} />);
+  const view = render(<Chat session={project} selectedWorker={null} />);
   expect(screen.queryByText("Worker color?")).toBeNull();
-  view.rerender(<Chat session={project} projectChild="worker" projectSelectionVersion={1} />);
+  view.rerender(<Chat session={project} selectedWorker="worker" chatSelectionVersion={1} />);
   const field = await screen.findByPlaceholderText("Type your answer…");
   fireEvent.change(field, {target: {value: "Blue"}});
   fireEvent.click(screen.getByRole("button", {name: /Continue/}));

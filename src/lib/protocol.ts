@@ -1059,12 +1059,6 @@ export const statusLabel = (s: string) =>
 const SESSION_LOADING = new Set(["working", "connecting", "archiving"]);
 const SESSION_ATTENTION = new Set(["needs_input", "error", "cleanup_pending"]);
 
-export function sessionActivityStatus(status: string, hasActiveSubagents?: boolean) {
-  return hasActiveSubagents && (status === "idle" || status === "completed")
-    ? "working"
-    : status;
-}
-
 /** Agent is in progress — the sidebar shows a spinner, not a settled row. */
 export function sessionIsLoading(status: string) {
   return SESSION_LOADING.has(status);

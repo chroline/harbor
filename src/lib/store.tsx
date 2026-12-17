@@ -20,6 +20,7 @@ import {
   readTranscriptCache,
   writeTranscriptCache,
 } from "./transcript-cache";
+import type { ActiveSubagent } from "./bindings/ActiveSubagent";
 import type { Bootstrap } from "./bindings/Bootstrap";
 import type { SessionRecord } from "./bindings/SessionRecord";
 import type { SessionEvent } from "./bindings/SessionEvent";
@@ -32,7 +33,7 @@ type Store = {
   transcripts: Record<string, Transcript>;
   loadedTranscripts: ReadonlySet<string>;
   visibleTranscripts: ReadonlySet<string>;
-  activeSubagentSessions: ReadonlySet<string>;
+  activeSubagents: NonNullable<Bootstrap["activeSubagents"]>;
   loadTranscript: (id: string) => Promise<void>;
   setActiveSession: (id: string | null) => void;
   error: string | null;
@@ -53,20 +54,12 @@ export function StoreProvider({
 }) {
   const [ready, setReady] = useState(!desktop);
   const [data, setData] = useState<Bootstrap>(browserBootstrap);
-  const [subagentActivity, setSubagentActivity] = useState<Record<string, boolean>>({});
-  const activeSubagentSessions = useMemo(() => {
-    const active = new Set(data.activeSubagentSessions);
-    // A live change can arrive before a bootstrap response has finished.
-    for (const [sessionId, running] of Object.entries(subagentActivity)) {
-      if (running) active.add(sessionId);
-      else active.delete(sessionId);
-    }
-    for (const session of data.sessions) {
-      if (session.parentSessionId && !session.archived && session.status === "working")
-        active.add(session.parentSessionId);
-    }
-    return active;
-  }, [data.activeSubagentSessions, data.sessions, subagentActivity]);
+  const [subagentActivity, setSubagentActivity] = useState<Record<string, ActiveSubagent[]>>({});
+  // Live changes can arrive before a bootstrap response has finished.
+  const activeSubagents = useMemo(
+    () => ({ ...data.activeSubagents, ...subagentActivity }),
+    [data.activeSubagents, subagentActivity],
+  );
   const installationScan = useRef({ started: 0, applied: 0 });
   const previousInstalledProviders = useRef<string[] | undefined>(undefined);
   const [transcripts, setTranscripts] = useState<Record<string, Transcript>>(
@@ -244,10 +237,10 @@ export function StoreProvider({
           ],
           [
             "subagent-activity-changed",
-            (payload: { sessionId: string; active: boolean }) => {
+            (payload: { sessionId: string; workers: ActiveSubagent[] }) => {
               setSubagentActivity((current) => ({
                 ...current,
-                [payload.sessionId]: payload.active,
+                [payload.sessionId]: payload.workers,
               }));
             },
           ],
@@ -351,7 +344,7 @@ export function StoreProvider({
         transcripts,
         loadedTranscripts: new Set(hydrated.current),
         visibleTranscripts: new Set(visible.current),
-        activeSubagentSessions,
+        activeSubagents,
         loadTranscript,
         setActiveSession,
         error,

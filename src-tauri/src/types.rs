@@ -517,6 +517,19 @@ pub struct SubagentRecord {
     pub state: Value,
     pub capabilities: Value,
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct ActiveSubagent {
+    pub session_id: String,
+    pub parent_id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: String,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub reported: bool,
+}
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/lib/bindings/")]
@@ -556,7 +569,7 @@ pub struct Bootstrap {
     pub sessions: Vec<SessionRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub active_subagent_sessions: Option<Vec<String>>,
+    pub active_subagents: Option<std::collections::HashMap<String, Vec<ActiveSubagent>>>,
     pub worktrees: Vec<WorktreeRecord>,
     pub archives: Vec<ArchiveRecord>,
     pub settings: Value,
