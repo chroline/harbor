@@ -31,6 +31,13 @@ export const antigravity = {
       icons: { invoke_subagent: "worker", call_mcp_tool: "integration" },
       namePrefix: null,
       commandInput: "CommandLine",
+      descriptionInput: "toolSummary",
+      hiddenCommandInputs: [
+        "BypassSandbox",
+        "WaitMsBeforeAsync",
+        "NotificationTimeoutSeconds",
+        "IsDaemon",
+      ],
       promptInput: "Prompt",
       pathInput: "Path",
       responseMetadata: null,

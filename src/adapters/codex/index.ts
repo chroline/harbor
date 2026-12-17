@@ -43,6 +43,8 @@ export const codex = {
       },
       namePrefix: null,
       commandInput: null,
+      descriptionInput: null,
+      hiddenCommandInputs: [],
       promptInput: null,
       pathInput: null,
       responseMetadata: null,

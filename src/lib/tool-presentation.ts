@@ -252,7 +252,14 @@ export function toolPresentation(tool: Tool) {
   const success = tool.status === "completed";
   // Titles come from the provider. Never maintain a tool-name → UI-label map.
   const suppliedDescription =
-    str(input.description) || tool.description || str(response.description);
+    str(input.description) ||
+    toolFormats
+      .map(({ descriptionInput }) =>
+        descriptionInput === null ? "" : str(input[descriptionInput]).trim(),
+      )
+      .find(Boolean) ||
+    tool.description ||
+    str(response.description);
   const suppliedTitle = suppliedDescription || tool.title || tool.name || "";
   const inlineSkill = skillTools.has(name) ? str(input.skill) : "";
   const readFilename =
@@ -376,10 +383,23 @@ export function toolPresentation(tool: Tool) {
   );
   const parameters = Object.fromEntries(
     Object.entries(input).filter(([key, value]) => {
-      if (key === "description" && value === suppliedTitle) return false;
+      if (
+        (key === "description" ||
+          toolFormats.some(({ descriptionInput }) => key === descriptionInput)) &&
+        str(value).trim() === suppliedTitle
+      )
+        return false;
       if (key === "skill" && inlineSkill) return false;
       if (key === "query" && value === inlineContext) return false;
-      if (command && (key === "command" || key === "cmd" || toolFormats.some(({ commandInput }) => key === commandInput)))
+      if (
+        command &&
+        (key === "command" ||
+          key === "cmd" ||
+          toolFormats.some(
+            ({ commandInput, hiddenCommandInputs }) =>
+              key === commandInput || hiddenCommandInputs.includes(key),
+          ))
+      )
         return false;
       if (cwd && key === "cwd") return false;
       if ((searchAction || openAction) && ["action", "query"].includes(key))

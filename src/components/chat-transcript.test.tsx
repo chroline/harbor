@@ -469,6 +469,43 @@ it("counts down from the recorded start time while the schedule is active", () =
   expect(screen.queryByText("Thinking…")).toBeNull();
 });
 
+it("labels Antigravity commands with toolSummary instead of the raw command", () => {
+  const cmd = tool(2, "in_progress");
+  if (cmd.type !== "tool") throw new Error("Expected tool fixture");
+  Object.assign(cmd.tool, {
+    name: "run_command",
+    kind: "execute",
+    title: 'rg -n "accent" src/index.css',
+    rawInput: {
+      CommandLine: 'rg -n "accent" src/index.css',
+      WaitMsBeforeAsync: 5000,
+      toolSummary: "Check theme CSS variables",
+    },
+  });
+  const view = render(
+    <ChatTranscript
+      entries={[message(1, "user"), cmd]}
+      providerId="antigravity"
+      renderTool={renderTool}
+      working
+    />,
+  );
+  expect(screen.getByText("Check theme CSS variables")).toBeTruthy();
+  expect(screen.queryByText(/Running rg -n/)).toBeNull();
+
+  const completed = { ...cmd, tool: { ...cmd.tool, status: "completed" } };
+  view.rerender(
+    <ChatTranscript
+      entries={[message(1, "user"), completed]}
+      providerId="antigravity"
+      renderTool={renderTool}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
+  expect(screen.getByText("Check theme CSS variables")).toBeTruthy();
+  expect(screen.queryByText(/Ran rg -n/)).toBeNull();
+});
+
 it("preserves a tool detail disclosure while streamed steps arrive", () => {
   const view = render(
     <ChatTranscript

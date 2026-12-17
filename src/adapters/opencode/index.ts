@@ -34,6 +34,8 @@ export const opencode = {
       },
       namePrefix: "mcp__opencode__",
       commandInput: null,
+      descriptionInput: null,
+      hiddenCommandInputs: ["timeout", "background", "workdir"],
       promptInput: null,
       pathInput: null,
       responseMetadata: null,

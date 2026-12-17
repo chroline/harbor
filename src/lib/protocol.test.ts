@@ -1614,3 +1614,35 @@ it("does not merge new input into a preserved human message when replay contains
   expect(t.messages.map(m=>m.text)).toEqual(["Earlier request","New request"]);
   expect(new Set(t.messages.map(m=>m.streamId)).size).toBe(2);
 });
+
+it("extracts Antigravity toolSummary and CommandLine onto reduced tools across updates", () => {
+  let t = reduceEvent(
+    emptyTranscript(),
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId: "cmd-1",
+      name: "run_command",
+      kind: "execute",
+      status: "in_progress",
+      title: "rg -n accent src/",
+      rawInput: {
+        CommandLine: "rg -n accent src/",
+        WaitMsBeforeAsync: 5000,
+        toolSummary: "Check theme CSS variables",
+      },
+    }),
+  );
+  t = reduceEvent(
+    t,
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "cmd-1",
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: "ok" } }],
+    }),
+  );
+  expect(t.tools["root:cmd-1"]).toMatchObject({
+    description: "Check theme CSS variables",
+    command: "rg -n accent src/",
+  });
+});
