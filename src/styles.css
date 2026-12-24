@@ -5767,6 +5767,8 @@ html.desktop .home-page.light {
   }
 }
 .home-card {
+  --home-card-rows: 5;
+  --home-row-height: 1.75rem;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -5813,6 +5815,20 @@ html.desktop .home-page.light {
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
+.home-card-scroll {
+  min-height: 0;
+  max-height: calc(var(--home-card-rows) * var(--home-row-height));
+}
+.home-card-viewport {
+  height: auto;
+  max-height: inherit;
+  overscroll-behavior-y: contain;
+  --scroll-fade-size: 0.75rem;
+}
+.home-card-viewport > div[style] {
+  display: block !important;
+  min-width: 0 !important;
+}
 .home-card-list {
   display: flex;
   flex-direction: column;
@@ -5825,7 +5841,7 @@ html.desktop .home-page.light {
   align-items: center;
   gap: 0.5rem;
   width: 100%;
-  min-height: 1.75rem;
+  height: var(--home-row-height);
   padding: 0.25rem 0.5rem;
   border: 0;
   border-radius: var(--radius-lg);

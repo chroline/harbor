@@ -3,11 +3,10 @@ import Balancer from "react-wrap-balancer";
 import { rem } from "@/lib/units";
 import { Bolt, CheckCheck, CircleAlert, Folder } from "@/lib/icons";
 import { ProviderIcon, SpinnerIcon } from "./shared";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { sessionActivityGroup } from "../lib/protocol";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 import type { Workspace } from "../lib/bindings/Workspace";
-
-const ROWS = 5;
 
 /** "now", "5m", "3h", "2d": one short token, sized for a row's right edge. */
 export function shortAgo(since: number, now = Date.now()) {
@@ -52,7 +51,12 @@ function Card({
         {!!count && <span className="home-card-count">{count}</span>}
       </header>
       {children.length ? (
-        <ul className="home-card-list">{children}</ul>
+        <ScrollArea
+          className="home-card-scroll"
+          viewportClassName="home-card-viewport scroll-fade"
+        >
+          <ul className="home-card-list">{children}</ul>
+        </ScrollArea>
       ) : (
         <div className="home-card-empty">
           <strong>
@@ -126,8 +130,7 @@ export function HomeDashboard({
     .sort(newest);
   const recent = [...workspaces]
     .filter((w) => w.available)
-    .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
-    .slice(0, ROWS);
+    .sort((a, b) => b.lastUsedAt - a.lastUsedAt);
 
   return (
     <div className="home-dashboard">
@@ -139,7 +142,7 @@ export function HomeDashboard({
           text: "An agent that asks for a permission or an answer shows here first.",
         }}
       >
-        {needs.slice(0, ROWS).map((s) => (
+        {needs.map((s) => (
           <SessionRow
             key={s.id}
             session={s}
@@ -161,7 +164,7 @@ export function HomeDashboard({
           text: "Describe a task above and an agent starts on it.",
         }}
       >
-        {working.slice(0, ROWS).map((s) => (
+        {working.map((s) => (
           <SessionRow
             key={s.id}
             session={s}
@@ -179,7 +182,7 @@ export function HomeDashboard({
           text: "Conversations that complete a turn collect here.",
         }}
       >
-        {finished.slice(0, ROWS).map((s) => (
+        {finished.map((s) => (
           <SessionRow key={s.id} session={s} place={place(s)} onOpen={onOpenSession} />
         ))}
       </Card>
