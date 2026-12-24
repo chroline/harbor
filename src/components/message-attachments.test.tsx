@@ -4,9 +4,11 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MessageImageContext } from "./MessageImage";
 import { MessageAttachments } from "./MessageAttachments";
 import { call } from "../lib/api";
+import { clearMessageImageCache } from "../lib/message-image";
 vi.mock("../lib/api", () => ({ call: vi.fn() }));
 afterEach(() => {
   cleanup();
+  clearMessageImageCache();
   vi.resetAllMocks();
 });
 it("loads a saved screenshot without a provider echo and exposes the lightbox", async () => {
@@ -81,4 +83,37 @@ it("falls back to a file chip when a saved image cannot be previewed", async () 
   await waitFor(() => expect(screen.getByText("IMG_0001.HEIC")).toBeTruthy());
   expect(screen.getByText("4.3 MB")).toBeTruthy();
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("renders cached saved attachment previews synchronously on remount", async () => {
+  const image = "data:image/png;base64,iVBORw0KGgo=";
+  vi.mocked(call).mockResolvedValue(image);
+  const file = {
+    name: "cached.png",
+    mimeType: "image/png",
+    size: 8,
+    previewSource: "harbor-attachment:batch/cached.png",
+  };
+  const first = render(
+    <MessageImageContext.Provider value={{ sessionId: "chat", childId: null }}>
+      <MessageAttachments files={[file]} />
+    </MessageImageContext.Provider>,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("img", { name: "cached.png" }).getAttribute("src")).toBe(
+      image,
+    ),
+  );
+  expect(call).toHaveBeenCalledTimes(1);
+  first.unmount();
+
+  render(
+    <MessageImageContext.Provider value={{ sessionId: "chat", childId: null }}>
+      <MessageAttachments files={[file]} />
+    </MessageImageContext.Provider>,
+  );
+  expect(screen.getByRole("img", { name: "cached.png" }).getAttribute("src")).toBe(
+    image,
+  );
+  expect(call).toHaveBeenCalledTimes(1);
 });

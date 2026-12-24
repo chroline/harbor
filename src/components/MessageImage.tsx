@@ -1,12 +1,14 @@
 import { ThinkingIndicatorGlyph } from "./ui/thinking-indicator";
 import { createContext, useContext, useEffect, useState } from "react";
-import { call } from "../lib/api";
+import {
+  cachedMessageImage,
+  invalidateMessageImage,
+  readMessageImage,
+  type MessageImageScope,
+} from "../lib/message-image";
 import { LightboxPhoto } from "./ui/lightbox";
 
-export const MessageImageContext = createContext<{
-  sessionId: string;
-  childId: string | null;
-} | null>(null);
+export const MessageImageContext = createContext<MessageImageScope | null>(null);
 
 function decodePath(raw: string): string {
   try {
@@ -61,16 +63,18 @@ export function MessageImage({
   const localPath = src ? localFilePath(src) : undefined;
   const local = !!localPath;
   const source = localPath ?? src;
-  const key = `${context?.sessionId}:${context?.childId}:${source}`;
+  const key = JSON.stringify([context?.sessionId ?? null, context?.childId ?? null, source ?? null]);
+  const cachedUrl = local ? cachedMessageImage(context, source) : undefined;
   const [loaded, setLoaded] = useState<{
     key: string;
     url?: string;
     failed?: boolean;
   } | null>(null);
+  const failed = (loaded?.key === key && loaded.failed) || (!!filePath && !context);
   useEffect(() => {
-    if (!local || !context || !source) return;
+    if (!local || !context || !source || cachedUrl || failed) return;
     let cancelled = false;
-    void call<string>("read_message_image", { ...context, source })
+    void readMessageImage(context, source)
       .then((url) => {
         if (!cancelled) setLoaded({ key, url });
       })
@@ -80,16 +84,14 @@ export function MessageImage({
     return () => {
       cancelled = true;
     };
-  }, [local, context, source, key]);
-  const resolved =
-    local && context
-      ? loaded?.key === key
-        ? loaded.url
-        : undefined
+  }, [local, context, source, key, cachedUrl, failed]);
+  const resolved = failed
+    ? undefined
+    : local && context
+      ? cachedUrl ?? (loaded?.key === key ? loaded.url : undefined)
       : filePath
         ? undefined
         : src;
-  const failed = (loaded?.key === key && loaded.failed) || (!!filePath && !context);
   if (failed || !src)
     return (
       <span
@@ -120,7 +122,10 @@ export function MessageImage({
         alt={alt ?? ""}
         title={title}
         className="max-h-[40rem] max-w-full rounded-lg object-contain"
-        onError={() => setLoaded({ key, failed: true })}
+        onError={() => {
+          invalidateMessageImage(context, source);
+          setLoaded({ key, failed: true });
+        }}
       />
     </LightboxPhoto>
   );

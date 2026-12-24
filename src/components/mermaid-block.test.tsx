@@ -11,9 +11,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RichText } from "./shared";
-import { renderMermaid } from "../lib/mermaid";
+import { cachedMermaid, renderMermaid } from "../lib/mermaid";
 
-vi.mock("../lib/mermaid", () => ({ renderMermaid: vi.fn() }));
+vi.mock("../lib/mermaid", () => ({
+  renderMermaid: vi.fn(),
+  cachedMermaid: vi.fn(() => undefined),
+}));
 vi.mock("../lib/store", () => ({ useStore: () => ({ setError: vi.fn() }) }));
 const image =
   "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E";
@@ -40,6 +43,7 @@ beforeEach(() => {
     removeEventListener() {},
   }));
   vi.mocked(renderMermaid).mockResolvedValue(image);
+  vi.mocked(cachedMermaid).mockReturnValue(undefined);
 });
 afterEach(() => {
   cleanup();
@@ -146,4 +150,29 @@ it("ignores late renders for old source and rerenders when the app theme changes
   expect(
     await screen.findByRole("img", { name: "Mermaid diagram" }),
   ).toBeTruthy();
+});
+
+it("renders cached diagrams synchronously across remounts and debounces only while streaming", async () => {
+  vi.mocked(cachedMermaid).mockReturnValue(image);
+  const view = render(<RichText text={fence(source)} />);
+  expect(screen.getByRole("img", { name: "Mermaid diagram" }).getAttribute("src")).toBe(image);
+  expect(renderMermaid).not.toHaveBeenCalled();
+  view.unmount();
+
+  vi.mocked(cachedMermaid).mockReturnValue(undefined);
+  vi.useFakeTimers();
+  try {
+    render(<RichText text={fence(source)} streaming />);
+    expect(renderMermaid).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(179);
+    });
+    expect(renderMermaid).not.toHaveBeenCalled();
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(renderMermaid).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
