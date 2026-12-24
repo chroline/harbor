@@ -1350,15 +1350,22 @@ a {
   line-height: 1.45;
 }
 /* Give Settings text inputs a clear resting well while keeping Fluid hover/focus lift. */
-.settings-text-field div:has(> input):not(:focus-within) {
-  box-shadow: inset 0 0 0 0.0625rem var(--border);
-  background: color-mix(in srgb, var(--background) 55%, transparent);
-}
 .settings-text-field textarea {
   box-shadow: inset 0 0 0 0.0625rem var(--border);
   background: color-mix(in srgb, var(--background) 55%, transparent);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.5rem 0.75rem;
+  outline: none;
+  transition:
+    background-color 80ms ease,
+    box-shadow 80ms ease;
+}
+.settings-text-field textarea:hover:not(:focus) {
+  background: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+.settings-text-field textarea:focus {
+  background: var(--card);
+  box-shadow: inset 0 0 0 0.0625rem var(--focus-ring);
 }
 .editor-setting.harbor-picker {
   width: var(--settings-control-width, 16.5rem);
@@ -1368,17 +1375,67 @@ a {
   width: var(--settings-control-width, 16.5rem);
   flex-shrink: 0;
 }
-.settings-connection-actions {
+.settings-inline-field {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  flex-shrink: 0;
-  width: var(--settings-control-width, 16.5rem);
+  gap: 0.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--background) 55%, transparent);
+  box-shadow: inset 0 0 0 0.0625rem var(--border);
+  transition:
+    background-color 80ms ease,
+    box-shadow 80ms ease;
 }
-.settings-connection-actions > :first-child {
+.settings-inline-field:has(> .settings-inline-action) {
+  padding-right: 0.25rem;
+}
+.settings-inline-field:hover:not(:has(> input:focus)) {
+  background: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+.settings-inline-field:has(> input:focus) {
+  background: var(--card);
+  box-shadow: inset 0 0 0 0.0625rem var(--focus-ring);
+}
+.settings-inline-field[data-invalid="true"] {
+  box-shadow: inset 0 0 0 0.0625rem color-mix(in srgb, var(--destructive) 55%, transparent);
+}
+.settings-inline-field[data-invalid="true"]:has(> input:focus) {
+  background: var(--card);
+  box-shadow: inset 0 0 0 0.0625rem var(--destructive);
+}
+.settings-inline-input {
   flex: 1;
   min-width: 0;
-  width: auto;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 0.75rem;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  outline: none;
+}
+.settings-inline-field:has(> .settings-inline-action) .settings-inline-input {
+  padding-right: 0.25rem;
+}
+.settings-inline-input::placeholder {
+  color: var(--muted-foreground);
+}
+.settings-inline-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.settings-inline-action {
+  flex-shrink: 0;
+  border-radius: 0.25rem;
+  padding-inline: 0.625rem;
+}
+.settings-connection-actions {
+  flex-shrink: 0;
+  width: var(--settings-control-width, 16.5rem);
 }
 .setting-row [role="alert"] {
   color: light-dark(#b91c1c, var(--destructive));

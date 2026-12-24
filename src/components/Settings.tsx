@@ -18,7 +18,7 @@ import {
   Sun,
 } from "@/lib/icons";
 import { Button } from "./ui/button";
-import { Field, Picker } from "./fluid";
+import { Picker } from "./fluid";
 import { Switch } from "./ui/switch";
 import { providerGlyph } from "./shared";
 import { ProviderEditor } from "./ProviderEditor";
@@ -222,17 +222,18 @@ function Connections() {
             </div>
             {desktop && linearConnected === false && (
               <form
-                className="settings-connection-actions"
+                className="settings-inline-field settings-connection-actions"
+                data-invalid={linearError ? "true" : undefined}
                 onSubmit={(event) => {
                   event.preventDefault();
                   void runLinear("save");
                 }}
               >
-                <Field
+                <input
                   aria-label="Linear API key"
                   aria-invalid={linearError ? true : undefined}
                   aria-describedby={linearError ? linearErrorId : undefined}
-                  className="settings-text-field"
+                  className="settings-inline-input"
                   type="password"
                   autoComplete="off"
                   autoCapitalize="off"
@@ -240,9 +241,18 @@ function Connections() {
                   placeholder="Personal API key"
                   value={linearKey}
                   disabled={busy}
-                  onValueChange={setLinearKey}
+                  onChange={(event) => {
+                    setLinearKey(event.target.value);
+                    if (linearError) setLinearError(null);
+                  }}
                 />
-                <Button type="submit" disabled={busy}>
+                <Button
+                  className="settings-inline-action"
+                  type="submit"
+                  size="compact"
+                  variant={linearKey.trim() ? "primary" : "secondary"}
+                  loading={busy}
+                >
                   Save
                 </Button>
               </form>
