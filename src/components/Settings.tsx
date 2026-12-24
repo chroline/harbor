@@ -629,7 +629,6 @@ export function Settings() {
                         </span>
                         <span className="settings-agent-meta">
                           <strong>{provider.name}</strong>
-                          <code>{provider.command}</code>
                         </span>
                         <span className="settings-agent-action" aria-hidden="true">
                           <span>{isOpen ? "Editing" : "Configure"}</span>
