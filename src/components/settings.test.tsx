@@ -306,14 +306,17 @@ it.each([undefined, null, "invalid"])("shows Automatic for missing or invalid ti
   expect(screen.getByRole("combobox", { name: "Time of day" }).textContent).toContain("Automatic");
 });
 
-it("offers exactly the supported providers in the connections list without an agent dropdown or custom-agent creation", async () => {
+it("offers exactly the supported providers in the connections list without an agent dropdown, command badges, or custom-agent creation", async () => {
   mock.providers = supportedProviders;
   render(<Settings />);
   expect(screen.queryByRole("button", { name: "Custom agent" })).toBeNull();
   expect(screen.queryByRole("combobox", { name: "Agent connection" })).toBeNull();
-  const agentLabels = supportedProviders.map((provider) => provider.name);
-  for (const name of agentLabels) {
-    expect(screen.getByRole("button", { name: new RegExp(name, "i") })).toBeTruthy();
+  for (const provider of supportedProviders) {
+    const button = screen.getByRole("button", {
+      name: new RegExp(provider.name, "i"),
+    });
+    expect(button).toBeTruthy();
+    expect(button.querySelector("code")).toBeNull();
   }
 });
 
