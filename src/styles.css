@@ -1895,6 +1895,7 @@ html.standalone {
   position: absolute;
   right: 0;
   top: 50%;
+  z-index: 1;
   width: 1.125rem;
   height: 1.125rem;
   padding: 0;

@@ -1,4 +1,6 @@
 import { readSavedView } from "./navigation";
+import { CLOSED_AGENT_TABS_KEY } from "./persisted-session-ids";
+import { PINNED_CHATS_KEY } from "./pinned-chats";
 
 /** Bootstrap is authoritative; remove UI references to chats deleted by migration. */
 export function reconcileStorage(storage: Storage, sessions: ReadonlySet<string>) {
@@ -10,7 +12,7 @@ export function reconcileStorage(storage: Storage, sessions: ReadonlySet<string>
   }
   const view = readSavedView(storage.getItem("harbor.last-view"));
   if (typeof view !== "string" && !sessions.has(view.session)) storage.setItem("harbor.last-view", JSON.stringify("home"));
-  for (const key of ["harbor.pinned-chats.v1", "harbor.unseen-turns.v1"]) {
+  for (const key of [PINNED_CHATS_KEY, "harbor.unseen-turns.v1", CLOSED_AGENT_TABS_KEY]) {
     const raw = storage.getItem(key);
     if (raw === null) continue;
     try {

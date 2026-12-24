@@ -11,6 +11,14 @@ pub fn mark_disconnected(session: &mut SessionRecord) {
     }
 }
 
+pub fn can_resume_with(acp_session_id: Option<&str>, caps: &AgentCapabilities) -> bool {
+    acp_session_id.is_some_and(|id| !id.is_empty()) && (caps.load_session || caps.resume_session)
+}
+
+pub fn can_resume(session: &SessionRecord) -> bool {
+    can_resume_with(session.acp_session_id.as_deref(), &session.capabilities)
+}
+
 pub fn request(
     session: &SessionRecord,
     caps: &AgentCapabilities,
@@ -30,14 +38,15 @@ pub fn request(
         .as_ref()
         .filter(|id| !id.is_empty())
         .ok_or("No saved ACP session ID")?;
-    let method = if caps.load_session {
-        "session/load"
-    } else if caps.resume_session {
-        "session/resume"
-    } else {
+    if !can_resume_with(Some(id), caps) {
         return Err(
             "This provider cannot reopen saved sessions. The transcript is preserved.".into(),
         );
+    }
+    let method = if caps.load_session {
+        "session/load"
+    } else {
+        "session/resume"
     };
     params["sessionId"] = json!(id);
     Ok((method, params))

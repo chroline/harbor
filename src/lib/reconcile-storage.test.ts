@@ -12,6 +12,7 @@ it("removes deleted chat references and preserves working UI preferences", () =>
   localStorage.setItem("harbor.last-view", JSON.stringify({session:"removed"}));
   localStorage.setItem("harbor.pinned-chats.v1", '["removed","keep"]');
   localStorage.setItem("harbor.unseen-turns.v1", '["removed","keep"]');
+  localStorage.setItem("harbor.closed-agent-tabs.v1", '["removed","keep"]');
   localStorage.setItem("harbor.sidebar-order.v1", JSON.stringify({workspaces:["repo"],"chats:repo":["removed","keep"],pinned:["removed"]}));
   localStorage.setItem("harbor.sidebar", "preserve");
   for (let i=0;i<2;i++) reconcileStorage(localStorage, new Set(["keep"]));
@@ -22,6 +23,7 @@ it("removes deleted chat references and preserves working UI preferences", () =>
   expect(JSON.parse(localStorage.getItem("harbor.sidebar-order.v1")!)).toEqual({workspaces:["repo"],"chats:repo":["keep"],pinned:[]});
   expect(localStorage.getItem("harbor.pinned-chats.v1")).toBe('["keep"]');
   expect(localStorage.getItem("harbor.unseen-turns.v1")).toBe('["keep"]');
+  expect(localStorage.getItem("harbor.closed-agent-tabs.v1")).toBe('["keep"]');
   expect(localStorage.getItem("harbor.sidebar")).toBe("preserve");
 });
 it("has supported providers and rejects stale/custom IDs at command boundaries", () => {

@@ -374,7 +374,7 @@ impl Rpc {
                 Ok(reply) => reply?,
                 Err(_) => {
                     self.pending.lock().await.remove(&key);
-                    return Err(format!("{method} timed out"));
+                    return Err(request_timeout_error(method));
                 }
             }
         } else { wait.await? };
@@ -903,11 +903,21 @@ impl Rpc {
         self.disconnected("Agent stopped").await;
     }
 }
+pub fn request_timeout_error(method: &str) -> String {
+    format!("{method} timed out")
+}
+
+pub fn is_request_timeout(error: &str, method: &str) -> bool {
+    error == request_timeout_error(method)
+}
+
 pub async fn stop_child(child: &mut Child) {
     #[cfg(unix)]
-    if let Some(pid) = child.id() {
+    let pgid = child.id().map(|pid| -(pid as i32));
+    #[cfg(unix)]
+    if let Some(pgid) = pgid {
         unsafe {
-            libc::kill(-(pid as i32), libc::SIGTERM);
+            libc::kill(pgid, libc::SIGTERM);
         }
     }
     if tokio::time::timeout(Duration::from_secs(2), child.wait())
@@ -915,6 +925,12 @@ pub async fn stop_child(child: &mut Child) {
         .is_ok()
     {
         return;
+    }
+    #[cfg(unix)]
+    if let Some(pgid) = pgid {
+        unsafe {
+            libc::kill(pgid, libc::SIGKILL);
+        }
     }
     let _ = child.start_kill();
     let _ = child.wait().await;
@@ -1459,5 +1475,44 @@ mod tests {
         task.await.unwrap().unwrap();
         assert!(rpc.inbound.lock().await.is_empty());
         rpc.stop().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_child_kills_entire_process_group_on_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("grandchild.pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg("trap '' TERM; sleep 30 & echo $! > \"$1\"; wait")
+            .arg("sh")
+            .arg(&pid_file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        let mut child = cmd.spawn().unwrap();
+        let grandchild: i32 = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(text) = std::fs::read_to_string(&pid_file) {
+                    if let Ok(pid) = text.trim().parse::<i32>() {
+                        return pid;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(unsafe { libc::kill(grandchild, 0) }, 0);
+        stop_child(&mut child).await;
+        // Wait briefly for the kernel to reap the SIGKILLed grandchild.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while unsafe { libc::kill(grandchild, 0) } == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("grandchild process survived stop_child");
     }
 }

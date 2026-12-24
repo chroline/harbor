@@ -121,6 +121,10 @@ import {
 import { useShellLayout, WINDOW_GUTTER } from "./lib/shell-layout";
 import { NO_WORKSPACE_ID, useSidebarOrder } from "./lib/sidebar-order";
 import { usePinnedChats } from "./lib/pinned-chats";
+import {
+  CLOSED_AGENT_TABS_KEY,
+  usePersistedSessionIds,
+} from "./lib/persisted-session-ids";
 import { restoreRootDraft } from "./lib/root-draft";
 import { useUnseenTurns } from "./lib/unseen-turns";
 import { transitionPage } from "./lib/page-transition";
@@ -424,7 +428,10 @@ export default function App() {
   };
   const [taskView, setTaskView] = useState<TaskView>();
   // Closing a worker tab only hides it. Tasks can reopen the same conversation.
-  const [closedAgentTabs, setClosedAgentTabs] = useState<string[]>([]);
+  const [closedAgentTabs, setClosedAgentTabs] = usePersistedSessionIds(
+    CLOSED_AGENT_TABS_KEY,
+    savedSessionIds,
+  );
   const go = (next: View, tasks?: TaskView) => {
     setSearch(false);
     if (typeof next === "object" && closedAgentTabs.includes(next.session))
@@ -1261,8 +1268,14 @@ export default function App() {
                 closedAgentTabs={closedAgentTabs}
                 onCloseConversation={() => go("home")}
                 onCloseProjectAgent={(id) => {
-                  setClosedAgentTabs(ids => [...ids, id]);
-                  if (id === active.id && active.parentSessionId) go({ session: active.parentSessionId }, taskView);
+                  setClosedAgentTabs((ids) => (ids.includes(id) ? ids : [...ids, id]));
+                  if (id === active.id) {
+                    if (active.parentSessionId && sessions.some((s) => s.id === active.parentSessionId)) {
+                      go({ session: active.parentSessionId }, taskView);
+                    } else {
+                      go("home");
+                    }
+                  }
                 }}
                 onOpenProjectAgent={(id, tasks, child) => go({ session: id, ...(child ? { child } : {}) }, tasks)}
                 onConversationChange={(child) => go({ session: active.id, ...(child ? { child } : {}) })}

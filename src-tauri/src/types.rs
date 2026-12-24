@@ -85,6 +85,10 @@ pub enum CommandRequest {
         collapsed: bool,
         animate: bool,
     },
+    SetActiveSession {
+        #[ts(rename = "sessionId")]
+        session_id: Option<String>,
+    },
     ListEditors,
     ProbeProvider {
         #[ts(rename = "providerId")]

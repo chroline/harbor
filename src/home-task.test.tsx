@@ -58,10 +58,33 @@ vi.mock("./components/ModelMenu", () => ({
 }));
 vi.mock("./components/BackgroundProcesses", () => ({ BackgroundProcesses: () => null }));
 vi.mock("./components/Chat", () => ({
-  Chat: ({ session, selectedWorker, starting }: { session: SessionRecord; selectedWorker?: string | null; starting?: { text: string } }) => (
-    <div aria-label="Active chat" data-starting={starting?.text}>
+  Chat: ({
+    session,
+    selectedWorker,
+    starting,
+    closedAgentTabs = [],
+    onCloseProjectAgent,
+  }: {
+    session: SessionRecord;
+    selectedWorker?: string | null;
+    starting?: { text: string };
+    closedAgentTabs?: string[];
+    onCloseProjectAgent?: (id: string) => void;
+  }) => (
+    <div
+      aria-label="Active chat"
+      data-starting={starting?.text}
+      data-closed-agents={closedAgentTabs.join(",")}
+    >
       {session.title}
       {selectedWorker && <span data-testid="selected-worker">{selectedWorker}</span>}
+      {onCloseProjectAgent && (
+        <button
+          type="button"
+          aria-label="Close current agent tab"
+          onClick={() => onCloseProjectAgent(session.id)}
+        />
+      )}
       <textarea aria-label="Chat draft" value={session.draft} readOnly />
     </div>
   ),
@@ -1726,4 +1749,56 @@ it("reorders workspaces, workspace chats, and pins independently and restores th
   expect(ids("Workspaces")).toEqual(["workspace", NO_WORKSPACE_ID]);
   expect(ids("Workspaces", "chats:workspace")).toEqual(["second-chat", session.id]);
   expect(ids("Pinned")).toEqual(["second-chat", session.id]);
+});
+
+it("persists closed project agent tabs across remounts and falls back to home when parent is missing", async () => {
+  const lead = {
+    ...session,
+    id: "lead",
+    title: "OTel Cleanup",
+    projectId: "repo",
+    isOrchestrator: true,
+    parentSessionId: null,
+  };
+  const errored = {
+    ...session,
+    id: "errored-worker",
+    title: "Independent code quality review",
+    projectId: "repo",
+    isOrchestrator: false,
+    parentSessionId: lead.id,
+    status: "error",
+    error: "session/new timed out",
+  };
+  mocks.projectActiveId = lead.id;
+  mocks.initialSessions = [lead, errored];
+  localStorage.setItem("harbor.closed-agent-tabs.v1", JSON.stringify(["deleted-id", "deleted-id"]));
+  localStorage.setItem("harbor.last-view", JSON.stringify({ session: errored.id }));
+
+  const first = render(<App />);
+  await waitFor(() =>
+    expect(JSON.parse(localStorage.getItem("harbor.closed-agent-tabs.v1") ?? "[]")).toEqual([]),
+  );
+  expect(screen.getByLabelText("Active chat").textContent).toContain(errored.title);
+  fireEvent.click(screen.getByRole("button", { name: "Close current agent tab" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("Active chat").textContent).toContain(lead.title),
+  );
+  expect(JSON.parse(localStorage.getItem("harbor.closed-agent-tabs.v1") ?? "[]")).toEqual([
+    errored.id,
+  ]);
+  first.unmount();
+
+  const second = render(<App />);
+  expect(
+    screen.getByLabelText("Active chat").getAttribute("data-closed-agents"),
+  ).toBe(errored.id);
+  second.unmount();
+
+  // If the parent session is archived/missing, closing the active agent falls back to home.
+  mocks.initialSessions = [errored];
+  localStorage.setItem("harbor.last-view", JSON.stringify({ session: errored.id }));
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Close current agent tab" }));
+  await waitFor(() => expect(screen.queryByLabelText("Active chat")).toBeNull());
 });

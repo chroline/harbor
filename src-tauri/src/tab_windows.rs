@@ -174,6 +174,7 @@ pub async fn detach_task_tab(
     })?;
     #[cfg(target_os = "macos")]
     crate::window_chrome::install(&window);
+    state.idle_workers.cancel(&session_id);
     let _ = state.app.emit("task-tabs-changed", &session_id);
     Ok(())
 }
@@ -215,6 +216,9 @@ pub fn destroyed(state: Arc<AppState>, label: &str) {
             }
         }
         let _ = state.app.emit("task-tabs-changed", &tab.session_id);
+        state
+            .idle_workers
+            .schedule(state.clone(), tab.session_id.clone());
     });
 }
 

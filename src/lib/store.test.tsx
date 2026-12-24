@@ -166,6 +166,7 @@ it("reconnects only the open chat and stops recovery when it closes", async () =
   act(() => mock.handlers.get("session-changed")!({ payload: sessions[1] }));
   await act(() => result.current.refresh());
   expect(mock.call.mock.calls.map(([command]) => command)).toEqual([
+    "set_active_session",
     "bootstrap",
   ]);
 });
