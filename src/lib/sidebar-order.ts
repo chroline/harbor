@@ -1,11 +1,24 @@
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
-import { ArrowDown, ArrowUp } from "./icons";
 import { moveToSlot, slotAtPosition } from "./reorder-slots";
 
 export const SIDEBAR_ORDER_KEY = "harbor.sidebar-order.v1";
 export const NO_WORKSPACE_ID = "__no_workspace__";
 type Orders = Record<string, string[]>;
 type Placement = "before" | "after";
+
+export type SidebarReorderProps = Pick<
+  HTMLAttributes<HTMLElement>,
+  "aria-describedby" | "onPointerDown" | "onDragStart" | "onKeyDownCapture"
+> & {
+  "data-reorder-id": string;
+  "data-reorder-group": string;
+  "data-reorder-dragging"?: "true";
+};
+
+export type SidebarReorderRow = {
+  props: SidebarReorderProps;
+  position: number;
+};
 type Drag = {
   group: string;
   id: string;
@@ -290,25 +303,21 @@ export function useSidebarOrder(sessionIds?: ReadonlySet<string>) {
         dragging?.group === group ? dragging.order : orders[group],
         id,
       ),
-    row: (group: string, id: string, label: string, ids: string[]) => {
+    row: (
+      group: string,
+      id: string,
+      label: string,
+      ids: string[],
+    ): SidebarReorderRow => {
       const index = ids.indexOf(id);
-      const shift = (direction: -1 | 1) =>
-        move(
-          group,
-          ids,
-          id,
-          label,
-          ids[index + direction],
-          direction < 0 ? "before" : "after",
-        );
-      const props: HTMLAttributes<HTMLElement> & Record<string, unknown> = {
+      const props: SidebarReorderProps = {
         "data-reorder-id": id,
         "data-reorder-group": group,
         "data-reorder-dragging":
           dragging?.group === group && dragging.id === id ? "true" : undefined,
         "aria-describedby": ids.length > 1 ? "sidebar-reorder-help" : undefined,
         onPointerDown: (event) => {
-          // Touch keeps native scrolling and long-press menus; those menus also offer move actions.
+          // Touch keeps native scrolling and long-press menus.
           if (
             event.button !== 0 ||
             event.pointerType === "touch" ||
@@ -365,26 +374,22 @@ export function useSidebarOrder(sessionIds?: ReadonlySet<string>) {
           event.preventDefault();
           event.stopPropagation();
           const direction = event.key === "ArrowUp" ? -1 : 1;
-          if (ids[index + direction]) shift(direction);
+          const target = index >= 0 ? ids[index + direction] : undefined;
+          if (target) {
+            move(
+              group,
+              ids,
+              id,
+              label,
+              target,
+              direction < 0 ? "before" : "after",
+            );
+          }
         },
       };
       return {
         props,
         position: index,
-        actions: [
-          ...(index > 0
-            ? [{ label: "Move up", icon: ArrowUp, onSelect: () => shift(-1) }]
-            : []),
-          ...(index >= 0 && index < ids.length - 1
-            ? [
-                {
-                  label: "Move down",
-                  icon: ArrowDown,
-                  onSelect: () => shift(1),
-                },
-              ]
-            : []),
-        ],
       };
     },
   };

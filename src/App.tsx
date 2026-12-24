@@ -946,8 +946,7 @@ export default function App() {
           <div className="sidebar-window-bar" aria-hidden="true" />
           <SidebarContent className="harbor-sidebar-items">
             <span id="sidebar-reorder-help" className="sr-only">
-              Drag to rearrange, use Option or Alt plus Up or Down, or open the
-              context menu for move actions.
+              Drag to rearrange, or use Option or Alt plus Up or Down.
             </span>
             <span role="status" aria-live="polite" className="sr-only">
               {sidebarOrder.announcement}
@@ -1053,14 +1052,6 @@ export default function App() {
                     <ReorderableWorkspaceItem key={w.id ?? "__no_workspace__"} position={position}>
                       <SidebarRowMenu
                         label={w.name}
-                        reorder={sidebarOrder.row(
-                          "workspaces",
-                          w.id ?? NO_WORKSPACE_ID,
-                          w.name,
-                          sidebarWorkspaces.map(
-                            (item) => item.id ?? NO_WORKSPACE_ID,
-                          ),
-                        )}
                         actions={[
                           {
                             label: "New task",
@@ -1070,6 +1061,14 @@ export default function App() {
                         ]}
                       >
                         <SidebarMenuButton
+                          {...sidebarOrder.row(
+                            "workspaces",
+                            w.id ?? NO_WORKSPACE_ID,
+                            w.name,
+                            sidebarWorkspaces.map(
+                              (item) => item.id ?? NO_WORKSPACE_ID,
+                            ),
+                          ).props}
                           icon={w.id === null ? Home : open ? FolderOpen : Folder}
                           style={
                             {
