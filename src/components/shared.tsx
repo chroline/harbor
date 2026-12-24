@@ -305,6 +305,7 @@ const markdownComponents: Components = {
     return <ChatLink href={href}>{streamLeaves(children, streaming)}</ChatLink>;
   },
   pre: ({ node, children, ...props }) => {
+    const streaming = Boolean(useContext(MarkdownStreaming));
     const code = node?.children.find(
       (child) => child.type === "element" && child.tagName === "code",
     );
@@ -317,6 +318,7 @@ const markdownComponents: Components = {
         return (
           <MermaidBlock
             text={code.children.map(markdownText).join("").replace(/\n$/, "")}
+            streaming={streaming}
           />
         );
       }

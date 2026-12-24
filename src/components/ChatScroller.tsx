@@ -68,7 +68,15 @@ function pointerInMinimapGutter(root: HTMLElement, clientX: number) {
   );
 }
 
-const TranscriptScrollerContext = createContext<(() => void) | null>(null);
+type VirtualLayoutChange = (
+  row: HTMLElement,
+  delta: number,
+  reason: "mount" | "resize",
+) => void;
+
+const TranscriptScrollerContext = createContext<VirtualLayoutChange | null>(
+  null,
+);
 const TranscriptHeightsContext = createContext<Map<string, number> | null>(
   null,
 );
@@ -79,6 +87,7 @@ export function TranscriptRow({
   id,
   anchor = false,
   user = false,
+  className,
   children,
   ref,
   style,
@@ -89,6 +98,7 @@ export function TranscriptRow({
   id: string;
   anchor?: boolean;
   user?: boolean;
+  className?: string;
   children: ReactNode;
   ref?: Ref<HTMLDivElement>;
   style?: CSSProperties;
@@ -97,6 +107,9 @@ export function TranscriptRow({
   virtualMounted?: boolean;
 }) {
   const inScroller = useTranscriptScroller();
+  const rowClassName =
+    [user && "transcript-turn", className].filter(Boolean).join(" ") ||
+    undefined;
   return inScroller ? (
     <MessageScrollerItem
       ref={ref}
@@ -106,7 +119,7 @@ export function TranscriptRow({
       data-virtual-mounted={virtualMounted}
       messageId={id}
       scrollAnchor={anchor}
-      className={user ? "transcript-turn" : undefined}
+      className={rowClassName}
     >
       {children}
     </MessageScrollerItem>
@@ -118,7 +131,7 @@ export function TranscriptRow({
       onBlurCapture={onBlurCapture}
       data-virtual-mounted={virtualMounted}
       data-transcript-row={id}
-      className={user ? "transcript-turn" : undefined}
+      className={rowClassName}
     >
       {children}
     </div>
@@ -131,13 +144,17 @@ export function VirtualTranscriptTurn({
   id,
   anchor = false,
   user = false,
+  className,
   live = false,
+  estimateHeight,
   children,
 }: {
   id: string;
   anchor?: boolean;
   user?: boolean;
+  className?: string;
   live?: boolean;
+  estimateHeight?: () => number;
   children: ReactNode;
 }) {
   const onVirtualLayoutChange = useContext(TranscriptScrollerContext);
@@ -146,11 +163,17 @@ export function VirtualTranscriptTurn({
     typeof IntersectionObserver !== "undefined";
   const heights = useContext(TranscriptHeightsContext);
   const row = useRef<HTMLDivElement>(null);
-  const height = useRef(heights?.get(id) ?? 240);
+  const [estimatedHeight] = useState(
+    () => heights?.get(id) ?? estimateHeight?.() ?? 240,
+  );
+  const lastHeight = useRef(estimatedHeight);
   const [nearby, setNearby] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [focused, setFocused] = useState(false);
   const mounted = !enabled || nearby || revealed || live || focused;
+  const placeholderHeight = mounted
+    ? undefined
+    : (heights?.get(id) ?? lastHeight.current);
 
   useLayoutEffect(() => {
     const element = row.current;
@@ -184,14 +207,20 @@ export function VirtualTranscriptTurn({
   useLayoutEffect(() => {
     const element = row.current;
     if (!element || !mounted) return;
-    const estimatedHeight = height.current;
-    const measure = () => {
-      height.current = element.getBoundingClientRect().height;
-      heights?.set(id, height.current);
+    const measure = (reason: "mount" | "resize") => {
+      const rect = element.getBoundingClientRect();
+      // Ignore hidden panes (e.g. display: none while viewing another tab).
+      if (rect.width === 0 && rect.height === 0) return;
+      const previousHeight = lastHeight.current;
+      const nextHeight = rect.height;
+      lastHeight.current = nextHeight;
+      heights?.set(id, nextHeight);
+      const delta = nextHeight - previousHeight;
+      if (enabled && Math.abs(delta) >= 0.01)
+        onVirtualLayoutChange?.(element, delta, reason);
     };
-    measure();
-    if (enabled && estimatedHeight !== height.current) onVirtualLayoutChange?.();
-    const observer = new ResizeObserver(measure);
+    measure("mount");
+    const observer = new ResizeObserver(() => measure("resize"));
     observer.observe(element);
     return () => observer.disconnect();
   }, [enabled, mounted, heights, id, onVirtualLayoutChange]);
@@ -202,7 +231,12 @@ export function VirtualTranscriptTurn({
       id={id}
       anchor={anchor}
       user={user}
-      style={mounted ? undefined : { height: height.current }}
+      className={className}
+      style={
+        placeholderHeight === undefined
+          ? undefined
+          : { height: placeholderHeight }
+      }
       virtualMounted={mounted}
       onFocusCapture={() => setFocused(true)}
       onBlurCapture={(event) => {
@@ -231,21 +265,52 @@ function ScrollContent({
   const viewport = useRef<HTMLDivElement>(null);
   const { scrollToMessage, scrollToEnd } = useMessageScroller();
   const virtualLayoutHeight = useRef<number | undefined>(undefined);
-  const onVirtualLayoutChange = useCallback(() => {
-    const element = viewport.current;
-    if (!element) return;
-    virtualLayoutHeight.current = element.scrollHeight;
-    // A turn above the viewport can expand while a tool is rendering below
-    // it. Correct the live edge before paint, while the scroller still reports
-    // its position from before that layout change.
-    if (
-      element.hasAttribute("data-autoscrolling") &&
-      !element.hasAttribute("data-pending-scroll") &&
-      !element.getAttribute("data-scrollable")?.split(" ").includes("end")
-    ) {
-      scrollToEnd({ behavior: "instant" });
-    }
-  }, [scrollToEnd]);
+  const navigatingRef = useRef(false);
+  const shiftGlideRef = useRef<((delta: number) => void) | null>(null);
+  const initialOutput = useRef<readonly unknown[] | null>(null);
+  const openingObserver = useRef<ResizeObserver | null>(null);
+  const finishOpening = useCallback(() => {
+    openingObserver.current?.disconnect();
+    openingObserver.current = null;
+    initialOutput.current = null;
+  }, []);
+  const onVirtualLayoutChange = useCallback<VirtualLayoutChange>(
+    (row, delta, reason) => {
+      const element = viewport.current;
+      if (
+        !element ||
+        !delta ||
+        navigatingRef.current ||
+        element.hasAttribute("data-pending-scroll")
+      )
+        return;
+      const scrollableEnd =
+        element.getAttribute("data-scrollable")?.split(" ").includes("end") ??
+        false;
+      // While cold-opening a conversation, keep the latest edge pinned.
+      if (openingObserver.current && !scrollableEnd) {
+        virtualLayoutHeight.current = element.scrollHeight;
+        scrollToEnd({ behavior: "instant" });
+        return;
+      }
+      const viewRect = element.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      // Only rows above the viewport shift visible content. Leaving in-view
+      // growth alone keeps both the live-streaming glide and user-triggered
+      // disclosures (e.g. expanding an activity) undisturbed.
+      const oldBottom = rowRect.bottom - delta;
+      const aboveViewport =
+        reason === "mount"
+          ? rowRect.top < viewRect.top - 1
+          : oldBottom <= viewRect.top + 1;
+      if (!aboveViewport) return;
+      virtualLayoutHeight.current = element.scrollHeight;
+      if (element.scrollTop <= 1) return;
+      element.scrollTop = Math.max(0, element.scrollTop + delta);
+      shiftGlideRef.current?.(delta);
+    },
+    [scrollToEnd],
+  );
   const scrollFrame = useRef<HTMLDivElement>(null);
   const pointerX = useRef<number | null>(null);
   const [currentItemId, setCurrentItemId] = useState<string | null>(null);
@@ -287,12 +352,12 @@ function ScrollContent({
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element || !minimapItems.length) return;
+    const ids = new Set(minimapItems.map((item) => item.id));
     let frame = 0;
     const sync = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const readingLine = element.getBoundingClientRect().top + 80;
-        const ids = new Set(minimapItems.map((item) => item.id));
         let current = minimapItems[0].id;
         for (const row of element.querySelectorAll<HTMLElement>(
           "[data-message-id]",
@@ -320,13 +385,6 @@ function ScrollContent({
   }, [minimapItems]);
   const onPosition = useRef(onScrollPosition);
   onPosition.current = onScrollPosition;
-  const initialOutput = useRef<readonly unknown[] | null>(null);
-  const openingObserver = useRef<ResizeObserver | null>(null);
-  const finishOpening = useCallback(() => {
-    openingObserver.current?.disconnect();
-    openingObserver.current = null;
-    initialOutput.current = null;
-  }, []);
   const liveEdge = useRef(true);
   const lastRequest = useRef(requestId);
   const reducedMotion = useReducedMotion();
@@ -405,6 +463,12 @@ function ScrollContent({
       gliding = false;
       lastTime = 0;
       previousTop = -Infinity;
+    };
+
+    shiftGlideRef.current = (delta: number) => {
+      if (!gliding) return;
+      targetTop = Math.max(0, targetTop + delta);
+      if (Number.isFinite(previousTop)) previousTop = Math.max(0, previousTop + delta);
     };
 
     const step = (now: number) => {
@@ -504,6 +568,7 @@ function ScrollContent({
     }
 
     cleanupViewport.current = () => {
+      shiftGlideRef.current = null;
       stopGlide();
       element.removeEventListener("wheel", onWheel);
       element.removeEventListener("touchmove", onTouchMove);
@@ -579,10 +644,15 @@ function ScrollContent({
                 rect.top <= bounds.bottom + root.clientHeight + TURN_OVERSCAN
               );
             });
-            flushSync(() => {
-              for (const row of candidates)
-                row.dispatchEvent(new Event(REVEAL_TURN_EVENT));
-            });
+            navigatingRef.current = true;
+            try {
+              flushSync(() => {
+                for (const row of candidates)
+                  row.dispatchEvent(new Event(REVEAL_TURN_EVENT));
+              });
+            } finally {
+              navigatingRef.current = false;
+            }
             return scrollToMessage(id, { ...options, behavior: "auto" });
           }}
         />

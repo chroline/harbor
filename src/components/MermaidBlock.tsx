@@ -1,7 +1,7 @@
 import { ThinkingIndicator } from "./ui/thinking-indicator";
 import { useEffect, useState } from "react";
 import { Code, Scaling } from "@/lib/icons";
-import { renderMermaid } from "@/lib/mermaid";
+import { cachedMermaid, renderMermaid } from "@/lib/mermaid";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -18,7 +18,13 @@ import {
 } from "./MermaidCanvas";
 import "./mermaid-block.css";
 
-export function MermaidBlock({ text }: { text: string }) {
+export function MermaidBlock({
+  text,
+  streaming = false,
+}: {
+  text: string;
+  streaming?: boolean;
+}) {
   const [dark, setDark] = useState(() =>
     document.documentElement.classList.contains("dark"),
   );
@@ -43,10 +49,12 @@ export function MermaidBlock({ text }: { text: string }) {
     return () => observer.disconnect();
   }, []);
 
+  const cached = cachedMermaid(text, dark);
+
   useEffect(() => {
+    if (cached) return;
     let cancelled = false;
-    // Avoid parsing every streamed token, and discard queued or stale renders.
-    const timer = setTimeout(() => {
+    const run = () => {
       renderMermaid(text, dark, () => cancelled).then(
         (image) => {
           if (!cancelled) setResult({ text, dark, image });
@@ -55,16 +63,24 @@ export function MermaidBlock({ text }: { text: string }) {
           if (!cancelled) setResult({ text, dark, failed: true });
         },
       );
-    }, 180);
+    };
+    if (!streaming) {
+      run();
+      return () => {
+        cancelled = true;
+      };
+    }
+    // Avoid parsing every streamed token, and discard queued or stale renders.
+    const timer = setTimeout(run, 180);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [text, dark]);
+  }, [text, dark, streaming, cached]);
 
   const current =
     result?.text === text && result.dark === dark ? result : undefined;
-  const image = current?.image;
+  const image = cached ?? current?.image;
 
   return (
     <Dialog

@@ -2,7 +2,7 @@ import { useContext, useEffect, useState, type ReactNode } from "react";
 import { FileText, X } from "@/lib/icons";
 import { LightboxPhoto } from "./ui/lightbox";
 import { MessageImageContext } from "./MessageImage";
-import { call } from "../lib/api";
+import { cachedMessageImage, readMessageImage } from "../lib/message-image";
 
 type AttachmentFile = {
   name: string;
@@ -82,18 +82,20 @@ function FileChip({
 
 function useSavedPreview(file: AttachmentFile) {
   const context = useContext(MessageImageContext);
+  const canLoad =
+    !file.previewUrl &&
+    file.mimeType.startsWith("image/") &&
+    !!file.previewSource &&
+    !!context;
+  const cachedUrl = canLoad
+    ? cachedMessageImage(context, file.previewSource)
+    : undefined;
   const [loaded, setLoaded] = useState<{ source: string; url?: string }>();
   useEffect(() => {
-    if (
-      file.previewUrl ||
-      !file.mimeType.startsWith("image/") ||
-      !file.previewSource ||
-      !context
-    )
-      return;
+    if (!canLoad || !file.previewSource || !context || cachedUrl) return;
     let cancelled = false;
     const source = file.previewSource;
-    void call<string>("read_message_image", { ...context, source })
+    void readMessageImage(context, source)
       .then((url) => {
         if (!cancelled) setLoaded({ source, url });
       })
@@ -104,11 +106,11 @@ function useSavedPreview(file: AttachmentFile) {
     return () => {
       cancelled = true;
     };
-  }, [file.previewUrl, file.previewSource, file.mimeType, context]);
+  }, [canLoad, file.previewSource, context, cachedUrl]);
   const settled = loaded?.source === file.previewSource ? loaded : undefined;
   return {
-    url: file.previewUrl ?? settled?.url,
-    failed: !file.previewUrl && !!settled && !settled.url,
+    url: file.previewUrl ?? cachedUrl ?? settled?.url,
+    failed: !file.previewUrl && !cachedUrl && !!settled && !settled.url,
   };
 }
 

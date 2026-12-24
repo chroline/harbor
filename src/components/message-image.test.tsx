@@ -10,11 +10,13 @@ import {
 import { MessageImageContext } from "./MessageImage";
 import { RichText } from "./shared";
 import { call } from "../lib/api";
+import { clearMessageImageCache } from "../lib/message-image";
 
 vi.mock("../lib/api", () => ({ call: vi.fn() }));
 vi.mock("../lib/store", () => ({ useStore: () => ({ setError: vi.fn() }) }));
 afterEach(() => {
   cleanup();
+  clearMessageImageCache();
   vi.resetAllMocks();
 });
 
@@ -116,4 +118,41 @@ it("decodes percent-encoded relative Markdown image paths", async () => {
     childId: null,
     source: "shots/my shot.png",
   });
+});
+
+it("reuses cached local images across remounts and invalidates on load error", async () => {
+  vi.mocked(call).mockResolvedValue(image);
+  const scope = { sessionId: "chat", childId: null };
+  const first = render(
+    <MessageImageContext.Provider value={scope}>
+      <RichText text="![Cached](shots/cached.png)" />
+    </MessageImageContext.Provider>,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("img", { name: "Cached" }).getAttribute("src")).toBe(
+      image,
+    ),
+  );
+  expect(call).toHaveBeenCalledTimes(1);
+  first.unmount();
+
+  const second = render(
+    <MessageImageContext.Provider value={scope}>
+      <RichText text="![Cached](shots/cached.png)" />
+    </MessageImageContext.Provider>,
+  );
+  const img = screen.getByRole("img", { name: "Cached" });
+  expect(img.getAttribute("src")).toBe(image);
+  expect(call).toHaveBeenCalledTimes(1);
+
+  fireEvent.error(img);
+  expect(screen.getByText("Cached — Image unavailable")).toBeTruthy();
+  second.unmount();
+
+  render(
+    <MessageImageContext.Provider value={scope}>
+      <RichText text="![Cached](shots/cached.png)" />
+    </MessageImageContext.Provider>,
+  );
+  await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
 });
