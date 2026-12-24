@@ -236,7 +236,7 @@ function TaskPlan({
           Plan · {completed} of {steps.length}
         </span>
         <ChevronRight
-          size={rem(13)}
+          size={rem(14)}
           className="project-task-plan-chevron"
           aria-hidden="true"
         />
@@ -404,7 +404,7 @@ function TaskCard({
               )}
               {onOpen && (
                 <ChevronRight
-                  size={rem(13)}
+                  size={rem(14)}
                   className="project-task-chevron"
                   aria-hidden="true"
                 />
