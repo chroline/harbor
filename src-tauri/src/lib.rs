@@ -79,6 +79,7 @@ pub struct AppState {
     pull_requests: pull_requests::Cache,
     // Tasks whose conversation exists but whose worktree and agent are still starting.
     pending_sessions: StdMutex<HashMap<String, PendingSession>>,
+    idle_workers: project_agents::IdleWorkers,
     quitting: AtomicBool,
 }
 struct PendingSession {
@@ -230,20 +231,20 @@ impl AppState {
     /// `session/prompt` is only the turns Harbor starts. An agent can keep
     /// executing after that response, and the updates are ordinary session
     /// traffic. Follow those for every provider.
-    fn note_external_turn(&self, id: &str, payload: &Value, rpc: &Rpc) {
+    fn note_external_turn(&self, id: &str, payload: &Value, rpc: &Rpc) -> bool {
         let Some(turn) = sessions::external_turn(&payload["update"], rpc.runtime.turn_status_metadata) else {
-            return;
+            return false;
         };
         let Some(wire_id) = payload["sessionId"].as_str() else {
-            return;
+            return false;
         };
         let Ok(session) = self.db.get::<SessionRecord>("session", id) else {
-            return;
+            return false;
         };
         if !session_accepts_turn(&session, wire_id)
             || sessions::external_turn_status(&session.status, turn, rpc.busy.load(Ordering::SeqCst)).is_none()
         {
-            return;
+            return false;
         }
         let mut transitioned = None;
         if self
@@ -258,12 +259,14 @@ impl AppState {
             })
             .is_err()
         {
-            return;
+            return false;
         }
         if transitioned == Some("completed") {
             self.emit(id, "turn_complete", json!({"stopReason":"end_turn"}));
             self.notify("Agent finished", &session.title);
+            return true;
         }
+        false
     }
     fn update(
         &self,
@@ -308,6 +311,7 @@ impl AppState {
             .ok_or("This agent is disconnected. Reconnect to continue.".into())
     }
     async fn stop(&self, id: &str) {
+        self.idle_workers.cancel(id);
         self.agent_bridge.revoke(id);
         self.prompt_queues.pause_session(self, id);
         self.background_generator.cancel(id).await;
@@ -335,6 +339,7 @@ impl AppState {
         }
     }
     async fn shutdown(&self) {
+        self.idle_workers.cancel_all();
         self.background_generator.stop().await;
         self.command_catalogs.stop().await;
         let terms = {
@@ -538,15 +543,70 @@ async fn probe_provider(
 fn capability(init: &Value) -> AgentCapabilities {
     AgentCapabilities{load_session:init["agentCapabilities"]["loadSession"]==true,resume_session:init["agentCapabilities"]["sessionCapabilities"]["resume"].is_object(),config_options:false,native_handoff:false,native_handoff_reason:"Same-conversation round trip has not been verified for this installed provider/version.".into(),raw:init.clone()}
 }
+#[tauri::command]
+fn set_active_session(
+    state: tauri::State<'_, Arc<AppState>>,
+    session_id: Option<String>,
+) -> Result<(), String> {
+    state
+        .idle_workers
+        .set_active(state.inner().clone(), session_id);
+    Ok(())
+}
+
+pub(crate) enum ConnectError {
+    Retryable(String),
+    Fatal(String),
+}
+impl ConnectError {
+    pub(crate) fn message(self) -> String {
+        match self {
+            Self::Retryable(message) | Self::Fatal(message) => message,
+        }
+    }
+    pub(crate) fn is_retryable(&self) -> bool {
+        matches!(self, Self::Retryable(_))
+    }
+}
+
 async fn connect(
     state: &Arc<AppState>,
     session: &SessionRecord,
     load: bool,
 ) -> Result<SessionRecord, String> {
-    let provider = state.provider(&session.provider_id)?;
+    match connect_once(state, session, load).await {
+        Ok(connected) => Ok(connected),
+        Err(error) => {
+            let message = error.message();
+            let _ = state.update(&session.id, |s| {
+                s.status = "error".into();
+                s.error = Some(message.clone());
+            });
+            Err(message)
+        }
+    }
+}
+
+async fn connect_once(
+    state: &Arc<AppState>,
+    session: &SessionRecord,
+    load: bool,
+) -> Result<SessionRecord, ConnectError> {
+    let provider = state
+        .provider(&session.provider_id)
+        .map_err(ConnectError::Fatal)?;
     if project_agents::is_agent(session) {
-        let support = projects::support(&provider).await?;
-        if support["available"] != true { return Err(support["reason"].as_str().unwrap_or("Project agent is unavailable").into()); }
+        let support = projects::support(&provider)
+            .await
+            .map_err(ConnectError::Fatal)?;
+        if support["available"] != true {
+            return Err(ConnectError::Fatal(
+                support["reason"]
+                    .as_str()
+                    .unwrap_or("Project agent is unavailable")
+                    .into(),
+            ));
+        }
     }
     let session_id = session.id.clone();
     let generation = id();
@@ -596,7 +656,11 @@ async fn connect(
             state.emit(&session_id, kind, payload.clone());
             if kind == "session/update" {
                 if let Some(rpc) = live_rpc_cb.get().and_then(Weak::upgrade) {
-                    state.note_external_turn(&session_id, &payload, &rpc);
+                    if state.note_external_turn(&session_id, &payload, &rpc) {
+                        state
+                            .idle_workers
+                            .schedule(state.clone(), session_id.clone());
+                    }
                 }
             }
             if kind == "request" {
@@ -629,17 +693,13 @@ async fn connect(
             }
         }
     });
-    let agent_server=if project_agents::is_agent(session) {Some(state.agent_bridge.server(state,session).await?)} else {None};
+    let agent_server=if project_agents::is_agent(session) {Some(state.agent_bridge.server(state,session).await.map_err(ConnectError::Fatal)?)} else {None};
     let started = if let Some((server, _))=&agent_server { Rpc::start_project_server(&provider,&session.cwd,sink,server,session.is_orchestrator).await } else { Rpc::start(&provider, &session.cwd, sink).await };
     let rpc = match started {
         Ok(r) => r,
         Err(e) => {
             state.agent_bridge.revoke(&session.id);
-            state.update(&session.id, |s| {
-                s.status = "error".into();
-                s.error = Some(e.clone())
-            })?;
-            return Err(e);
+            return Err(ConnectError::Fatal(e));
         }
     };
     let _ = live_rpc.set(Arc::downgrade(&rpc));
@@ -648,32 +708,39 @@ async fn connect(
         .lock()
         .await
         .insert(session.id.clone(), rpc.clone());
-    let result:Result<SessionRecord,String>=async {
-  let init=rpc.request("initialize",json!({"protocolVersion":1,"clientCapabilities":adapters::client_capabilities(crate::types::require_provider(&provider.id)?),"clientInfo":{"name":"harbor","title":"Harbor","version":"0.1.0"}}),Some(Duration::from_secs(30))).await?;
-  if init["protocolVersion"]!=1{return Err("Agent did not negotiate ACP v1".into())}
+    let classify_request = |method: &str, error: String| {
+        if acp::is_request_timeout(&error, method) {
+            ConnectError::Retryable(error)
+        } else {
+            ConnectError::Fatal(error)
+        }
+    };
+    let result:Result<SessionRecord,ConnectError>=async {
+  let init=rpc.request("initialize",json!({"protocolVersion":1,"clientCapabilities":adapters::client_capabilities(crate::types::require_provider(&provider.id).map_err(ConnectError::Fatal)?),"clientInfo":{"name":"harbor","title":"Harbor","version":"0.1.0"}}),Some(Duration::from_secs(30))).await.map_err(|e|classify_request("initialize",e))?;
+  if init["protocolVersion"]!=1{return Err(ConnectError::Fatal("Agent did not negotiate ACP v1".into()))}
   let mut caps=capability(&init);state.emit(&session.id,"initialized",init.clone());
-  let handoff=adapters::handoff_compatibility(&provider,&init).await?;
+  let handoff=adapters::handoff_compatibility(&provider,&init).await.map_err(ConnectError::Fatal)?;
   caps.native_handoff=handoff.available;caps.native_handoff_reason=handoff.reason;
-  state.update(&session.id,|s|s.capabilities=caps.clone())?;
+  state.update(&session.id,|s|s.capabilities=caps.clone()).map_err(ConnectError::Fatal)?;
   // Existing CLI login is reused. Explicit authentication choices remain available on errors.
-  let (method,mut params)=sessions::request(session,&caps,load)?;
+  let (method,mut params)=sessions::request(session,&caps,load).map_err(ConnectError::Fatal)?;
   if let Some((server, _)) = &agent_server {
-      let instructions = projects::instruction(&state.db, session)?.ok_or("Missing project role")?;
-      projects::configure_session(&adapters::resolve(&provider.id)?.project_orchestration(),
-          &mut params, &init["agentCapabilities"], &instructions, session.is_orchestrator, server)?;
+      let instructions = projects::instruction(&state.db, session).map_err(ConnectError::Fatal)?.ok_or_else(|| ConnectError::Fatal("Missing project role".into()))?;
+      projects::configure_session(&adapters::resolve(&provider.id).map_err(ConnectError::Fatal)?.project_orchestration(),
+          &mut params, &init["agentCapabilities"], &instructions, session.is_orchestrator, server).map_err(ConnectError::Fatal)?;
   }
-  let mut response=rpc.request(method,params,Some(Duration::from_secs(90))).await?;
-  let acp_id=sessions::identity(&response,session.acp_session_id.as_deref(),load)?;
+  let mut response=rpc.request(method,params,Some(Duration::from_secs(90))).await.map_err(|e|classify_request(method,e))?;
+  let acp_id=sessions::identity(&response,session.acp_session_id.as_deref(),load).map_err(ConnectError::Fatal)?;
   if let Some((_, ready)) = agent_server {
       tokio::time::timeout(Duration::from_secs(15), ready).await
-          .map_err(|_| format!("{} did not load Harbor project tools. Check MCP settings and retry.", provider.name))?
-          .map_err(|_| "Project connection closed during tool discovery")?;
+          .map_err(|_| ConnectError::Retryable(format!("{} did not load Harbor project tools. Check MCP settings and retry.", provider.name)))?
+          .map_err(|_| ConnectError::Retryable("Project connection closed during tool discovery".into()))?;
   }
   caps.config_options=response["configOptions"].is_array();
   if load && rpc.plan_protocol.is_supported() && !response["modes"]["currentModeId"].is_string() {
     if let Some(mode)=session.modes["currentModeId"].as_str() {
       let mut config=model_config::from_response(&response);
-      model_config::apply(&rpc,&acp_id,&mut config,&json!({"__legacy_mode":mode}),true).await?;
+      model_config::apply(&rpc,&acp_id,&mut config,&json!({"__legacy_mode":mode}),true).await.map_err(ConnectError::Fatal)?;
       response["modes"]=config.modes.unwrap_or(Value::Null);
     }
   }
@@ -685,20 +752,17 @@ async fn connect(
    response["configOptions"]=config.config_options;response["models"]=config.models;response["modes"]=config.modes.unwrap_or(Value::Null);
   }}
   if load&&method=="session/load"{state.emit(&session.id,"history_reset",json!({"preserveAuthored":project_agents::is_agent(session),"preserveSubagents":session.parent_session_id.is_some()}));}
-  rpc.restore_async_questions(&acp_id, &state.db.answered_request_ids(&session.id)?).await?;
+  rpc.restore_async_questions(&acp_id, &state.db.answered_request_ids(&session.id).map_err(ConnectError::Fatal)?).await.map_err(ConnectError::Fatal)?;
   let has_requests = !rpc.inbound.lock().await.is_empty();
-  state.update(&session.id,|s|{s.acp_session_id=Some(acp_id.clone());s.native_session_id=if caps.native_handoff{Some(acp_id.clone())}else{None};s.status=if has_requests {"needs_input"} else {"idle"}.into();s.mode="gui".into();s.error=None;s.capabilities=caps;s.config_options=response.get("configOptions").cloned().unwrap_or(json!([]));s.models=response["models"].clone();s.modes=response["modes"].clone();})?;
+  state.update(&session.id,|s|{s.acp_session_id=Some(acp_id.clone());s.native_session_id=if caps.native_handoff{Some(acp_id.clone())}else{None};s.status=if has_requests {"needs_input"} else {"idle"}.into();s.mode="gui".into();s.error=None;s.capabilities=caps;s.config_options=response.get("configOptions").cloned().unwrap_or(json!([]));s.models=response["models"].clone();s.modes=response["modes"].clone();}).map_err(ConnectError::Fatal)?;
   {let mut pending=buffer.lock().unwrap();
    let buffered = pending.drain(..).collect::<Vec<_>>();
    for(k,v)in buffered {state.emit(&session.id,&k,v);}replay.store(false,Ordering::SeqCst);}
-  state.emit(&session.id,"connected",json!({"agentInfo":init["agentInfo"],"sessionId":acp_id}));state.db.get("session", &session.id)
+  state.emit(&session.id,"connected",json!({"agentInfo":init["agentInfo"],"sessionId":acp_id}));state.db.get("session", &session.id).map_err(ConnectError::Fatal)
  }.await;
-    if let Err(e) = &result {
+    if result.is_err() {
+        state.generations.lock().unwrap().remove(&session.id);
         state.stop(&session.id).await;
-        let _ = state.update(&session.id, |s| {
-            s.status = "error".into();
-            s.error = Some(e.clone())
-        });
     }
     result
 }
@@ -1062,12 +1126,15 @@ async fn reconnect(
     {
         return Err("Finish or cancel the native turn, then exit the CLI with /exit before returning to Chat. This preserves the latest messages.".into());
     }
+    let had_acp_session = s.acp_session_id.is_some();
     state.stop(&session_id).await;
     state.update(&session_id, |s| {
         s.status = "connecting".into();
         s.mode = "gui".into()
     })?;
-    connect(state.inner(), &s, s.acp_session_id.is_some()).await
+    let connected = connect(state.inner(), &s, had_acp_session).await?;
+    project_agents::after_reconnect(state.inner(), &connected, had_acp_session);
+    Ok(connected)
 }
 #[tauri::command]
 async fn authenticate(
@@ -1434,6 +1501,7 @@ async fn send_prompt_locked_with_origin(state: &Arc<AppState>, session_id: Strin
     }
     rpc.grant_attachment_reads(&paths).await;
     let turn_generation = rpc.turn_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    state.idle_workers.cancel(&session_id);
     state.relay_targets.lock().unwrap().remove(&session_id);
     if let Err(e) = state.update(&session_id, |s| {
         s.status = "working".into();
@@ -1512,7 +1580,10 @@ async fn send_prompt_locked_with_origin(state: &Arc<AppState>, session_id: Strin
                 }
                 .into()
             })?;
-            if !has_questions { state.notify("Agent finished", &s.title); }
+            if !has_questions {
+                state.notify("Agent finished", &s.title);
+                state.idle_workers.schedule(state.clone(), session_id);
+            }
             Ok(())
         }
         Err(e) => {
@@ -1610,6 +1681,9 @@ async fn monitor_question_continuation(state: Arc<AppState>, session_id: String,
                 let pending = !rpc.inbound.lock().await.is_empty();
                 state.emit(&session_id, "turn_complete", json!({"stopReason":reason}));
                 let _ = state.update(&session_id, |s| s.status = if pending {"needs_input"} else if reason == "cancelled" {"idle"} else {"completed"}.into());
+                if !pending {
+                    state.idle_workers.schedule(state.clone(), session_id);
+                }
                 return;
             }
         }
@@ -2595,6 +2669,7 @@ pub fn run() {
                 operations: operations::Operations::default(),
                 pull_requests: pull_requests::Cache::default(),
                 pending_sessions: StdMutex::new(HashMap::new()),
+                idle_workers: project_agents::IdleWorkers::default(),
                 quitting: AtomicBool::new(false),
             });
             app.manage(state.clone());
@@ -2715,6 +2790,7 @@ pub fn run() {
             pull_requests::pull_request_for_session,
             pull_requests::merge_pull_request,
             set_sidebar_collapsed,
+            set_active_session,
             list_editors,
             probe_provider,
             create_session,

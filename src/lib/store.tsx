@@ -350,6 +350,12 @@ export function StoreProvider({
   useEffect(() => {
     for (const session of data.sessions) configuration.observe(session);
   }, [data.sessions, configuration]);
+  const reportedActiveSession = useRef<string | null>(null);
+  useEffect(() => {
+    if (!desktop || !autoReconnect || reportedActiveSession.current === activeSessionId) return;
+    reportedActiveSession.current = activeSessionId;
+    void call("set_active_session", { sessionId: activeSessionId }).catch(() => {});
+  }, [activeSessionId, autoReconnect]);
   useEffect(() => {
     if (!desktop || !ready || !autoReconnect) return;
     // Opening the app should not launch an agent for every saved chat.

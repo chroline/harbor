@@ -87,6 +87,19 @@ impl Queue {
             self.pending.push(item);
         }
     }
+    fn enqueue_agent(&mut self, item: Pending, steer: bool) -> bool {
+        if self.pending.iter().any(|p| p.view.id == item.view.id) {
+            return false;
+        }
+        // Explicit recovery still owns interrupted work after a restart.
+        if !self.snapshot.paused || self.pending.is_empty() {
+            self.enqueue(item);
+            steer
+        } else {
+            self.pending.push(item);
+            false
+        }
+    }
     fn take(&mut self, expected: &str) -> Option<Pending> {
         if self.cancelling
             || self.snapshot.paused
@@ -459,14 +472,7 @@ impl Coordinator {
         };
         let mut interrupt = false;
         let snapshot = self.change(session, &None, |q| {
-            if q.pending.iter().any(|p| p.view.id == message.id) { return; }
-            // Explicit recovery still owns interrupted work after a restart.
-            if steer && (!q.snapshot.paused || q.pending.is_empty()) {
-                q.enqueue(item);
-                interrupt = true;
-            } else {
-                q.pending.push(item);
-            }
+            interrupt = q.enqueue_agent(item, steer);
         });
         self.publish(state, snapshot);
         if interrupt { self.steer(state, session, &None).await; }
@@ -1071,5 +1077,32 @@ mod tests {
         assert!(!q.snapshot.steering);
         assert!(q.snapshot.error.is_none());
         assert!(q.snapshot.paused);
+    }
+
+    #[test]
+    fn empty_paused_queue_resumes_for_new_agent_delivery_but_held_interrupted_work_stays_paused() {
+        let mut q = Queue::default();
+        q.snapshot.paused = true;
+        assert!(!q.enqueue_agent(item("fresh", SubmissionIntent::Send), false));
+        assert!(!q.snapshot.paused);
+        assert!(q.take("fresh").is_some());
+
+        let mut held = item("interrupted", SubmissionIntent::Send);
+        held.agent_message = Some(crate::project_agents::Message {
+            id: "interrupted".into(),
+            project_id: "project".into(),
+            sender_id: "root".into(),
+            sender_title: "Root".into(),
+            recipient_id: "child".into(),
+            text: "First".into(),
+            attachments: vec![],
+            status: "queued".into(),
+            created_at: 0.,
+        });
+        q.failed(held, "Delivery interrupted".into());
+        assert!(!q.enqueue_agent(item("followup", SubmissionIntent::Send), false));
+        assert!(q.snapshot.paused);
+        assert_eq!(q.pending.len(), 2);
+        assert!(q.take("interrupted").is_none());
     }
 }
