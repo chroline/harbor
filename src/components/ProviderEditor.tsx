@@ -15,7 +15,6 @@ import { InputCopy } from "./ui/input-copy";
 import { Banner, BannerDescription, BannerTitle } from "./ui/banner";
 import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
-import { Field } from "./fluid";
 import { call, desktop } from "../lib/api";
 import { array, record, str } from "../lib/protocol";
 import { invalidateProviderConfig } from "../lib/provider-config";
@@ -119,18 +118,21 @@ export function ProviderEditor({
     <>
       <div className="field-label">
         Executable
-        <div className="flex items-center gap-2">
-          <Field
-            className="settings-text-field min-w-0 flex-1"
+        <div className="settings-inline-field">
+          <input
+            className="settings-inline-input"
             aria-label="Executable"
             aria-describedby={commandHelpId}
             disabled={busy}
             value={value.command}
             placeholder={`${provider.command} or /path/to/executable`}
-            onValueChange={setCommand}
+            onChange={(event) => setCommand(event.target.value)}
           />
           <Button
+            className="settings-inline-action"
+            type="button"
             variant="secondary"
+            size="compact"
             disabled={busy || !desktop}
             onClick={() => void browse()}
           >
@@ -200,20 +202,23 @@ export function ProviderEditor({
             </div>
             <div className="field-label">
               Native CLI executable
-              <Field
-                className="settings-text-field"
-                aria-label="Native CLI executable"
-                disabled={busy}
-                placeholder="Optional"
-                value={value.nativeCommand}
-                onValueChange={(nativeCommand) => {
-                  setProbe(null);
-                  setNativeLinked(
-                    nativeCommand.trim() === value.command.trim(),
-                  );
-                  setValue((v) => ({ ...v, nativeCommand }));
-                }}
-              />
+              <div className="settings-inline-field">
+                <input
+                  className="settings-inline-input"
+                  aria-label="Native CLI executable"
+                  disabled={busy}
+                  placeholder="Optional"
+                  value={value.nativeCommand}
+                  onChange={(event) => {
+                    const nativeCommand = event.target.value;
+                    setProbe(null);
+                    setNativeLinked(
+                      nativeCommand.trim() === value.command.trim(),
+                    );
+                    setValue((v) => ({ ...v, nativeCommand }));
+                  }}
+                />
+              </div>
               <small>
                 Only needed when the terminal CLI is a different program.
               </small>
