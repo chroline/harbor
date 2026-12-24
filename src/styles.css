@@ -2341,7 +2341,10 @@ html.standalone {
   box-shadow: var(--shell-card-shadow);
 }
 .review-pane-handle {
-  /* Same grip strip as the left sidebar: 8px, centered on the card edge. */
+  /* Same grip strip as the left sidebar: 8px, shifted half a hairline right so
+     the grip centers on the card's 0.0625rem outside ring (which sits at
+     [0, 0.0625rem] inside .review-pane). Transform avoids subpixel layout
+     rounding on Retina displays. */
   position: relative;
   z-index: 8;
   align-self: stretch;
@@ -2352,6 +2355,7 @@ html.standalone {
   margin-bottom: var(--shell-card-inset);
   margin-left: -0.25rem;
   margin-right: -0.25rem;
+  transform: translateX(0.03125rem);
   cursor: col-resize;
   touch-action: none;
   background: transparent;
@@ -4124,9 +4128,11 @@ html.transitioning *::after {
   --scroll-fade-size: 0.75rem;
 }
 .harbor-sidebar-handle {
-  /* The card is inset on the left only, so its right edge is the shell edge.
-     Center the 8px strip on that edge. position keeps the grip in the strip
-     instead of the window. */
+  /* The card is inset on the left only, so its right edge is the shell edge
+     and its 0.0625rem outside ring sits at [0, 0.0625rem] past it. Shift the
+     8px strip half a hairline right so the grip centers on that ring (using
+     transform to avoid subpixel layout rounding on Retina displays).
+     position keeps the grip in the strip instead of the window. */
   position: relative;
   z-index: 8;
   width: 0.5rem;
@@ -4134,6 +4140,7 @@ html.transitioning *::after {
   margin-bottom: var(--shell-card-inset);
   margin-left: -0.25rem;
   margin-right: -0.25rem;
+  transform: translateX(0.03125rem);
   cursor: col-resize;
   background: transparent;
 }
