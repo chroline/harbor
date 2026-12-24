@@ -32,6 +32,7 @@ import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
 import type { ScheduledWaitContract } from "../lib/bindings/ScheduledWaitContract";
 import "./chat-transcript.css";
 import { diffStats } from "../lib/file-diff";
+import { estimateTurnHeight } from "../lib/transcript-height";
 import {
   toolActivityKind,
   toolActivityLabel,
@@ -601,6 +602,7 @@ export function ChatTranscript({
   const turns: {
     id: string;
     user?: Extract<TimelineEntry, { type: "message" }>["message"];
+    groups: TranscriptGroup[];
     rows: ReactNode[];
   }[] = [];
   // A project can start with a working indicator, tools or a greeting.
@@ -608,21 +610,27 @@ export function ChatTranscript({
   const first = groups[0];
   const startsWithPrompt = first?.type === "message" && first.entry.message.role === "user";
   if (!startsWithPrompt && (first || working || Children.toArray(children).length)) {
-    turns.push({ id: "leading-activity", rows: [] });
+    turns.push({ id: "leading-activity", groups: [], rows: [] });
   }
   groups.forEach((group, index) => {
     if (group.type === "message" && group.entry.message.role === "user") {
       turns.push({
         id: `message:${group.entry.message.id}`,
         user: group.entry.message,
+        groups: [],
         rows: [],
       });
     }
-    turns.at(-1)!.rows.push(rows[index]);
+    const current = turns.at(-1)!;
+    current.groups.push(group);
+    current.rows.push(rows[index]);
   });
+  const hasActiveOutput =
+    responding || (workingWithoutOutput && groups.at(-1)?.type !== "activity");
+  const hasTrailing = hasActiveOutput || Children.toArray(children).length > 0;
   const trailing = (
     <>
-      {(responding || (workingWithoutOutput && groups.at(-1)?.type !== "activity")) && (
+      {hasActiveOutput && (
         <TranscriptRow key="active-output" id="active-output">
           <div className="transcript-activity">
             <TraceLine role="status" className="py-1">
@@ -639,28 +647,41 @@ export function ChatTranscript({
   );
   return (
     <Container {...(inScroller ? {} : { className: "chat-transcript" })}>
-      {turns.map((turn, index) => (
-        <VirtualTranscriptTurn
-          key={turn.id}
-          id={turn.id}
-          live={index === turns.length - 1}
-          user={!!turn.user}
-          anchor={
-            !!turn.user &&
-            latestUser?.type === "message" &&
-            latestUser.message.id === turn.user.id &&
-            !historyUsers.current.has(turn.user.id)
-          }
-        >
-          {turn.user && (
-            <div className="transcript-prompt-header">{turn.rows[0]}</div>
-          )}
-          <div className="transcript-responses">
-            {turn.user ? turn.rows.slice(1) : turn.rows}
-            {index === turns.length - 1 && trailing}
-          </div>
-        </VirtualTranscriptTurn>
-      ))}
+      {turns.map((turn, index) => {
+        const last = index === turns.length - 1;
+        const unanswered =
+          !!turn.user && turn.rows.length <= 1 && (!last || !hasTrailing);
+        return (
+          <VirtualTranscriptTurn
+            key={turn.id}
+            id={turn.id}
+            live={last}
+            user={!!turn.user}
+            className={unanswered ? "transcript-turn-unanswered" : undefined}
+            estimateHeight={() =>
+              estimateTurnHeight(
+                turn.groups,
+                expandedMessages,
+                expandedActivities,
+              )
+            }
+            anchor={
+              !!turn.user &&
+              latestUser?.type === "message" &&
+              latestUser.message.id === turn.user.id &&
+              !historyUsers.current.has(turn.user.id)
+            }
+          >
+            {turn.user && (
+              <div className="transcript-prompt-header">{turn.rows[0]}</div>
+            )}
+            <div className="transcript-responses">
+              {turn.user ? turn.rows.slice(1) : turn.rows}
+              {last && trailing}
+            </div>
+          </VirtualTranscriptTurn>
+        );
+      })}
     </Container>
   );
 }

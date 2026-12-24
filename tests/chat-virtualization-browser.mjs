@@ -116,7 +116,68 @@ assert.equal(
 );
 await jump("Review case 0");
 await jump("Review case 119");
+
+// Reopen cold and scroll upward through unmeasured turns: visible turns must
+// stay stationary without relying on CSS overflow-anchor (absent in WebKit).
+await page.click('#harbor-sidebar [data-sidebar="menu-button"]:has-text("New task")');
+await page.waitForSelector('[aria-label="Describe a new task"]');
+await page.click('#harbor-sidebar [data-sidebar="menu-sub-button"]:has-text("Virtualized chat")');
+await page.waitForSelector('[aria-label="Message your agent"]');
+await page.waitForFunction(() => {
+  const v = document.querySelector('[data-slot="message-scroller-viewport"]');
+  return (
+    v &&
+    !v.hasAttribute("data-pending-scroll") &&
+    Math.abs(v.scrollHeight - v.clientHeight - v.scrollTop) < 5
+  );
+});
+const upwardScroll = await page.evaluate(async () => {
+  const v = document.querySelector('[data-slot="message-scroller-viewport"]');
+  const sleep = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+  const findAnchor = () => {
+    const vr = v.getBoundingClientRect();
+    const mid = vr.top + vr.height / 2;
+    let best = null;
+    let bestDist = Infinity;
+    for (const el of v.querySelectorAll('.transcript-turn[data-virtual-mounted="true"]')) {
+      const r = el.getBoundingClientRect();
+      if (r.bottom > vr.top && r.top < vr.bottom) {
+        const dist = Math.abs((r.top + r.bottom) / 2 - mid);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = el;
+        }
+      }
+    }
+    return best;
+  };
+  let maxJump = 0;
+  for (let i = 0; i < 30 && v.scrollTop > 0; i++) {
+    const anchor = findAnchor();
+    const anchorId = anchor?.dataset.messageId;
+    const beforeTop = anchor?.getBoundingClientRect().top ?? null;
+    const beforeScrollTop = v.scrollTop;
+    const delta = Math.max(-beforeScrollTop, -280);
+    v.dispatchEvent(new WheelEvent("wheel", { deltaY: delta, bubbles: true }));
+    v.scrollTop = beforeScrollTop + delta;
+    await sleep(40);
+    const afterAnchor = anchorId
+      ? v.querySelector(`.transcript-turn[data-message-id="${CSS.escape(anchorId)}"]`)
+      : null;
+    const afterTop = afterAnchor?.getBoundingClientRect().top ?? null;
+    if (beforeTop !== null && afterTop !== null) {
+      maxJump = Math.max(maxJump, Math.abs(Math.round(afterTop - (beforeTop - delta))));
+    }
+  }
+  return { overflowAnchor: getComputedStyle(v).overflowAnchor, maxJump };
+});
+assert.equal(upwardScroll.overflowAnchor, "none");
+assert.ok(
+  upwardScroll.maxJump <= 2,
+  `Upward scrolling through unmeasured turns shifted visible content by ${upwardScroll.maxJump}px`,
+);
+
 console.log(
-  `PASS: ${mounted}/${totalTurns} turns initially mounted; distant jumps, sticky prompts, and streaming position hold`,
+  `PASS: ${mounted}/${totalTurns} turns initially mounted; distant jumps, sticky prompts, upward scrolling, and streaming position hold`,
 );
 if (!globalThis.HARBOR_QA_SPACE) await task.finish({ keep: [] });

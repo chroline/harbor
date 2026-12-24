@@ -37,11 +37,9 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
   scroll-padding: 1.25rem;
-}
-/* While following output, let the scroller move the viewport. Native scroll
-   anchoring would jump to each new line before the smooth glide can run. */
-.conversation-scroll
-  [data-slot="message-scroller-viewport"]:not([data-scrollable~="end"]) {
+  /* ChatScroller compensates above-viewport height changes synchronously
+     before paint so WebKit (no overflow-anchor) and Chromium behave the same
+     without double-anchoring or interrupting the follow-output glide. */
   overflow-anchor: none;
 }
 .conversation-scroll [data-slot="message-scroller-content"] {
@@ -125,10 +123,10 @@
 }
 /* An unanswered user message has no reply under it. Drop the reply margin
    and let the next message use the same gap as the pieces inside a message. */
-.chat-transcript > .transcript-turn:not(:has(.transcript-responses > *)) > .transcript-prompt-header {
+.chat-transcript > .transcript-turn.transcript-turn-unanswered > .transcript-prompt-header {
   margin-bottom: 0;
 }
-.chat-transcript > .transcript-turn:not(:has(.transcript-responses > *)) + .transcript-turn > .transcript-prompt-header {
+.chat-transcript > .transcript-turn.transcript-turn-unanswered + .transcript-turn > .transcript-prompt-header {
   padding-top: 0;
   margin-top: var(--user-stack-gap);
 }
