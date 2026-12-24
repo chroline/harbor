@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { MotionConfig } from "framer-motion";
 import { ProjectTasks } from "./ProjectTasks";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 import type { SessionEvent } from "../lib/bindings/SessionEvent";
@@ -571,4 +572,129 @@ it("shows only workers and their own task updates across messages and shell comm
   expect(screen.getByText("Review changes")).toBeTruthy();
   act(() => mock.listener!({payload:event(7,"project_task",{status:"Done",plan:[]})}));
   expect(screen.queryByText("Review changes")).toBeNull();
+});
+
+it("immediately reveals and hides section and plan accordions under reduced motion", async () => {
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query.includes("reduced-motion"),
+    media: query,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  try {
+    mock.call.mockResolvedValue([
+      event(1, "session/update", {
+        update: {
+          sessionUpdate: "plan",
+          entries: [
+            { content: "Step one", status: "completed" },
+            { content: "Step two", status: "completed" },
+          ],
+        },
+      }),
+    ]);
+
+    render(
+      <MotionConfig reducedMotion="always">
+        <ProjectTasks {...props} sessions={[session("Build", "completed")]} />
+      </MotionConfig>,
+    );
+
+    const planTrigger = await screen.findByRole("button", {
+      name: "Plan for Build, 2 of 2 complete",
+    });
+    const sectionTrigger = screen.getByRole("button", { name: /Finished\s*1/ });
+
+    const planContent = planTrigger
+      .closest(".project-task-plan")!
+      .querySelector<HTMLElement>('[data-slot="collapsible-content"]')!;
+    const planPanel = planContent.querySelector<HTMLElement>(
+      '[data-fluid-disclosure="panel"]',
+    )!;
+    const sectionContent = sectionTrigger
+      .closest(".project-tasks-section")!
+      .querySelector<HTMLElement>('[data-slot="collapsible-content"]')!;
+    const sectionPanel = sectionContent.querySelector<HTMLElement>(
+      '[data-fluid-disclosure="panel"]',
+    )!;
+
+    // Plan starts closed, hidden, inert, and unmounted.
+    expect(planTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(planContent.hidden).toBe(true);
+    expect(planContent.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByText("Step one")).toBeNull();
+
+    // Section starts settled open with natural height and unclipped overflow.
+    expect(sectionTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(sectionContent.hidden).toBe(false);
+    expect(sectionContent.hasAttribute("inert")).toBe(false);
+    expect(sectionPanel.style.height).toBe("auto");
+    expect(sectionPanel.classList.contains("overflow-visible")).toBe(true);
+
+    // Opening the plan under reduced motion immediately enters the settled "open" phase.
+    fireEvent.click(planTrigger);
+    expect(planTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(planContent.hidden).toBe(false);
+    expect(planContent.hasAttribute("inert")).toBe(false);
+    expect(screen.getByText("Step one")).toBeTruthy();
+    expect(planPanel.classList.contains("overflow-visible")).toBe(true);
+    await waitFor(() => expect(planPanel.style.height).toBe("auto"));
+
+    // Closing under reduced motion hides and unmounts immediately.
+    fireEvent.click(planTrigger);
+    expect(planTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(planContent.hidden).toBe(true);
+    expect(planContent.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByText("Step one")).toBeNull();
+
+    // Closing the section hides and unmounts its cards immediately too.
+    fireEvent.click(sectionTrigger);
+    expect(sectionTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(sectionContent.hidden).toBe(true);
+    expect(sectionContent.hasAttribute("inert")).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: "Open Build conversation" }),
+    ).toBeNull();
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});
+
+it("keeps closing accordion content inert until the exit animation completes", async () => {
+  mock.call.mockResolvedValue([
+    event(1, "session/update", {
+      update: {
+        sessionUpdate: "plan",
+        entries: [{ content: "Verify exit", status: "completed" }],
+      },
+    }),
+  ]);
+
+  render(<ProjectTasks {...props} sessions={[session("Build", "completed")]} />);
+
+  const planTrigger = await screen.findByRole("button", {
+    name: "Plan for Build, 1 of 1 complete",
+  });
+  const planContent = planTrigger
+    .closest(".project-task-plan")!
+    .querySelector<HTMLElement>('[data-slot="collapsible-content"]')!;
+
+  fireEvent.click(planTrigger);
+  expect(screen.getByText("Verify exit")).toBeTruthy();
+
+  // Closing keeps the panel mounted and unhidden (but inert) while animating out,
+  // then hides and unmounts once exit completes.
+  fireEvent.click(planTrigger);
+  expect(planTrigger.getAttribute("aria-expanded")).toBe("false");
+  expect(planContent.hasAttribute("inert")).toBe(true);
+  expect(planContent.hidden).toBe(false);
+  expect(screen.getByText("Verify exit")).toBeTruthy();
+
+  await waitFor(() => {
+    expect(planContent.hidden).toBe(true);
+    expect(screen.queryByText("Verify exit")).toBeNull();
+  });
 });

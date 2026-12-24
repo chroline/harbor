@@ -44,10 +44,11 @@ import {
   BannerTitle,
 } from "./ui/banner";
 import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from "./ui/collapsible";
+  FluidChevron,
+  FluidCollapsible,
+  FluidCollapsibleContent,
+  FluidCollapsibleTrigger,
+} from "./ui/fluid-collapsible";
 import "./project-tasks.css";
 
 export type TaskFilter = "all" | "active" | "pulls";
@@ -216,12 +217,12 @@ function TaskPlan({
           : "muted";
 
   return (
-    <Collapsible
+    <FluidCollapsible
       className="project-task-plan"
       open={expanded}
       onOpenChange={setExpanded}
     >
-      <CollapsibleTrigger
+      <FluidCollapsibleTrigger
         className="project-task-plan-trigger"
         aria-label={`Plan for ${taskTitle}, ${completed} of ${steps.length} complete`}
       >
@@ -235,13 +236,12 @@ function TaskPlan({
         <span className="project-task-plan-summary">
           Plan · {completed} of {steps.length}
         </span>
-        <ChevronRight
-          size={rem(14)}
-          className="project-task-plan-chevron"
-          aria-hidden="true"
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="project-task-plan-content">
+        <FluidChevron size={14} className="project-task-plan-chevron" />
+      </FluidCollapsibleTrigger>
+      <FluidCollapsibleContent
+        tier="fast"
+        className="project-task-plan-content"
+      >
         <ul className="project-task-step-list">
           {steps.map((step, index) => (
             <li
@@ -257,8 +257,8 @@ function TaskPlan({
             </li>
           ))}
         </ul>
-      </CollapsibleContent>
-    </Collapsible>
+      </FluidCollapsibleContent>
+    </FluidCollapsible>
   );
 }
 
@@ -876,13 +876,13 @@ export function ProjectTasks({
                   : group !== "stopped");
 
               return (
-                <Collapsible
+                <FluidCollapsible
                   key={group}
                   className="project-tasks-section"
                   open={expanded[sectionKey] ?? defaultOpen}
                   onOpenChange={toggle(sectionKey)}
                 >
-                  <CollapsibleTrigger className="project-tasks-section-trigger">
+                  <FluidCollapsibleTrigger className="project-tasks-section-trigger">
                     <span
                       className="project-tasks-section-icon"
                       data-tone={tone}
@@ -892,13 +892,12 @@ export function ProjectTasks({
                     </span>
                     <span className="project-tasks-section-title">{title}</span>{" "}
                     <span className="project-tasks-section-count">{count}</span>
-                    <ChevronRight
-                      size={rem(13)}
+                    <FluidChevron
+                      size={13}
                       className="project-tasks-section-chevron"
-                      aria-hidden="true"
                     />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
+                  </FluidCollapsibleTrigger>
+                  <FluidCollapsibleContent tier="moderate">
                     <ul className="project-tasks-list">
                       {group === "pulls"
                         ? visiblePulls.map((pr) => (
@@ -929,8 +928,8 @@ export function ProjectTasks({
                             );
                           })}
                     </ul>
-                  </CollapsibleContent>
-                </Collapsible>
+                  </FluidCollapsibleContent>
+                </FluidCollapsible>
               );
             })}
           </div>
