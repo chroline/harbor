@@ -87,59 +87,75 @@ it("recognizes image resources by MIME type or URI, without treating other resou
   ).toBeUndefined();
 });
 
-it("renders an Antigravity binary image read through the conversation image reader", async () => {
-  vi.mocked(call).mockResolvedValue(image);
-  const brainShot =
-    "/Users/example/.gemini/antigravity-cli/brain/1177300d-67c0-4fb8-93fa-89c4ab8c8b46/scratch/shots/before-dark-01-changes.png";
-  const transcript = reduceEvent(emptyTranscript(), {
-    sequence: 1,
-    sessionId: "chat",
-    timestamp: 1,
-    kind: "session/update",
-    payload: {
-      sessionId: "native",
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "read-shot",
-        name: "read_file",
-        kind: "read",
-        status: "completed",
-        title:
-          "File ../../../.gemini/antigravity-cli/brain/1177300d-67c0-4fb8-93fa-89c4ab8c8b46/scratch/shots/before-dark-01-changes.png",
-        rawInput: { Path: brainShot },
-        locations: [{ path: brainShot }],
-        rawOutput: "Showing binary file of type image/png",
-        content: [
-          {
-            type: "content",
-            content: {
-              type: "text",
-              text: "Showing binary file of type image/png",
-            },
-          },
-        ],
-      },
+it.each([
+  {
+    label: "plain binary image receipt",
+    toolCallId: "read-shot",
+    title:
+      "File ../../../.gemini/antigravity-cli/brain/1177300d-67c0-4fb8-93fa-89c4ab8c8b46/scratch/shots/before-dark-01-changes.png",
+    shot: "/Users/example/.gemini/antigravity-cli/brain/1177300d-67c0-4fb8-93fa-89c4ab8c8b46/scratch/shots/before-dark-01-changes.png",
+    rawInput: {
+      Path: "/Users/example/.gemini/antigravity-cli/brain/1177300d-67c0-4fb8-93fa-89c4ab8c8b46/scratch/shots/before-dark-01-changes.png",
     },
-  });
-  const { container } = render(
-    <MessageImageContext.Provider value={{ sessionId: "chat", childId: null }}>
-      <ToolCard detailsOnly tool={Object.values(transcript.tools)[0]} />
-    </MessageImageContext.Provider>,
-  );
-  const preview = await screen.findByRole("img", {
-    name: "Read before-dark-01-changes.png",
-  });
-  expect(preview.getAttribute("src")).toBe(image);
-  expect(call).toHaveBeenCalledWith("read_message_image", {
-    sessionId: "chat",
-    childId: null,
-    source: brainShot,
-  });
-  expect(
-    screen.getByRole("button", {
-      name: "Open Read before-dark-01-changes.png",
-    }),
-  ).toBeTruthy();
-  expect(container.querySelector('[data-mode="read"]')).toBeNull();
-  expect(container.textContent).not.toContain("Showing binary file");
-});
+    receipt: "Showing binary file of type image/png",
+    expectedName: "Read before-dark-01-changes.png",
+  },
+  {
+    label: "MediaResolution image receipt with ImageOptions",
+    toolCallId: "read-home-light",
+    title: "File landing/images/home-light.png",
+    shot: "/workspace/landing/images/home-light.png",
+    rawInput: {
+      Path: "/workspace/landing/images/home-light.png",
+      ImageOptions: { MediaResolution: "medium" },
+    },
+    receipt: "Showing binary file of type image/png (MediaResolution=medium)",
+    expectedName: "Read home-light.png",
+  },
+])(
+  "renders an Antigravity binary image read ($label) through the conversation image reader",
+  async ({ toolCallId, title, shot, rawInput, receipt, expectedName }) => {
+    vi.mocked(call).mockResolvedValue(image);
+    const transcript = reduceEvent(emptyTranscript(), {
+      sequence: 1,
+      sessionId: "chat",
+      timestamp: 1,
+      kind: "session/update",
+      payload: {
+        sessionId: "native",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId,
+          name: "read_file",
+          kind: "read",
+          status: "completed",
+          title,
+          rawInput,
+          locations: [{ path: shot }],
+          rawOutput: receipt,
+          content: [{ type: "content", content: { type: "text", text: receipt } }],
+        },
+      },
+    });
+    const { container } = render(
+      <MessageImageContext.Provider value={{ sessionId: "chat", childId: null }}>
+        <ToolCard detailsOnly tool={Object.values(transcript.tools)[0]} />
+      </MessageImageContext.Provider>,
+    );
+    const preview = await screen.findByRole("img", { name: expectedName });
+    expect(preview.getAttribute("src")).toBe(image);
+    expect(call).toHaveBeenCalledWith("read_message_image", {
+      sessionId: "chat",
+      childId: null,
+      source: shot,
+    });
+    expect(
+      screen.getByRole("button", { name: `Open ${expectedName}` }),
+    ).toBeTruthy();
+    expect(container.querySelector('[data-mode="read"]')).toBeNull();
+    expect(container.querySelector("code.language-json")).toBeNull();
+    expect(container.textContent).not.toContain("Showing binary file");
+    expect(container.textContent).not.toContain("ImageOptions");
+    expect(container.textContent).not.toContain("MediaResolution");
+  },
+);

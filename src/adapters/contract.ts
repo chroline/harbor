@@ -65,7 +65,8 @@ export type FrontendBehavior = {
     fileInput: {
       start: string;
       end: string;
-      byteOffset: string;
+      hiddenInputs: readonly string[];
+      binaryImageReceipt: RegExp | null;
       content: string;
       overwrite: string;
       append: string;
