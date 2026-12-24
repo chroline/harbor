@@ -56,7 +56,7 @@ export function NativeTerminal({
             (event.ctrlKey && !/Mac/.test(navigator.platform))) &&
           !event.shiftKey &&
           !event.altKey &&
-          ["t", "w"].includes(event.key.toLowerCase())
+          ["t", "w", ","].includes(event.key.toLowerCase())
         ),
     );
     let processTitle = "";

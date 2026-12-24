@@ -48,6 +48,7 @@ the mode picker beside the model shows the current working mode. changes made du
 | --- | --- |
 | ⌘ n | new task |
 | ⌘ k | search workspaces and conversations |
+| ⌘ , | open settings |
 | ⌘ b | toggle sidebar |
 | ⌘ t | new terminal tab in the current task |
 | ⌘ w | close the active tab. closing the main conversation returns to Home and keeps the agent running. |

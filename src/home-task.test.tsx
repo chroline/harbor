@@ -977,17 +977,57 @@ it("opens an existing failed connection with its prompt preserved instead of sen
 
 it("New task and its shortcut return to and focus the home composer", () => {
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
   fireEvent.keyDown(window, { key: "n", metaKey: true });
   expect(document.activeElement).toBe(
     screen.getByRole("textbox", { name: "Describe a new task" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
   fireEvent.click(screen.getByRole("button", { name: /^New task⌘/ }));
   expect(document.activeElement).toBe(
     screen.getByRole("textbox", { name: "Describe a new task" }),
   );
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("Cmd+, and Ctrl+, open settings and close search", async () => {
+  render(<App />);
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  expect(screen.getByRole("dialog", { name: "Search" })).toBeTruthy();
+
+  const ignored = new KeyboardEvent("keydown", {
+    key: ",",
+    metaKey: true,
+    altKey: true,
+    cancelable: true,
+  });
+  fireEvent(window, ignored);
+  expect(ignored.defaultPrevented).toBe(false);
+  expect(screen.queryByText("Settings page")).toBeNull();
+
+  const cmdComma = new KeyboardEvent("keydown", {
+    key: ",",
+    metaKey: true,
+    cancelable: true,
+  });
+  fireEvent(window, cmdComma);
+  expect(cmdComma.defaultPrevented).toBe(true);
+  expect(screen.getByText("Settings page")).toBeTruthy();
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Search" })).toBeNull(),
+  );
+
+  fireEvent.keyDown(window, { key: "n", metaKey: true });
+  expect(screen.queryByText("Settings page")).toBeNull();
+
+  const ctrlComma = new KeyboardEvent("keydown", {
+    key: ",",
+    ctrlKey: true,
+    cancelable: true,
+  });
+  fireEvent(window, ctrlComma);
+  expect(ctrlComma.defaultPrevented).toBe(true);
+  expect(screen.getByText("Settings page")).toBeTruthy();
 });
 
 it("starts a newly created project using its saved instructions", async () => {
