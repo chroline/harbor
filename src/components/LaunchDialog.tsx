@@ -24,12 +24,13 @@ import { InputCopy } from "./ui/input-copy";
 import { Banner, BannerDescription } from "./ui/banner";
 import { useEffect, useRef, useState } from "react";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "./ui/dialog";
+  CompactModal,
+  CompactModalContent,
+  CompactModalDescription,
+  CompactModalFooter,
+  CompactModalHeader,
+  CompactModalTitle,
+} from "./CompactModal";
 import { Button } from "./ui/button";
 
 import { useStore } from "../lib/store";
@@ -227,15 +228,14 @@ export function LaunchDialog({
     else void connect();
   };
   return (
-    <Dialog
+    <CompactModal
       open={open}
       onOpenChange={(value) => {
         if (!value) void cancel();
       }}
     >
-      <DialogContent
-        className="launch-dialog"
-        size="xl"
+      <CompactModalContent
+        className="launch-dialog max-w-[42rem] max-h-[calc(100dvh-2.5rem)] overflow-y-auto"
         showCloseButton={!busy}
         onKeyDown={(e) => {
           if (
@@ -248,14 +248,14 @@ export function LaunchDialog({
           }
         }}
       >
-        <DialogHeader className="launch-header">
-          <DialogTitle>New task</DialogTitle>
-          <DialogDescription className="sr-only">
+        <CompactModalHeader>
+          <CompactModalTitle>New task</CompactModalTitle>
+          <CompactModalDescription className="sr-only">
             Choose an agent and model. Select a workspace folder for the task.
-          </DialogDescription>
-        </DialogHeader>
+          </CompactModalDescription>
+        </CompactModalHeader>
 
-        <div className="launch-body">
+        <div className="launch-body mt-4 grid min-w-0 gap-3">
           <TaskComposer
             catalog={catalog}
             files={files}
@@ -364,7 +364,7 @@ export function LaunchDialog({
           )}
         </div>
 
-        <footer className="launch-footer">
+        <CompactModalFooter className="items-center justify-between gap-4">
           <div className="launch-shortcuts">
             <span>
               <kbd>↵</kbd> {session ? "Start task" : "Connect"}
@@ -374,15 +374,15 @@ export function LaunchDialog({
             </span>
           </div>
           <Button
+            type="button"
             variant="ghost"
-            size="sm"
             disabled={busy}
             onClick={() => void cancel()}
           >
             Cancel
           </Button>
-        </footer>
-      </DialogContent>
-    </Dialog>
+        </CompactModalFooter>
+      </CompactModalContent>
+    </CompactModal>
   );
 }
