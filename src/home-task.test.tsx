@@ -600,12 +600,12 @@ it.each([null, "repo"])(
       "Another task",
     );
     expect(mocks.call).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Keep chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(mocks.call).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await selectSidebarAction(chatRow, "Archive conversation…");
     fireEvent.click(
-      await screen.findByRole("button", { name: "Archive and delete" }),
+      await screen.findByRole("button", { name: "Stop and archive" }),
     );
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
     expect(mocks.call).toHaveBeenCalledExactlyOnceWith("delete_session", {
@@ -641,7 +641,7 @@ it.each(["working", "connecting", "needs_input"].flatMap((status) =>
     await selectSidebarAction(screen.getByRole("button", { name: new RegExp(`^${session.title}`) }), "Archive conversation…");
     expect(await screen.findByRole("dialog")).toBeTruthy();
     expect(mocks.call).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Keep chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mocks.call).not.toHaveBeenCalled();
   },
@@ -658,11 +658,11 @@ it.each([false, true])("checks a worktree's changes before archiving (dirty=%s)"
   if (dirty) {
     expect(await screen.findByRole("dialog")).toBeTruthy();
     expect(mocks.call).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Keep chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mocks.call).toHaveBeenCalledTimes(1);
     await selectSidebarAction(row, "Archive conversation…");
-    fireEvent.click(await screen.findByRole("button", { name: "Archive and delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Archive conversation" }));
   }
   await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
   expect(mocks.call).toHaveBeenCalledWith("delete_session", { sessionId: session.id });

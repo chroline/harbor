@@ -371,7 +371,7 @@ await page.click(firstChat, { button: "right" });
 await page.waitForSelector('loc=role:menuitem[name="Archive conversation…"]');
 await page.click('loc=role:menuitem[name="Archive conversation…"]');
 await page.waitForSelector('loc=css:[role="dialog"]');
-await page.click('loc=role:button[name="Archive and delete"]');
+await page.click('loc=role:button[name="Stop and archive"]');
 await page.waitForSelector('loc=css:[role="dialog"]', { state: "detached" });
 assert.equal(
   await page.evaluate(
