@@ -1686,26 +1686,33 @@ it("reorders workspaces, workspace chats, and pins independently and restores th
     );
 
   expect(screen.queryByLabelText("Active chat")).toBeNull();
-  await selectSidebarAction(
-    within(group("Workspaces")).getByRole("button", { name: "repo" }),
-    "Move up",
-  );
+  const repoRow = within(group("Workspaces")).getByRole("button", {
+    name: "repo",
+  });
+  fireEvent.contextMenu(repoRow);
+  await screen.findByRole("menu");
+  expect(screen.queryByRole("menuitem", { name: "Move up" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Move down" })).toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+  fireEvent.keyDown(repoRow, { key: "ArrowUp", altKey: true });
   expect(ids("Workspaces").slice(0, 2)).toEqual(["workspace", NO_WORKSPACE_ID]);
   expect(
     screen.getByRole("button", { name: "repo" }).getAttribute("aria-expanded"),
   ).toBe("true");
 
   expect(ids("Workspaces", "chats:workspace")).toEqual([session.id, "second-chat"]);
-  await selectSidebarAction(
+  fireEvent.keyDown(
     within(group("Workspaces")).getByRole("button", { name: "Second chat" }),
-    "Move up",
+    { key: "ArrowUp", altKey: true },
   );
   expect(ids("Workspaces", "chats:workspace")).toEqual(["second-chat", session.id]);
 
   expect(ids("Pinned")).toEqual([session.id, "second-chat"]);
-  await selectSidebarAction(
+  fireEvent.keyDown(
     within(group("Pinned")).getByRole("button", { name: session.title }),
-    "Move down",
+    { key: "ArrowDown", altKey: true },
   );
   expect(ids("Pinned")).toEqual(["second-chat", session.id]);
   expect(

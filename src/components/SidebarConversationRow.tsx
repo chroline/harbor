@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Archive, Pin, PinOff } from "@/lib/icons";
 import type { IconComponent } from "../lib/icon-context";
 import { useFeatureFlags } from "../lib/feature-flags";
 import { summarizeSessionMarks } from "../lib/protocol";
+import type { SidebarReorderRow } from "../lib/sidebar-order";
 import type { PullRequestDetails } from "../lib/bindings/PullRequestDetails";
 import { PullRequestMark, pullRequestLabel } from "./PullRequestMark";
 import { ReorderableSidebarItem, SidebarRowMenu } from "./SidebarRowMenu";
@@ -23,7 +24,7 @@ export function SidebarConversationRow({
   /** Pull request for this chat. The branch mark sits at the trailing edge. */
   pullRequest?: PullRequestDetails | null;
   onOpen: () => void; onTogglePin: () => void;
-  onArchive: () => void; reorder?: ComponentProps<typeof SidebarRowMenu>["reorder"]; children?: ReactNode;
+  onArchive: () => void; reorder?: SidebarReorderRow; children?: ReactNode;
 }) {
   const Row = topLevel ? SidebarMenuItem : SidebarMenuSubItem;
   const RowButton = topLevel ? SidebarMenuButton : SidebarMenuSubButton;
@@ -60,12 +61,12 @@ export function SidebarConversationRow({
     }
   }, [leaving]);
   const contents = <>
-    <SidebarRowMenu label={title} reorder={leaving ? undefined : reorder} actions={[
+    <SidebarRowMenu label={title} actions={[
       {label: pinned ? "Unpin conversation" : "Pin conversation", icon: pinned ? PinOff : Pin, onSelect: onTogglePin},
       {label: "Archive conversation…", icon: Archive, onSelect: onArchive, destructive: true},
     ]}>
       <RowButton asChild icon={icon} isActive={active} loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} title={[statusLabel, pullLabel].filter(Boolean).join(" · ") || undefined} suffix={pullRequest ? <PullRequestMark details={pullRequest} /> : undefined}>
-        <button onClick={onOpen}>{title}</button>
+        <button {...(leaving ? undefined : reorder?.props)} onClick={onOpen}>{title}</button>
       </RowButton>
     </SidebarRowMenu>
     {children}

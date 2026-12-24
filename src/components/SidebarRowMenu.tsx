@@ -5,7 +5,6 @@ import {
   useState,
   type ComponentProps,
   type ReactElement,
-  type HTMLAttributes,
 } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import {
@@ -98,16 +97,10 @@ export function SidebarRowMenu({
   label,
   children,
   actions,
-  reorder,
 }: {
   label: string;
   children: ReactElement;
   actions: SidebarRowAction[];
-  reorder?: {
-    props: HTMLAttributes<HTMLElement>;
-    actions: SidebarRowAction[];
-    position: number;
-  };
 }) {
   const rowRef = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(true);
@@ -115,8 +108,7 @@ export function SidebarRowMenu({
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(
     null,
   );
-  const rowActions = [...actions, ...(reorder?.actions ?? [])];
-  if (!rowActions.length) return children;
+  if (!actions.length) return children;
   return (
     <ContextMenu
       onOpenChange={(open) => {
@@ -139,7 +131,6 @@ export function SidebarRowMenu({
       }}
     >
       <ContextMenuTrigger
-        {...reorder?.props}
         ref={(node) => {
           rowRef.current = node;
         }}
@@ -173,7 +164,7 @@ export function SidebarRowMenu({
             : false
         }
       >
-        {rowActions.map(
+        {actions.map(
           ({ label: actionLabel, icon: Icon, onSelect, destructive }) => (
             <ContextMenuItem
               key={actionLabel}

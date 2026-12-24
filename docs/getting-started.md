@@ -22,7 +22,7 @@ if an agent is installed under another name, choose **configure executable** bes
 
 ## arrange the sidebar
 
-drag projects, workspace headers (including no workspace), chats within each workspace, and pinned chats to rearrange them. each list remembers its order locally across restarts. right-click a row for **move up** / **move down**, or focus it and press **option/alt + ↑/↓**. touch users can use the long-press menu to move rows. press escape to cancel a drag.
+drag workspace headers (including no workspace), chats within each workspace, and pinned chats to rearrange them. each list remembers its order locally across restarts. focus a row and press **option/alt + ↑/↓** to move it with the keyboard, or press escape to cancel a drag.
 
 ## terminals and standalone windows
 
