@@ -681,6 +681,10 @@ export default function App() {
         e.preventDefault();
         newTask();
       }
+      if (e.key === "," && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        go("settings");
+      }
       if (e.key === "[" || e.key === "]") {
         e.preventDefault();
         setHistory((current) => travel(current, e.key === "[" ? -1 : 1));
@@ -1134,7 +1138,7 @@ export default function App() {
                   isActive={view === "settings"}
                   onClick={() => go("settings")}
                 >
-                  Settings
+                  Settings<kbd className="ml-auto">⌘ ,</kbd>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
