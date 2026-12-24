@@ -207,8 +207,7 @@
 .chat-transcript .transcript-activity .tool-detail,
 .chat-transcript .transcript-activity .tool-references code,
 .chat-transcript .transcript-activity .tool-summary-status,
-.chat-transcript .transcript-activity .file-change-note,
-.chat-transcript .transcript-activity .typeset :not(pre) > code {
+.chat-transcript .transcript-activity .file-change-note {
   font-size: var(--chat-text-size);
   line-height: 1.5rem;
 }
@@ -251,16 +250,12 @@
   overflow-wrap: anywhere;
   --fs-body: var(--chat-text-size);
   --lh-body: 1.5rem;
-  --fs-caption: var(--chat-text-size);
-  --lh-caption: 1.5rem;
   --fs-display: var(--chat-text-size);
   --lh-display: 1.5rem;
   --typeset-display: var(--chat-text-size);
   --typeset-display-leading: 1.5rem;
   --typeset-body: var(--chat-text-size);
   --typeset-body-leading: 1.5rem;
-  --typeset-caption: var(--chat-text-size);
-  --typeset-caption-leading: 1.5rem;
   --typeset-title: var(--chat-text-size);
   --typeset-title-leading: 1.5rem;
   --typeset-subtitle: var(--chat-text-size);

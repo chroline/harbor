@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { SubagentCard } from "../src/components/AgentTrace";
 import { ChatScroller } from "../src/components/ChatScroller";
 import { ChatTranscript } from "../src/components/ChatTranscript";
+import { StoreProvider } from "../src/lib/store";
 import type { TimelineEntry } from "../src/lib/protocol";
 import "../src/styles.css";
 
@@ -51,7 +52,49 @@ const entries: TimelineEntry[] = [
     },
   })),
 ];
-const showReviewers = new URLSearchParams(location.search).has("reviewers");
+const thoughtEntries: TimelineEntry[] = [
+  entries[0],
+  {
+    type: "message",
+    sequence: 2,
+    message: {
+      id: "thought-code",
+      sequence: 2,
+      streamId: "root",
+      role: "thought",
+      text: [
+        "`pause_session` sets the queue snapshot to paused even when empty.",
+        "",
+        "### Checking `pause_session`",
+        "",
+        "```rust",
+        "fn pause_session(queue: &mut Queue) {",
+        "  queue.paused = true;",
+        "}",
+        "```",
+      ].join("\n"),
+    },
+  },
+  {
+    type: "message",
+    sequence: 3,
+    message: {
+      id: "assistant-code",
+      sequence: 3,
+      streamId: "root",
+      role: "assistant",
+      text: [
+        "`pause_session` sets the queue snapshot to paused even when empty.",
+        "",
+        "```rust",
+        "fn pause_session(queue: &mut Queue) {",
+        "  queue.paused = true;",
+        "}",
+        "```",
+      ].join("\n"),
+    },
+  },
+];
 const reviewerEntries: TimelineEntry[] = [
   entries[0],
   ...["A", "B"].map((reviewer, index): TimelineEntry => ({
@@ -78,24 +121,38 @@ const reviewerEntries: TimelineEntry[] = [
     },
   },
 ];
+const params = new URLSearchParams(location.search);
+const scenarios = {
+  default: { entries, working: true, height: "400px" },
+  reviewers: { entries: reviewerEntries, working: true, height: "400px" },
+  thought: { entries: thoughtEntries, working: false, height: "auto" },
+} as const;
+const scenario = params.has("thought")
+  ? scenarios.thought
+  : params.has("reviewers")
+    ? scenarios.reviewers
+    : scenarios.default;
+
 createRoot(document.getElementById("root")!).render(
-  <main
-    style={{
-      padding: "24px 36px",
-      width: "700px",
-      height: "400px",
-      display: "flex",
-    }}
-  >
-    <ChatScroller ready onScrollPosition={() => {}} minimapItems={[]}>
-      <ChatTranscript
-        entries={showReviewers ? reviewerEntries : entries}
-        working
-        renderSubagent={(worker) => (
-          <SubagentCard worker={worker} onOpen={() => {}} />
-        )}
-        renderTool={() => <p>Tool output</p>}
-      />
-    </ChatScroller>
-  </main>,
+  <StoreProvider autoReconnect={false}>
+    <main
+      style={{
+        padding: "24px 36px",
+        width: "700px",
+        height: scenario.height,
+        display: "flex",
+      }}
+    >
+      <ChatScroller ready onScrollPosition={() => {}} minimapItems={[]}>
+        <ChatTranscript
+          entries={scenario.entries}
+          working={scenario.working}
+          renderSubagent={(worker) => (
+            <SubagentCard worker={worker} onOpen={() => {}} />
+          )}
+          renderTool={() => <p>Tool output</p>}
+        />
+      </ChatScroller>
+    </main>
+  </StoreProvider>,
 );
