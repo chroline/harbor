@@ -1037,29 +1037,6 @@ a {
 .config-field > span {
   color: var(--muted-foreground);
 }
-.archive-explainer {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.625rem;
-  font-size: 0.875rem;
-  line-height: 1.6;
-  color: var(--muted-foreground);
-  background: var(--panel);
-  padding: 0.875rem;
-  border-radius: var(--radius-lg);
-}
-.archive-explainer > svg {
-  /* Center the icon against the first line, including wrapped explanations. */
-  margin-top: calc((1lh - 1.0625rem) / 2);
-}
-.archive-dialog h2 {
-  padding-right: 1.75rem;
-  overflow-wrap: anywhere;
-}
-.archive-dialog > button[aria-label="Close"] {
-  top: 1.25rem;
-  right: 1.25rem;
-}
 .preview-command {
   padding: 1rem;
   border-radius: var(--radius-lg);

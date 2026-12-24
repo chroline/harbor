@@ -9,6 +9,8 @@ import {
   workersWithSpawnTitles,
   sessionIsLoading,
   sessionNeedsAttention,
+  sessionAgentActivity,
+  isActiveSessionStatus,
   summarizeSessionMarks,
 } from "./protocol";
 import type { SessionEvent } from "./bindings/SessionEvent";
@@ -1050,6 +1052,16 @@ it("classifies sidebar loading and attention, with attention winning a mixed sum
   expect(sessionNeedsAttention("error")).toBe(true);
   expect(sessionNeedsAttention("cleanup_pending")).toBe(true);
   expect(sessionNeedsAttention("working")).toBe(false);
+  expect(sessionAgentActivity("working")).toBe("running");
+  expect(sessionAgentActivity("connecting")).toBe("running");
+  expect(sessionAgentActivity("needs_input")).toBe("waiting");
+  expect(sessionAgentActivity("idle")).toBe("idle");
+  expect(sessionAgentActivity("completed")).toBe("idle");
+  expect(isActiveSessionStatus("working")).toBe(true);
+  expect(isActiveSessionStatus("connecting")).toBe(true);
+  expect(isActiveSessionStatus("needs_input")).toBe(true);
+  expect(isActiveSessionStatus("idle")).toBe(false);
+  expect(isActiveSessionStatus("completed")).toBe(false);
   expect(summarizeSessionMarks(["idle", "completed"])).toEqual({});
   expect(summarizeSessionMarks(["connecting"])).toEqual({
     loading: "Connecting",

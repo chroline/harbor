@@ -1092,6 +1092,19 @@ export function sessionNeedsAttention(status: string) {
   return SESSION_ATTENTION.has(status);
 }
 
+export type SessionAgentActivity = "running" | "waiting" | "idle";
+
+/** Whether an agent is actively running or waiting for user input. */
+export function sessionAgentActivity(status: string): SessionAgentActivity {
+  if (status === "needs_input") return "waiting";
+  if (status === "working" || status === "connecting") return "running";
+  return "idle";
+}
+
+export function isActiveSessionStatus(status: string): boolean {
+  return sessionAgentActivity(status) !== "idle";
+}
+
 /** Shared ordering and meaning for the home dashboard and project tasks. */
 export function sessionActivityGroup(status: string) {
   if (sessionNeedsAttention(status)) return "attention";

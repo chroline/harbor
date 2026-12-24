@@ -1,6 +1,17 @@
-import { ThinkingIndicator, ThinkingIndicatorGlyph } from "./components/ui/thinking-indicator";
+import { ThinkingIndicator } from "./components/ui/thinking-indicator";
 import { ROW_LEAVE_MS, SidebarConversationRow } from "./components/SidebarConversationRow";
 import { ProjectDialog } from "./components/ProjectDialog";
+import {
+  ArchiveDialog,
+  type ArchiveConfirmation,
+} from "./components/ArchiveDialog";
+import {
+  CompactModal,
+  CompactModalContent,
+  CompactModalFooter,
+  CompactModalHeader,
+  CompactModalTitle,
+} from "./components/CompactModal";
 import { projectGlyph } from "./components/ProjectIcon";
 import type { Project } from "./lib/bindings/Project";
 import { Tooltip } from "./components/ui/tooltip";
@@ -79,13 +90,6 @@ import {
 } from "@/lib/icons";
 import { Button } from "./components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "./components/ui/dialog";
-import {
   ProviderIcon,
   Status,
   IconButton,
@@ -106,6 +110,7 @@ import {
   record,
   str,
   sameWorker,
+  isActiveSessionStatus,
   sessionActivityGroup,
   summarizeSessionMarks,
 } from "./lib/protocol";
@@ -277,6 +282,10 @@ export default function App() {
   const [projectDialog, setProjectDialog] = useState<Project | "new" | null>(null);
   const [projectHistory, setProjectHistory] = useState<Project | null>(null);
   const [deletingProject, setDeletingProject] = useState<Project | null>(null);
+  const [deletingProjectName, setDeletingProjectName] = useState("");
+  if (deletingProject && deletingProject.name !== deletingProjectName) {
+    setDeletingProjectName(deletingProject.name);
+  }
   const [projectDeleteBusy, setProjectDeleteBusy] = useState(false);
   const projectDeletePending = useRef(false);
   const requestProjectDelete = (project: Project) => {
@@ -349,8 +358,7 @@ export default function App() {
   );
   const [search, setSearch] = useState(false);
   const [query, setQuery] = useState("");
-  const [deleting, setDeleting] = useState<SessionRecord | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleting, setDeleting] = useState<ArchiveConfirmation | null>(null);
   const archivePending = useRef(false);
   const [tabDividerVisible, setTabDividerVisible] = useState(false);
   const [chatTabsTarget, setChatTabsTarget] = useState<HTMLDivElement | null>(
@@ -472,7 +480,7 @@ export default function App() {
       const session = await call<SessionRecord | null>("open_project_orchestrator", { projectId: project.id });
       if (generation !== navigationGeneration.current) return;
       if (session && !fresh) { updateSession(session); go({ session: session.id }); return; }
-      if (fresh && session && ["working", "connecting", "needs_input"].includes(session.status)) throw new Error("Finish or stop the orchestrator and its workers before starting fresh.");
+      if (fresh && session && isActiveSessionStatus(session.status)) throw new Error("Finish or stop the orchestrator and its workers before starting fresh.");
       if (creatingRef.current) return;
       if (!provider) throw new Error("No agents available.");
       creatingRef.current = true;
@@ -746,12 +754,9 @@ export default function App() {
   const requestArchive = async (session: SessionRecord) => {
     if (archivePending.current || deleting) return;
     archivePending.current = true;
-    setDeleteBusy(true);
     try {
-      const isActive = (candidate: SessionRecord) =>
-        ["working", "connecting", "needs_input"].includes(candidate.status);
-      if (isActive(session)) {
-        setDeleting(session);
+      if (isActiveSessionStatus(session.status)) {
+        setDeleting({ session, confirmedDirty: false });
         return;
       }
       const dirty = session.worktreeId
@@ -760,28 +765,25 @@ export default function App() {
           })
         : false;
       const latest = sessionsRef.current.find((s) => s.id === session.id) ?? session;
-      if (dirty || isActive(latest)) setDeleting(latest);
-      else archiveChat(latest);
+      if (dirty || isActiveSessionStatus(latest.status)) {
+        setDeleting({ session: latest, confirmedDirty: dirty });
+      } else {
+        archiveChat(latest);
+      }
     } catch (e) {
       setError(String(e));
     } finally {
       archivePending.current = false;
-      setDeleteBusy(false);
     }
   };
-  const deleteChat = async () => {
-    if (!deleting || archivePending.current) return;
-    archivePending.current = true;
-    setDeleteBusy(true);
-    try {
-      archiveChat(deleting);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      archivePending.current = false;
-      setDeleteBusy(false);
-    }
-  };
+  const archiveConfirmation: ArchiveConfirmation | null = deleting
+    ? {
+        session:
+          data.sessions.find((s) => s.id === deleting.session.id) ??
+          deleting.session,
+        confirmedDirty: deleting.confirmedDirty,
+      }
+    : null;
   const searchItems = useMemo(
     () => [
       ...data.workspaces.map((w) => ({
@@ -1337,64 +1339,29 @@ export default function App() {
           </CommandMenuList>
         </CommandMenu>
       </CommandMenuDialog>
-      <Dialog
-        open={!!deleting}
-        onOpenChange={(v) => {
-          if (!v && !deleteBusy) setDeleting(null);
+      <ArchiveDialog
+        confirmation={archiveConfirmation}
+        worktrees={data.worktrees}
+        sessions={data.sessions}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (archiveConfirmation) archiveChat(archiveConfirmation.session);
         }}
-      >
-        <DialogContent className="archive-dialog">
-          <DialogHeader>
-            <DialogTitle>Archive “{deleting?.title}”?</DialogTitle>
-            <DialogDescription>
-              The agent will stop. Its conversation will be archived.
-              {deleting?.worktreeId
-                ? " Its owned worktree will be backed up and removed once no other chat uses it."
-                : " Its working files will be kept."}
-            </DialogDescription>
-          </DialogHeader>
-          {deleting?.worktreeId && (
-            <p className="archive-explainer">
-              <Archive size={rem(17)} />
-              <span>
-                Tracked, untracked, and ignored files are preserved before
-                removal.
-              </span>
-            </p>
-          )}
-          <div className="dialog-footer">
-            <Button
-              variant="ghost"
-              disabled={deleteBusy}
-              onClick={() => setDeleting(null)}
-            >
-              Keep chat
-            </Button>
-            <Button
-              className="primary-button"
-              disabled={deleteBusy}
-              onClick={() => void deleteChat()}
-            >
-              {deleteBusy && <ThinkingIndicatorGlyph size={rem(14)} />}
-              Archive and delete
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      />
       {projectsEnabled && (
-      <Dialog open={!!deletingProject} onOpenChange={(open) => { if (!open && !projectDeleteBusy) setDeletingProject(null); }}>
-        <DialogContent className="archive-dialog" aria-describedby={undefined}>
-          <DialogHeader>
-            <DialogTitle>Delete “{deletingProject?.name}”?</DialogTitle>
-          </DialogHeader>
-          <div className="dialog-footer">
+      <CompactModal open={!!deletingProject} onOpenChange={(open) => { if (!open && !projectDeleteBusy) setDeletingProject(null); }}>
+        <CompactModalContent showCloseButton={!projectDeleteBusy} aria-describedby={undefined}>
+          <CompactModalHeader>
+            <CompactModalTitle>Delete “{deletingProject?.name ?? deletingProjectName}”?</CompactModalTitle>
+          </CompactModalHeader>
+          <CompactModalFooter>
             <Button variant="ghost" disabled={projectDeleteBusy} onClick={() => setDeletingProject(null)}>Keep project</Button>
-            <Button disabled={projectDeleteBusy} onClick={() => void deleteProject()}>
-              {projectDeleteBusy && <ThinkingIndicatorGlyph size={rem(14)} />}Delete project
+            <Button loading={projectDeleteBusy} disabled={projectDeleteBusy} onClick={() => void deleteProject()}>
+              Delete project
             </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+          </CompactModalFooter>
+        </CompactModalContent>
+      </CompactModal>
       )}
       <AppNotifications
         error={error}
