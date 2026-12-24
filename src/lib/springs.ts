@@ -29,3 +29,6 @@ export const spring = {
 // the timers in step with the tokens above.
 export const exitFallbackMs = (tier: { exit: { duration: number } }) =>
   Math.round(tier.exit.duration * 1000) + 100;
+
+export const enterFallbackMs = (tier: { duration: number }) =>
+  Math.round(tier.duration * 2500) + 100;
