@@ -586,17 +586,84 @@ it("formats Google Antigravity file reads, writes, edits, and image reads like C
   });
   expect(toolActivityLabel(imageRead)).toBe("Read before-dark-01-changes.png");
 
+  const resolvedImageRead = tool({
+    name: "read_file",
+    kind: "read",
+    status: "completed",
+    title: "File landing/images/home-light.png",
+    locations: [{ path: "/repo/landing/images/home-light.png" }],
+    rawInput: {
+      Path: "/repo/landing/images/home-light.png",
+      ImageOptions: { MediaResolution: "medium" },
+    },
+    rawOutput: "Showing binary file of type image/png (MediaResolution=medium)",
+    content: [
+      content("Showing binary file of type image/png (MediaResolution=medium)"),
+    ],
+  });
+  expect(toolPresentation(resolvedImageRead)).toMatchObject({
+    title: "Read home-light.png",
+    imageSource: "/repo/landing/images/home-light.png",
+    output: [],
+    parameters: {},
+  });
+
+  const inlineAndReceiptImageRead = tool({
+    name: "read_file",
+    kind: "read",
+    status: "completed",
+    title: "File landing/images/chat-light.png",
+    locations: [{ path: "/repo/landing/images/chat-light.png" }],
+    rawInput: {
+      Path: "/repo/landing/images/chat-light.png",
+      ImageOptions: { MediaResolution: "high" },
+    },
+    content: [
+      {
+        type: "content",
+        content: { type: "image", mimeType: "image/png", data: "aGVsbG8=" },
+      },
+      content("Showing binary file of type image/png (MediaResolution=high)"),
+    ],
+  });
+  expect(toolPresentation(inlineAndReceiptImageRead)).toMatchObject({
+    title: "Read chat-light.png",
+    imageSource: undefined,
+    output: [],
+    parameters: {},
+  });
+
   const pdfRead = tool({
     name: "read_file",
     kind: "read",
     status: "completed",
     title: "File ../../../docs/spec.pdf",
     rawInput: { Path: "/repo/docs/spec.pdf" },
-    content: [content("Showing binary file of type application/pdf")],
+    content: [
+      content("Showing binary file of type application/pdf (Pages 1-10)"),
+    ],
   });
   expect(toolPresentation(pdfRead).imageSource).toBeUndefined();
   expect(toolPresentation(pdfRead).output).toEqual([
-    "Showing binary file of type application/pdf",
+    "Showing binary file of type application/pdf (Pages 1-10)",
+  ]);
+
+  const heicRead = tool({
+    name: "read_file",
+    kind: "read",
+    status: "completed",
+    title: "File ../../../photos/IMG_0001.heic",
+    rawInput: {
+      Path: "/repo/photos/IMG_0001.heic",
+      ImageOptions: { MediaResolution: "medium" },
+    },
+    content: [
+      content("Showing binary file of type image/heic (MediaResolution=medium)"),
+    ],
+  });
+  expect(toolPresentation(heicRead).imageSource).toBeUndefined();
+  expect(toolPresentation(heicRead).output).toEqual([
+    "Showing binary file of type image/heic (MediaResolution=medium)",
   ]);
 
   const created = tool({

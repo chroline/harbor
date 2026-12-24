@@ -47,7 +47,9 @@ export const antigravity = {
       fileInput: {
         start: "StartLine",
         end: "EndLine",
-        byteOffset: "ByteOffset",
+        hiddenInputs: ["ByteOffset", "ImageOptions"],
+        binaryImageReceipt:
+          /^Showing binary file of type image\/(?:png|jpe?g|gif|webp)(?:\s*\([^)\r\n]*\))?$/i,
         content: "Content",
         overwrite: "Overwrite",
         append: "Append",

@@ -6,6 +6,21 @@ const toolFormats = recordedBehaviors.map(({ tools }) => tools);
 const codeTools = new Set(toolFormats.flatMap((format) => format.codeTools));
 const skillTools = new Set(toolFormats.flatMap((format) => format.skillTools));
 const fileInputs = toolFormats.flatMap(({ fileInput }) => fileInput ? [fileInput] : []);
+const binaryImageReceipts = fileInputs.flatMap(({ binaryImageReceipt }) =>
+  binaryImageReceipt ? [binaryImageReceipt] : [],
+);
+const hiddenFileInputs = new Set([
+  "file_path",
+  "path",
+  "offset",
+  "limit",
+  ...toolFormats.flatMap(({ pathInput, fileInput }) => [
+    ...(pathInput === null ? [] : [pathInput]),
+    ...(fileInput === null
+      ? []
+      : [fileInput.start, fileInput.end, ...fileInput.hiddenInputs]),
+  ]),
+]);
 
 function recordedPath(input: Record<string, unknown>) {
   return toolFormats.flatMap(({ pathInput }) => pathInput === null ? [] : [input[pathInput]])
@@ -353,16 +368,16 @@ export function toolPresentation(tool: Tool) {
         output.splice(i, 1);
     }
   }
-  const binaryImagePattern =
-    /^Showing binary file of type image\/(?:png|jpe?g|gif|webp)$/i;
-  const imageSource =
+  const isBinaryImageReceipt = (text: string) =>
     success &&
     tool.kind === "read" &&
-    path &&
-    !tool.content.some(toolImageSource) &&
-    output.some((text) => binaryImagePattern.test(text.trim()))
+    binaryImageReceipts.some((pattern) => pattern.test(text.trim()));
+  const hasContentImage = tool.content.some(toolImageSource);
+  const imageSource =
+    path && !hasContentImage && output.some(isBinaryImageReceipt)
       ? path
       : undefined;
+  const hasDisplayedImage = Boolean(imageSource || hasContentImage);
   const references = [
     ...new Set(
       array(tool.rawOutput).flatMap((value) => {
@@ -376,7 +391,7 @@ export function toolPresentation(tool: Tool) {
   ];
   const visibleOutput = output.filter(
     (text) =>
-      !(imageSource && binaryImagePattern.test(text.trim())) &&
+      !(hasDisplayedImage && isBinaryImageReceipt(text)) &&
       !references.some(
         (reference) => text === reference || text === `Tool: ${reference}`,
       ),
@@ -404,15 +419,7 @@ export function toolPresentation(tool: Tool) {
       if (cwd && key === "cwd") return false;
       if ((searchAction || openAction) && ["action", "query"].includes(key))
         return false;
-      if (
-        path &&
-        (["file_path", "path", "offset", "limit"].includes(key) ||
-          toolFormats.some(({ pathInput, fileInput }) =>
-            key === pathInput || (fileInput !== null &&
-              [fileInput.start, fileInput.end, fileInput.byteOffset].includes(key)),
-          ))
-      )
-        return false;
+      if (path && hiddenFileInputs.has(key)) return false;
       if (task && (key === "prompt" || key === "message" || toolFormats.some(({ promptInput }) => key === promptInput)) && value === task)
         return false;
       if (context && ["skill", "query"].includes(key) && value === context)
