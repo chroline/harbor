@@ -27,13 +27,41 @@ for (const provider of providers) {
   const original = initial.data.projects[0].activeOrchestratorSessionId;
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('[aria-label="Workspaces"] button')].some(b => b.textContent.includes("UI test repository"))),false);
   await page.evaluate(() => window.__harborFixture.addProjectWorker("Billing investigator"));
+  await page.evaluate(() => window.__harborFixture.addProjectWorker("Invoice query audit", {
+    id: "sub-worker",
+    parentId: "sidebar-worker",
+    status: "completed",
+    taskStatus: "Verified SQL invoice totals",
+    reply: "Invoice totals match ledger",
+  }));
+  await page.evaluate(() => window.__harborFixture.addProjectWorker("Stripe webhook check", {
+    id: "sub-sub-worker",
+    parentId: "sub-worker",
+    status: "completed",
+    taskStatus: "Confirmed idempotency keys",
+    reply: "Webhook replay verified",
+  }));
   await page.waitForSelector('loc=role:button[name="Open Billing investigator conversation"]');
   assert.equal(await page.evaluate(() => document.querySelector('[aria-label="Projects"]').textContent.includes("Billing investigator")),false);
   const workerTab = 'loc=role:tab[name="Billing investigator"]';
+  const subWorkerTab = 'loc=role:tab[name="Invoice query audit"]';
+  const subSubWorkerTab = 'loc=role:tab[name="Stripe webhook check"]';
   const leadTab = 'loc=role:tab[name="UI test repository"]';
   await page.waitForSelector(workerTab);
+  await page.waitForSelector(subWorkerTab);
+  await page.waitForSelector(subSubWorkerTab);
   await page.waitForFunction(() => document.querySelector(".project-task-card")?.textContent.includes("Checked organization billing"));
   assert.equal(await page.evaluate(() => document.querySelectorAll(".project-task-card").length), 1);
+  await page.click('loc=role:button[name="Subagents for Billing investigator, 1 subagent"]');
+  await page.waitForSelector('loc=role:button[name="Open Invoice query audit conversation"]');
+  await page.click('loc=role:button[name="Subagents for Invoice query audit, 1 subagent"]');
+  await page.waitForSelector('loc=role:button[name="Open Stripe webhook check conversation"]');
+  await page.click('loc=role:button[name="Open Stripe webhook check conversation"]');
+  await page.waitForFunction(() => document.querySelector('[role="tabpanel"]')?.textContent.includes("Webhook replay verified"));
+  await page.click('loc=role:button[name="Close Stripe webhook check"]');
+  await page.waitForSelector(subSubWorkerTab, {state:"hidden"});
+  await page.click('loc=role:button[name="Close Invoice query audit"]');
+  await page.waitForSelector(subWorkerTab, {state:"hidden"});
   await page.click(workerTab);
   await page.waitForSelector('loc=css:.project-task-card[data-current="true"]');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.project-task-card[data-current="true"]')).boxShadow), "none");
@@ -75,7 +103,7 @@ for (const provider of providers) {
   await page.click('loc=role:button[name="Toggle sidebar"]');
   await page.press('loc=css:[aria-label="Projects"] button:has-text("UI test repository")',"Shift+F10");
   await page.click('loc=role:menuitem[name="Start fresh conversation"]');
-  await page.waitForFunction(() => window.__harborFixture.snapshot().data.sessions.length === 3);
+  await page.waitForFunction(() => window.__harborFixture.snapshot().data.sessions.length === 5);
   await page.waitForSelector('text="I\'m ready to help with UI test repository. What would you like to work on?"');
   const fresh = await page.evaluate(() => window.__harborFixture.snapshot());
   assert.notEqual(fresh.data.projects[0].activeOrchestratorSessionId,original);
@@ -89,7 +117,7 @@ for (const provider of providers) {
   await page.waitForSelector('text="I\'m ready to help with Release. What would you like to work on?"');
   assert.equal(await page.evaluate(() => window.__harborFixture.snapshot().data.projects.find(p=>p.name === "Release").instructions),"Oversee release planning and remember our decisions.");
   const sessions = await page.evaluate(() => window.__harborFixture.snapshot().data.sessions);
-  assert.deepEqual(sessions.map(s => s.providerId), Array(4).fill(provider));
+  assert.deepEqual(sessions.map(s => s.providerId), Array(6).fill(provider));
   await page.goto(`${url}&unverified-project`);
   await page.waitForFunction(() => location.search.includes("unverified-project") && !!window.__harborFixture);
   await page.click('loc=css:[aria-label="Projects"] button:has-text("UI test repository")');

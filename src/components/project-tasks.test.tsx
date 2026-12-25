@@ -10,6 +10,11 @@ import {
 } from "@testing-library/react";
 import { MotionConfig } from "framer-motion";
 import { ProjectTasks } from "./ProjectTasks";
+import {
+  openAncestorSessionId,
+  projectRoots,
+  projectTasks,
+} from "../lib/project-tasks";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 import type { SessionEvent } from "../lib/bindings/SessionEvent";
 import type { PullRequestSnapshot } from "../lib/bindings/PullRequestSnapshot";
@@ -40,7 +45,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const session = (id: string, status: string) =>
+const session = (id: string, status: string, parentSessionId: string | null = id === "root" ? null : "root") =>
   ({
     id,
     title: id,
@@ -49,7 +54,7 @@ const session = (id: string, status: string) =>
     updatedAt: Date.now(),
     lastActivityAt: Date.now(),
     isOrchestrator: id === "root",
-    parentSessionId: id === "root" ? null : "root",
+    parentSessionId,
   }) as SessionRecord;
 
 const event = (
@@ -74,7 +79,7 @@ const props = {
 const click = (name: string) =>
   fireEvent.click(screen.getByRole("button", { name }));
 
-it("shows current plans, including changes arriving while saved work is loading", async () => {
+it("shows live status updates arriving while saved work loads and ignores plan events", async () => {
   let resolve!: (events: SessionEvent[]) => void;
   mock.call.mockReturnValue(
     new Promise<SessionEvent[]>((r) => {
@@ -83,27 +88,31 @@ it("shows current plans, including changes arriving while saved work is loading"
   );
   render(<ProjectTasks {...props} sessions={[session("Build", "working")]} />);
   await waitFor(() => expect(mock.call).toHaveBeenCalledOnce());
-  const plan = (content: string) => ({
-    update: {
-      sessionUpdate: "plan",
-      entries: [{ content, status: "in_progress" }],
-    },
-  });
   await act(async () => {
-    mock.listener!({ payload: event(3, "session/update", plan("Run checks")) });
+    mock.listener!({
+      payload: event(3, "project_task", { status: "Running integration checks" }),
+    });
+    mock.listener!({
+      payload: event(4, "session/update", {
+        update: {
+          sessionUpdate: "plan",
+          entries: [{ content: "Ignored plan step", status: "in_progress" }],
+        },
+      }),
+    });
     resolve([
       event(1, "agent_message", { text: "Prepare release" }),
-      event(2, "session/update", plan("Old step")),
+      event(2, "project_task", {
+        status: "Old saved status",
+        plan: [{ title: "Legacy step", status: "in_progress" }],
+      }),
     ]);
   });
-  expect(await screen.findByText("Run checks")).toBeTruthy();
-  expect(screen.queryByText("Old step")).toBeNull();
+  expect(await screen.findByText("Running integration checks")).toBeTruthy();
+  expect(screen.queryByText("Old saved status")).toBeNull();
+  expect(screen.queryByText("Ignored plan step")).toBeNull();
+  expect(screen.queryByText("Legacy step")).toBeNull();
   expect(screen.queryByText("Prepare release")).toBeNull();
-  click("Plan for Build, 0 of 1 complete");
-  expect(screen.queryByText("Prepare release")).toBeNull();
-  expect(screen.getByText("Plan · 0 of 1")).toBeTruthy();
-  expect(screen.getByText("in progress")).toBeTruthy();
-  click("Plan for Build, 0 of 1 complete");
   click("Open Build conversation");
   expect(props.onOpen).toHaveBeenCalledWith(
     "Build",
@@ -111,11 +120,108 @@ it("shows current plans, including changes arriving while saved work is loading"
   );
   act(() =>
     mock.listener!({
-      payload: event(4, "user_message", { text: "New assignment" }),
+      payload: event(5, "user_message", { text: "New assignment" }),
     }),
   );
-  expect(screen.queryByText("Run checks")).toBeNull();
+  expect(screen.getByText("Running integration checks")).toBeTruthy();
   expect(screen.queryByText("New assignment")).toBeNull();
+});
+
+it("renders recursive sub-sub-subagent accordions, rolls up active state, and searches deep descendants", async () => {
+  mock.call.mockImplementation(async (_, { sessionId }) => {
+    if (sessionId === "Build")
+      return [event(1, "project_task", { status: "Coordinating SDK verification" }, "Build")];
+    if (sessionId === "SDK Tester")
+      return [event(1, "project_task", { status: "Delegated language checks" }, "SDK Tester")];
+    if (sessionId === "Python Runner")
+      return [event(1, "project_task", { status: "Executing pytest suite" }, "Python Runner")];
+    return [];
+  });
+  const sessions = [
+    session("root", "idle", null),
+    session("Build", "completed", "root"),
+    session("SDK Tester", "completed", "Build"),
+    session("Python Runner", "working", "SDK Tester"),
+    session("Node Runner", "completed", "SDK Tester"),
+  ];
+  render(<ProjectTasks {...props} sessions={sessions} />);
+  expect(await screen.findByText("Coordinating SDK verification")).toBeTruthy();
+  // Build rolls up into Working because its grandchild Python Runner is working.
+  expect(screen.getByText("Working")).toBeTruthy();
+  expect(screen.getByText("1 working")).toBeTruthy();
+  const topTrigger = "Subagents for Build, 1 subagent · working";
+  expect(
+    screen.getByRole("button", { name: topTrigger }).getAttribute("aria-expanded"),
+  ).toBe("false");
+  expect(screen.queryByText("SDK Tester")).toBeNull();
+
+  // Manual accordion expansion reveals depth 1, then depth 2.
+  click(topTrigger);
+  expect(screen.getByText("SDK Tester")).toBeTruthy();
+  expect(screen.getByText("Delegated language checks")).toBeTruthy();
+  const nestedTrigger = "Subagents for SDK Tester, 2 subagents · 1 working";
+  expect(
+    screen.getByRole("button", { name: nestedTrigger }).getAttribute("aria-expanded"),
+  ).toBe("false");
+  expect(screen.queryByText("Python Runner")).toBeNull();
+  click(nestedTrigger);
+  expect(screen.getByText("Python Runner")).toBeTruthy();
+  expect(screen.getByText("Executing pytest suite")).toBeTruthy();
+  expect(screen.getByText("Node Runner")).toBeTruthy();
+
+  // Clicking a deeply nested sub-sub-subagent navigates with root = "root".
+  click("Open Python Runner conversation");
+  expect(props.onOpen).toHaveBeenCalledWith(
+    "Python Runner",
+    expect.objectContaining({ root: "root" }),
+  );
+
+  // Collapse top accordion, then verify search automatically expands the path to a deep descendant.
+  click(topTrigger);
+  await waitFor(() => expect(screen.queryByText("Python Runner")).toBeNull());
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "pytest" },
+  });
+  expect(
+    screen.getByRole("button", { name: topTrigger }).getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(
+    screen.getByRole("button", { name: nestedTrigger }).getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(screen.getByText("Python Runner")).toBeTruthy();
+});
+
+it("auto-expands ancestor accordions when a nested subagent needs user input", async () => {
+  mock.call.mockResolvedValue([]);
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[
+        session("root", "idle", null),
+        session("Migration", "completed", "root"),
+        session("Schema Audit", "completed", "Migration"),
+        session("Backfill Check", "needs_input", "Schema Audit"),
+      ]}
+    />,
+  );
+  expect(await screen.findByText("Needs you")).toBeTruthy();
+  expect(screen.getByText("1 needs you")).toBeTruthy();
+  expect(screen.getByText("Backfill Check")).toBeTruthy();
+  expect(screen.getByText("Waiting")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", {
+        name: "Subagents for Migration, 1 subagent · needs you",
+      })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(
+    screen
+      .getByRole("button", {
+        name: "Subagents for Schema Audit, 1 subagent · needs you",
+      })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
 });
 
 it("uses task groups, opens provider workers, and searches stopped work", async () => {
@@ -179,11 +285,11 @@ it("shows finished tasks open by default when no active tasks are running", asyn
   ).toBeTruthy();
 });
 
-it("links a unique PR, lists a shared one once, and removes closed PRs", async () => {
+it("links a unique PR (including on a nested subagent), lists a shared one once, and removes closed PRs", async () => {
   mock.call.mockResolvedValue([]);
   const url = "https://github.com/example/demo/pull/42";
   const snapshot = {
-    sessionId: "Build",
+    sessionId: "Subworker",
     pullRequest: {
       title: "Release",
       url,
@@ -192,11 +298,16 @@ it("links a unique PR, lists a shared one once, and removes closed PRs", async (
       merged: false,
     },
   } as PullRequestSnapshot;
-  mock.pullRequests.Build = snapshot;
-  const sessions = [session("Build", "working"), session("Test", "working")];
+  mock.pullRequests.Subworker = snapshot;
+  const sessions = [
+    session("Build", "working", "root"),
+    session("Subworker", "completed", "Build"),
+    session("Test", "working", "root"),
+  ];
   const view = render(<ProjectTasks {...props} sessions={sessions} />);
   click("Only open pull requests");
   expect(screen.queryByText("Test")).toBeNull();
+  expect(screen.getByText("Subworker")).toBeTruthy();
   click("Open pull request #42 · Release");
   expect(mock.openUrl).toHaveBeenCalledWith(url);
   mock.pullRequests.Test = { ...snapshot, sessionId: "Test" };
@@ -206,37 +317,6 @@ it("links a unique PR, lists a shared one once, and removes closed PRs", async (
   snapshot.pullRequest!.mark = "closed";
   view.rerender(<ProjectTasks {...props} sessions={sessions} />);
   expect(await screen.findByText("No open pull requests")).toBeTruthy();
-});
-
-it("reveals a completed step only when the plan is opened or searched", async () => {
-  mock.call.mockResolvedValue([
-    event(1, "session/update", {
-      update: {
-        sessionUpdate: "plan",
-        entries: [
-          { content: "Compile", status: "completed" },
-          { content: "Test", status: "in_progress" },
-        ],
-      },
-    }),
-  ]);
-  render(<ProjectTasks {...props} sessions={[session("Build", "working")]} />);
-  const label = "Plan for Build, 1 of 2 complete";
-  expect(
-    (await screen.findByRole("button", { name: label })).getAttribute(
-      "aria-expanded",
-    ),
-  ).toBe("false");
-  expect(screen.getByText("Test")).toBeTruthy();
-  expect(screen.queryByText("Compile")).toBeNull();
-  fireEvent.change(screen.getByRole("searchbox"), {
-    target: { value: "compile" },
-  });
-  expect(
-    screen.getByRole("button", { name: label }).getAttribute("aria-expanded"),
-  ).toBe("true");
-  expect(screen.getByText("Compile")).toBeTruthy();
-  expect(props.onOpen).not.toHaveBeenCalled();
 });
 
 it("separates pending, failed and empty lookups and retries in place", async () => {
@@ -275,24 +355,18 @@ it("keeps live updates through a failed read and a later retry", async () => {
   expect(screen.getByText("Make a build")).toBeTruthy();
 });
 
-it("restores the selected task, expanded plan and active filter when opening a sibling", async () => {
-  mock.call.mockResolvedValue([
-    event(1, "session/update", {
-      update: {
-        sessionUpdate: "plan",
-        entries: [{ content: "Compile", status: "pending" }],
-      },
-    }),
-  ]);
+it("restores the selected task, expanded subagent accordion and active filter when opening a sibling", async () => {
+  mock.call.mockResolvedValue([]);
   const sessions = [
-    { ...session("Build", "working"), parentSessionId: "root" },
-    session("Other", "completed"),
+    session("Build", "working", "root"),
+    session("Compile Check", "completed", "Build"),
+    session("Other", "completed", "root"),
   ];
   const view = render(<ProjectTasks {...props} sessions={sessions} />);
   await screen.findByRole("button", {
-    name: "Plan for Build, 0 of 1 complete",
+    name: "Subagents for Build, 1 subagent",
   });
-  click("Plan for Build, 0 of 1 complete");
+  click("Subagents for Build, 1 subagent");
   click("Active 1");
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "Build" },
@@ -309,7 +383,7 @@ it("restores the selected task, expanded plan and active filter when opening a s
       initialView={initialView}
     />,
   );
-  expect(await screen.findByText("Compile")).toBeTruthy();
+  expect(await screen.findByText("Compile Check")).toBeTruthy();
   expect(
     screen
       .getByRole("button", { name: "Open Build conversation" })
@@ -323,49 +397,7 @@ it("restores the selected task, expanded plan and active filter when opening a s
   expect(screen.queryByText("Other")).toBeNull();
   click("All 2");
   expect(screen.getByText("Finished")).toBeTruthy();
-  expect(screen.getByText("Compile")).toBeTruthy();
-});
-
-it("ignores native subagent plans and tool calls identified by sessionId", async () => {
-  mock.call.mockResolvedValue([
-    event(1, "agent_message", { text: "Parent task" }),
-    event(2, "session/update", {
-      sessionId: "wire-build",
-      update: {
-        sessionUpdate: "plan",
-        entries: [{ content: "Parent step", status: "in_progress" }],
-      },
-    }),
-  ]);
-  render(
-    <ProjectTasks
-      {...props}
-      sessions={[
-        { ...session("Build", "working"), acpSessionId: "wire-build" },
-      ]}
-    />,
-  );
-  expect(await screen.findByText("Parent step")).toBeTruthy();
-  act(() => {
-    mock.listener!({
-      payload: event(3, "session/update", {
-        sessionId: "worker-1",
-        update: {
-          sessionUpdate: "plan",
-          entries: [{ content: "Subagent step", status: "in_progress" }],
-        },
-      }),
-    });
-    mock.listener!({
-      payload: event(4, "session/update", {
-        sessionId: "worker-1:generation:2",
-        update: { sessionUpdate: "tool_call", title: "Subagent tool" },
-      }),
-    });
-  });
-  expect(screen.getByText("Parent step")).toBeTruthy();
-  expect(screen.queryByText("Subagent step")).toBeNull();
-  expect(screen.queryByText("Subagent tool")).toBeNull();
+  expect(screen.getByText("Compile Check")).toBeTruthy();
 });
 
 it("loads missing pull requests for sibling git sessions", async () => {
@@ -456,7 +488,7 @@ it("retries all failed pull request lookups and handles combined task failures",
   });
 });
 
-it("ignores live subagent updates even when acpSessionId is not set yet", async () => {
+it("nests provider workers owned by a task inside that task's subagents accordion", async () => {
   mock.call.mockResolvedValue([
     event(1, "project_task", { status: "Parent task" }),
   ]);
@@ -464,43 +496,108 @@ it("ignores live subagent updates even when acpSessionId is not set yet", async 
     <ProjectTasks
       {...props}
       sessions={[{ ...session("Build", "working"), acpSessionId: null }]}
-      workers={[
+      running={[
         {
           sessionId: "worker-1",
-          parentId: "Build",
-          description: null,
+          parentId: "wire-build",
+          ownerId: "Build",
+          description: "Checking types",
           title: "Reviewer",
-          state: { type: "running" },
-          capabilities: {},
+          status: "running",
         },
       ]}
     />,
   );
   expect(await screen.findByText("Parent task")).toBeTruthy();
-  act(() => {
-    mock.listener!({
-      payload: event(2, "session/update", {
-        update: { sessionUpdate: "subagent_update", sessionId: "worker-2" },
-      }),
-    });
-    mock.listener!({
-      payload: event(3, "session/update", {
-        sessionId: "worker-1",
-        update: {
-          sessionUpdate: "plan",
-          entries: [{ content: "Worker 1 step", status: "in_progress" }],
-        },
-      }),
-    });
-    mock.listener!({
-      payload: event(4, "session/update", {
-        sessionId: "worker-2",
-        update: { sessionUpdate: "tool_call", title: "Worker 2 tool" },
-      }),
-    });
+  click("Subagents for Build, 1 subagent · working");
+  expect(screen.getByText("Reviewer")).toBeTruthy();
+  expect(screen.getByText("Checking types")).toBeTruthy();
+});
+
+it("resolves roots across archived parents, skips closed or archived intermediate tabs, and isolates cycles", () => {
+  const mk = (
+    id: string,
+    parentSessionId: string | null,
+    isOrchestrator = false,
+    projectId = "proj-a",
+  ) =>
+    ({
+      ...session(id, "completed", parentSessionId),
+      isOrchestrator,
+      projectId,
+    }) as SessionRecord;
+
+  const all = [
+    mk("root", null, true),
+    mk("archived-mid", "root"),
+    mk("closed-mid", "root"),
+    mk("leaf-under-archived", "archived-mid"),
+    mk("leaf-under-closed", "closed-mid"),
+    mk("cycle-a", "cycle-b"),
+    mk("cycle-b", "cycle-a"),
+    mk("child-of-cycle", "cycle-a"),
+    mk("foreign-child", "root", false, "proj-b"),
+  ];
+  const roots = projectRoots(all);
+  expect(roots.get("root")).toBe("root");
+  expect(roots.get("leaf-under-archived")).toBe("root");
+  expect(roots.get("leaf-under-closed")).toBe("root");
+  expect(roots.get("cycle-a")).toBeUndefined();
+  expect(roots.get("foreign-child")).toBeUndefined();
+
+  // Visible unarchived sessions omit "archived-mid", while "closed-mid" has its tab closed.
+  const visible = new Set(["root", "closed-mid", "leaf-under-archived", "leaf-under-closed"]);
+  const closedTabs = new Set(["closed-mid"]);
+  expect(
+    openAncestorSessionId(all, visible, closedTabs, "leaf-under-closed"),
+  ).toBe("root");
+  expect(
+    openAncestorSessionId(all, visible, closedTabs, "leaf-under-archived"),
+  ).toBe("root");
+
+  // Non-cyclic child attached to a cycle node still nests under its immediate parent.
+  const built = projectTasks(
+    [mk("cycle-a", "cycle-b"), mk("cycle-b", "cycle-a"), mk("child-of-cycle", "cycle-a")],
+    {},
+    {},
+    [],
+  );
+  const cycleA = built.tasks.find((t) => t.session.id === "cycle-a")!;
+  expect(cycleA.children.map((c) => c.session.id)).toEqual(["child-of-cycle"]);
+});
+
+it("re-expands a manually collapsed accordion when attention, PR filter, or selection requires it and propagates error tone", async () => {
+  mock.call.mockResolvedValue([]);
+  const sessions = [
+    session("root", "idle", null),
+    session("Parent", "completed", "root"),
+    session("Child", "working", "Parent"),
+  ];
+  const view = render(<ProjectTasks {...props} sessions={sessions} />);
+  const browseTrigger = await screen.findByRole("button", {
+    name: "Subagents for Parent, 1 subagent · working",
   });
-  expect(screen.queryByText("Worker 1 step")).toBeNull();
-  expect(screen.queryByText("Worker 2 tool")).toBeNull();
+  // Open then manually collapse in browse mode.
+  fireEvent.click(browseTrigger);
+  fireEvent.click(browseTrigger);
+  await waitFor(() => expect(screen.queryByText("Child")).toBeNull());
+
+  // Child transitions to error -> parent rolls up error tone and auto-expands despite browse collapse.
+  const errored = [
+    session("root", "idle", null),
+    session("Parent", "completed", "root"),
+    session("Child", "error", "Parent"),
+  ];
+  view.rerender(<ProjectTasks {...props} sessions={errored} />);
+  expect(await screen.findByText("Child")).toBeTruthy();
+  expect(screen.getByText("Error")).toBeTruthy();
+  const parentBtn = screen.getByRole("button", {
+    name: "Open Parent conversation",
+  });
+  expect(parentBtn.getAttribute("aria-description")).toBe("error");
+  expect(
+    parentBtn.closest(".project-task-card")?.getAttribute("data-tone"),
+  ).toBe("error");
 });
 
 it("retains in-flight sibling pull request results when another sibling finishes first", async () => {
@@ -550,31 +647,45 @@ it("retains in-flight sibling pull request results when another sibling finishes
   expect(mock.rememberPullRequest).toHaveBeenCalledWith(secondSnap);
 });
 
-it("shows only workers and their own task updates across messages and shell commands", async () => {
-  mock.call.mockImplementation(async (_, { sessionId }) => sessionId === "root"
-    ? [event(1, "user_message", { text: "whats it doing" }, "root")]
-    : [event(2, "project_task", { status: "Reading code", plan: [{title:"Review changes",status:"in_progress"}] })]);
-  render(<ProjectTasks {...props} sessions={[session("root","working"), session("Build","working")]} />);
+it("shows only workers and their own status updates across messages and shell commands", async () => {
+  mock.call.mockImplementation(async (_, { sessionId }) =>
+    sessionId === "root"
+      ? [event(1, "user_message", { text: "whats it doing" }, "root")]
+      : [event(2, "project_task", { status: "Reading code" })],
+  );
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[session("root", "working"), session("Build", "working")]}
+    />,
+  );
   await screen.findByText("Reading code");
   expect(screen.queryByText("whats it doing")).toBeNull();
   act(() => {
-    mock.listener!({payload:event(3,"user_message",{text:"Follow up"})});
-    mock.listener!({payload:event(4,"project_task",{status:"Checking traces"})});
-    mock.listener!({payload:event(5,"session/update",{update:{sessionUpdate:"tool_call",title:"git show HEAD"}})});
-    mock.listener!({payload:event(6,"session/update",{update:{sessionUpdate:"plan",entries:[{content:"Lead plan"}]}},"root")});
+    mock.listener!({ payload: event(3, "user_message", { text: "Follow up" }) });
+    mock.listener!({ payload: event(4, "project_task", { status: "Checking traces" }) });
+    mock.listener!({
+      payload: event(5, "session/update", {
+        update: { sessionUpdate: "tool_call", title: "git show HEAD" },
+      }),
+    });
+    mock.listener!({
+      payload: event(
+        6,
+        "session/update",
+        { update: { sessionUpdate: "plan", entries: [{ content: "Lead plan" }] } },
+        "root",
+      ),
+    });
   });
   expect(screen.getByText("Checking traces")).toBeTruthy();
   expect(screen.queryByText("git show HEAD")).toBeNull();
   expect(screen.queryByText("Follow up")).toBeNull();
   expect(screen.queryByText("Lead plan")).toBeNull();
-  expect(screen.queryByRole("button", {name:"Open root conversation"})).toBeNull();
-  click("Plan for Build, 0 of 1 complete");
-  expect(screen.getByText("Review changes")).toBeTruthy();
-  act(() => mock.listener!({payload:event(7,"project_task",{status:"Done",plan:[]})}));
-  expect(screen.queryByText("Review changes")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open root conversation" })).toBeNull();
 });
 
-it("immediately reveals and hides section and plan accordions under reduced motion", async () => {
+it("immediately reveals and hides section and subagent accordions under reduced motion", async () => {
   const originalMatchMedia = window.matchMedia;
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
     matches: query.includes("reduced-motion"),
@@ -585,33 +696,30 @@ it("immediately reveals and hides section and plan accordions under reduced moti
     removeEventListener() {},
   }));
   try {
-    mock.call.mockResolvedValue([
-      event(1, "session/update", {
-        update: {
-          sessionUpdate: "plan",
-          entries: [
-            { content: "Step one", status: "completed" },
-            { content: "Step two", status: "completed" },
-          ],
-        },
-      }),
-    ]);
+    mock.call.mockResolvedValue([]);
 
     render(
       <MotionConfig reducedMotion="always">
-        <ProjectTasks {...props} sessions={[session("Build", "completed")]} />
+        <ProjectTasks
+          {...props}
+          sessions={[
+            session("Build", "completed", "root"),
+            session("Child one", "completed", "Build"),
+            session("Child two", "completed", "Build"),
+          ]}
+        />
       </MotionConfig>,
     );
 
-    const planTrigger = await screen.findByRole("button", {
-      name: "Plan for Build, 2 of 2 complete",
+    const subagentsTrigger = await screen.findByRole("button", {
+      name: "Subagents for Build, 2 subagents",
     });
     const sectionTrigger = screen.getByRole("button", { name: /Finished\s*1/ });
 
-    const planContent = planTrigger
-      .closest(".project-task-plan")!
+    const subagentsContent = subagentsTrigger
+      .closest(".project-task-subagents")!
       .querySelector<HTMLElement>('[data-slot="collapsible-content"]')!;
-    const planPanel = planContent.querySelector<HTMLElement>(
+    const subagentsPanel = subagentsContent.querySelector<HTMLElement>(
       '[data-fluid-disclosure="panel"]',
     )!;
     const sectionContent = sectionTrigger
@@ -621,11 +729,11 @@ it("immediately reveals and hides section and plan accordions under reduced moti
       '[data-fluid-disclosure="panel"]',
     )!;
 
-    // Plan starts closed, hidden, inert, and unmounted.
-    expect(planTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(planContent.hidden).toBe(true);
-    expect(planContent.hasAttribute("inert")).toBe(true);
-    expect(screen.queryByText("Step one")).toBeNull();
+    // Subagents accordion starts closed, hidden, inert, and unmounted.
+    expect(subagentsTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(subagentsContent.hidden).toBe(true);
+    expect(subagentsContent.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByText("Child one")).toBeNull();
 
     // Section starts settled open with natural height and unclipped overflow.
     expect(sectionTrigger.getAttribute("aria-expanded")).toBe("true");
@@ -634,21 +742,21 @@ it("immediately reveals and hides section and plan accordions under reduced moti
     expect(sectionPanel.style.height).toBe("auto");
     expect(sectionPanel.classList.contains("overflow-visible")).toBe(true);
 
-    // Opening the plan under reduced motion immediately enters the settled "open" phase.
-    fireEvent.click(planTrigger);
-    expect(planTrigger.getAttribute("aria-expanded")).toBe("true");
-    expect(planContent.hidden).toBe(false);
-    expect(planContent.hasAttribute("inert")).toBe(false);
-    expect(screen.getByText("Step one")).toBeTruthy();
-    expect(planPanel.classList.contains("overflow-visible")).toBe(true);
-    await waitFor(() => expect(planPanel.style.height).toBe("auto"));
+    // Opening the subagents accordion under reduced motion immediately enters the settled "open" phase.
+    fireEvent.click(subagentsTrigger);
+    expect(subagentsTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(subagentsContent.hidden).toBe(false);
+    expect(subagentsContent.hasAttribute("inert")).toBe(false);
+    expect(screen.getByText("Child one")).toBeTruthy();
+    expect(subagentsPanel.classList.contains("overflow-visible")).toBe(true);
+    await waitFor(() => expect(subagentsPanel.style.height).toBe("auto"));
 
     // Closing under reduced motion hides and unmounts immediately.
-    fireEvent.click(planTrigger);
-    expect(planTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(planContent.hidden).toBe(true);
-    expect(planContent.hasAttribute("inert")).toBe(true);
-    expect(screen.queryByText("Step one")).toBeNull();
+    fireEvent.click(subagentsTrigger);
+    expect(subagentsTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(subagentsContent.hidden).toBe(true);
+    expect(subagentsContent.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByText("Child one")).toBeNull();
 
     // Closing the section hides and unmounts its cards immediately too.
     fireEvent.click(sectionTrigger);
@@ -664,37 +772,38 @@ it("immediately reveals and hides section and plan accordions under reduced moti
 });
 
 it("keeps closing accordion content inert until the exit animation completes", async () => {
-  mock.call.mockResolvedValue([
-    event(1, "session/update", {
-      update: {
-        sessionUpdate: "plan",
-        entries: [{ content: "Verify exit", status: "completed" }],
-      },
-    }),
-  ]);
+  mock.call.mockResolvedValue([]);
 
-  render(<ProjectTasks {...props} sessions={[session("Build", "completed")]} />);
+  render(
+    <ProjectTasks
+      {...props}
+      sessions={[
+        session("Build", "completed", "root"),
+        session("Verify exit", "completed", "Build"),
+      ]}
+    />,
+  );
 
-  const planTrigger = await screen.findByRole("button", {
-    name: "Plan for Build, 1 of 1 complete",
+  const subagentsTrigger = await screen.findByRole("button", {
+    name: "Subagents for Build, 1 subagent",
   });
-  const planContent = planTrigger
-    .closest(".project-task-plan")!
+  const subagentsContent = subagentsTrigger
+    .closest(".project-task-subagents")!
     .querySelector<HTMLElement>('[data-slot="collapsible-content"]')!;
 
-  fireEvent.click(planTrigger);
+  fireEvent.click(subagentsTrigger);
   expect(screen.getByText("Verify exit")).toBeTruthy();
 
   // Closing keeps the panel mounted and unhidden (but inert) while animating out,
   // then hides and unmounts once exit completes.
-  fireEvent.click(planTrigger);
-  expect(planTrigger.getAttribute("aria-expanded")).toBe("false");
-  expect(planContent.hasAttribute("inert")).toBe(true);
-  expect(planContent.hidden).toBe(false);
+  fireEvent.click(subagentsTrigger);
+  expect(subagentsTrigger.getAttribute("aria-expanded")).toBe("false");
+  expect(subagentsContent.hasAttribute("inert")).toBe(true);
+  expect(subagentsContent.hidden).toBe(false);
   expect(screen.getByText("Verify exit")).toBeTruthy();
 
   await waitFor(() => {
-    expect(planContent.hidden).toBe(true);
+    expect(subagentsContent.hidden).toBe(true);
     expect(screen.queryByText("Verify exit")).toBeNull();
   });
 });

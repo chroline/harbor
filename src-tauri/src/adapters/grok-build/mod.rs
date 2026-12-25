@@ -174,9 +174,6 @@ fn project_command(
     lead: bool,
 ) -> Result<Option<tempfile::TempDir>, String> {
     // Global flags precede "agent stdio". Only static policy belongs in argv.
-    command.args(["--rules", crate::projects::role(lead)]);
-    if lead {
-        command.arg("--no-subagents");
-    }
+    command.args(["--rules", crate::projects::role(lead), "--no-subagents"]);
     Ok(None)
 }

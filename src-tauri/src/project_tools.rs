@@ -9,25 +9,18 @@ fn tools() -> Value {
 }
 fn tools_for_role(orchestrator: bool) -> Value {
     let mut tools = vec![
-        json!({"name":"send_message","description":"Send your actual message to an existing Harbor session in this project. Returns immediately. Messages between a lead and its worker steer immediately in either direction, interrupting the recipient’s turn and dismissing pending questions. Sibling messages wait if busy. Use update_task for routine worker status without interrupting the lead. Use the parent session ID to report progress, blockers and final results. Preserve literal text; do not add setup or pretend to be the user.","inputSchema":{"type":"object","properties":{"sessionId":{"type":"string"},"message":{"type":"string"},"attachments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"mimeType":{"type":"string"},"data":{"type":"string"}},"required":["name","mimeType","data"],"additionalProperties":false}}},"required":["sessionId","message"],"additionalProperties":false}}),
-        json!({"name":"list_agents","description":"List the existing ordinary Harbor chats in this project and their session IDs, models and current states. Use this to find an agent; do not poll while waiting for work.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        json!({"name":"send_message","description":"Send your actual message to an existing Harbor session in this project. Returns immediately. Messages between an agent and its parent or child steer immediately in either direction, interrupting the recipient’s turn and dismissing pending questions. Peer messages wait if busy. Use update_task for routine worker status without interrupting your parent. Use the parent session ID to report progress, blockers and final results. Preserve literal text; do not add setup or pretend to be the user.","inputSchema":{"type":"object","properties":{"sessionId":{"type":"string"},"message":{"type":"string"},"attachments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"mimeType":{"type":"string"},"data":{"type":"string"}},"required":["name","mimeType","data"],"additionalProperties":false}}},"required":["sessionId","message"],"additionalProperties":false}}),
+        json!({"name":"list_agents","description":"List the existing ordinary Harbor chats in this project and their session IDs, parent IDs, models and current states. Use this to find an agent; do not poll while waiting for work.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"ask_user","description":"Ask the human a question in YOUR chat and wait for the actual tool response. Never ask the parent to relay it.","inputSchema":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"maxItems":20}},"required":["question"],"additionalProperties":false}}),
+        json!({"name":"create_agent","description":"Create an ordinary child Harbor chat for a bounded assignment. It inherits your provider and model by default. Returns its Harbor session ID immediately; do not wait for its work. Give only the actual assignment, relevant context and acceptance criteria; setup is installed separately.","inputSchema":{"type":"object","properties":{"title":{"type":"string"},"assignment":{"type":"string"},"model":{"type":"object","additionalProperties":true},"attachments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"mimeType":{"type":"string"},"data":{"type":"string"}},"required":["name","mimeType","data"],"additionalProperties":false}}},"required":["title","assignment"],"additionalProperties":false}}),
+        json!({"name":"stop_agent","description":"Request cancellation of a descendant Harbor child chat's current turn. Its conversation remains available.","inputSchema":{"type":"object","properties":{"sessionId":{"type":"string"}},"required":["sessionId"],"additionalProperties":false}}),
     ];
-    if orchestrator {
-        tools.push(json!({"name":"create_agent","description":"Create an ordinary Harbor chat for a bounded assignment. It inherits your provider and model by default. Returns its Harbor session ID immediately; do not wait for its work. Give only the actual assignment, relevant context and acceptance criteria; setup is installed separately.","inputSchema":{"type":"object","properties":{"title":{"type":"string"},"assignment":{"type":"string"},"model":{"type":"object","additionalProperties":true},"attachments":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"mimeType":{"type":"string"},"data":{"type":"string"}},"required":["name","mimeType","data"],"additionalProperties":false}}},"required":["title","assignment"],"additionalProperties":false}}));
-        tools.push(json!({"name":"stop_agent","description":"Request cancellation of a Harbor child chat's current turn. Its conversation remains available.","inputSchema":{"type":"object","properties":{"sessionId":{"type":"string"}},"required":["sessionId"],"additionalProperties":false}}));
-    }
     if !orchestrator {
         tools.push(json!({
             "name":"update_task",
-            "description":"Update your own Tasks card frequently. Describe current progress in plain language, especially when starting, changing steps, blocked or finished. Include the full plan when steps change. Omit plan to keep it or use [] to clear it. This does not message anyone.",
+            "description":"Update your own Tasks card frequently. Describe current progress in plain language, especially when starting, making progress, blocked or finished. This does not message anyone.",
             "inputSchema":{"type":"object","required":["status"],"additionalProperties":false,"properties":{
-                "status":{"type":"string","minLength":1,"maxLength":240},
-                "plan":{"type":"array","maxItems":30,"items":{
-                    "type":"object","required":["title","status"],"additionalProperties":false,
-                    "properties":{"title":{"type":"string","minLength":1,"maxLength":240},
-                        "status":{"type":"string","enum":["pending","in_progress","completed","failed","cancelled"]}}
-                }}
+                "status":{"type":"string","minLength":1,"maxLength":240}
             }}
         }));
     }
@@ -151,7 +144,7 @@ fn serve(input: impl BufRead, mut out: impl Write) -> std::io::Result<()> {
                     &mut out,
                     result(
                         id,
-                        json!({"protocolVersion":msg["params"]["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"harbor_project","version":"2.0.0"},"instructions":"Harbor project agents are ordinary chats. Use Harbor tools for creating and messaging these chats. Only the project lead can create or stop project agents. Project agents may use provider-native subagents within their own assignment. Send only actual messages. User questions belong in your own chat."}),
+                        json!({"protocolVersion":msg["params"]["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"harbor_project","version":"2.0.0"},"instructions":"Harbor project agents are ordinary chats. Use Harbor tools for creating, messaging and stopping child project chats. Never use provider-native subagents. Send only actual messages. User questions belong in your own chat."}),
                     ),
                 )?;
             }
@@ -221,7 +214,8 @@ pub fn maybe_run() -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn child_catalog_cannot_create_or_stop_agents_and_has_its_own_question_tool() {
+    fn child_catalog_can_delegate_and_only_workers_have_status_only_task_updates() {
+        let catalog = tools_for_role(false);
         let names = |role| {
             tools_for_role(role)
                 .as_array()
@@ -232,8 +226,23 @@ mod tests {
         };
         assert_eq!(
             names(false),
-            vec!["send_message", "list_agents", "ask_user", "update_task"]
+            vec![
+                "send_message",
+                "list_agents",
+                "ask_user",
+                "create_agent",
+                "stop_agent",
+                "update_task"
+            ]
         );
+        let update = catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == "update_task")
+            .unwrap();
+        assert!(update["inputSchema"]["properties"]["status"].is_object());
+        assert!(update["inputSchema"]["properties"].get("plan").is_none());
         let root = names(true);
         assert!(!root.contains(&"update_task".into()));
         assert!(root.contains(&"create_agent".into()));

@@ -115,6 +115,7 @@ import { RichText, IconButton, ChatLink } from "./shared";
 import { Review } from "./Review";
 import { ProjectContext } from "./ProjectContext";
 import { ProjectTasks, type TaskView } from "./ProjectTasks";
+import { projectRoots, type RunningWorker } from "../lib/project-tasks";
 import { PullRequestPanel } from "./PullRequestPanel";
 import { NativeTerminal } from "./NativeTerminal";
 import { useStore } from "../lib/store";
@@ -259,11 +260,23 @@ export function Chat({
   const { chatSidebarEnabled, sidebarPullRequestIconsEnabled, projectsEnabled } =
     useFeatureFlags();
   const project = hasProjectContext(session);
-  const projectRoot = session.parentSessionId ?? session.id;
-  const projectSessions = project ? (data.sessions ?? []).filter(
-    (s) => !s.archived && s.projectId === session.projectId &&
-      (s.id === projectRoot || s.parentSessionId === projectRoot),
-  ) : [];
+  const allSessions = data.sessions ?? [];
+  const projectRootsById = useMemo(() => projectRoots(allSessions), [allSessions]);
+  const projectRoot = project
+    ? (projectRootsById.get(session.id) ?? session.id)
+    : session.id;
+  const projectSessions = useMemo(
+    () =>
+      project
+        ? allSessions.filter(
+            (s) =>
+              !s.archived &&
+              s.projectId === session.projectId &&
+              projectRootsById.get(s.id) === projectRoot,
+          )
+        : [],
+    [project, allSessions, projectRootsById, session.projectId, projectRoot],
+  );
   const [initialTab] = useState(() => {
     if (standaloneTab) return standaloneTab;
     if (selectedWorker !== undefined) return selectedWorker ? `worker:${selectedWorker}` : "parent";
@@ -683,7 +696,7 @@ export function Chat({
     if (seenPullRequest.current === false && hasPullRequest && !(project && review && section === "agents")) openSidebar("pull_request");
     seenPullRequest.current = hasPullRequest;
   }, [pullSnapshot, session.id]);
-  const childSessions = session.isOrchestrator ? projectSessions.filter(s => s.id !== session.id) : [];
+  const childSessions = project ? projectSessions.filter(s => s.parentSessionId === session.id) : [];
   const agentKey = [
     ...Object.keys(transcript.children),
     ...childSessions.map((item) => item.id),
@@ -1473,17 +1486,34 @@ export function Chat({
   const agents = Object.values(transcript.children).filter(
     worker => !projectSessions.some(s => s.id === worker.sessionId),
   );
+  const localWorkerSubagents: RunningWorker[] =
+    project && !session.isOrchestrator
+      ? agents.map((worker) => {
+          const state = record(worker.state);
+          return {
+            sessionId: worker.sessionId,
+            parentId: worker.parentId,
+            ownerId: session.id,
+            title: worker.title,
+            description: worker.description,
+            status: str(state.type, str(state.state, "working")),
+          };
+        })
+      : [];
   // The live roster includes workers in project chats whose transcripts aren't loaded.
-  const projectWorkers = projectSessions.flatMap(owner => {
-    const genericTitle = findAdapter(owner.providerId)?.behavior.workers.titleFromDescription;
-    return (activeSubagents[owner.id] ?? [])
-      .filter(worker => owner.id !== session.id || !agents.some(agent => sameWorker(worker.sessionId, agent.sessionId)))
-      .map(worker => ({
-        ...worker,
-        ownerId: owner.id,
-        title: (worker.title === genericTitle && worker.description?.trim()) || worker.title || "Subagent",
-      }));
-  });
+  const projectWorkers = [
+    ...localWorkerSubagents,
+    ...projectSessions.flatMap(owner => {
+      const genericTitle = findAdapter(owner.providerId)?.behavior.workers.titleFromDescription;
+      return (activeSubagents[owner.id] ?? [])
+        .filter(worker => owner.id !== session.id || !agents.some(agent => sameWorker(worker.sessionId, agent.sessionId)))
+        .map(worker => ({
+          ...worker,
+          ownerId: owner.id,
+          title: (worker.title === genericTitle && worker.description?.trim()) || worker.title || "Subagent",
+        }));
+    }),
+  ];
   const sidebarToggle = (
     <Button
       ref={sidebarToggleButton}
@@ -2176,8 +2206,9 @@ export function Chat({
               {activeSection === "agents" && project && (
                 <ProjectTasks
                   projectName={contextProject?.name}
+                  rootId={projectRoot}
                   sessions={projectSessions}
-                  workers={agents}
+                  workers={session.isOrchestrator ? agents : []}
                   running={projectWorkers}
                   currentId={child ?? session.id}
                   initialView={initialTasks}

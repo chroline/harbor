@@ -100,6 +100,7 @@ import { useCommandCatalog } from "./lib/command-catalog";
 import { useProviderConfig } from "./lib/provider-config";
 import { Chat } from "./components/Chat";
 import type { TaskView } from "./components/ProjectTasks";
+import { openAncestorSessionId, projectRoots } from "./lib/project-tasks";
 import { Settings } from "./components/Settings";
 import { Worktrees } from "./components/Worktrees";
 import { findAdapter } from "./adapters";
@@ -214,9 +215,13 @@ export default function App() {
   const [history, setHistory] = useState(restoreHistory);
   const [warmChatSwitch, setWarmChatSwitch] = useState(false);
   const view = history.entries[history.index];
+  const projectRootsById = useMemo(
+    () => projectRoots(data.sessions),
+    [data.sessions],
+  );
   // Replace legacy project tabs in place so Back and Forward use the agent's chat.
   if (projectsEnabled && typeof view === "object" && view.child &&
-      data.sessions.some((s) => s.id === view.child && s.parentSessionId === view.session && !s.archived)) {
+      data.sessions.some((s) => s.id === view.child && !!s.parentSessionId && projectRootsById.get(s.id) === projectRootsById.get(view.session) && !s.archived)) {
     const entries = [...history.entries];
     entries[history.index] = { session: view.child };
     setHistory({ ...history, entries });
@@ -999,8 +1004,15 @@ export default function App() {
                 const current = roots.find((s) => s.id === project.activeOrchestratorSessionId);
                 const previous = roots.filter((s) => s.id !== current?.id);
                 const statuses = current ? [current.status] : [];
+                const rootIds = new Set(roots.map((root) => root.id));
+                const archivedDescendants = data.sessions.filter(
+                  (s) =>
+                    s.archived &&
+                    !!s.parentSessionId &&
+                    rootIds.has(projectRootsById.get(s.id) ?? ""),
+                );
                 if (current && sessionActivityGroup(current.status) !== "working" && sessions.some((s) =>
-                  s.projectId === project.id && s.parentSessionId === current.id &&
+                  s.projectId === project.id && s.id !== current.id && projectRootsById.get(s.id) === current.id &&
                   (sessionActivityGroup(s.status) === "working" || runningAgents.has(s.id))
                 )) statuses.push("working");
                 const mark = summarizeSessionMarks(statuses, roots.filter((s) => unseen.has(s.id)).length);
@@ -1010,11 +1022,11 @@ export default function App() {
                   { label: "Start fresh conversation", icon: SquarePen, onSelect: () => void openProject(project, true) },
                   ...(previous.length ? [{ label: "Conversation history…", icon: Archive, onSelect: () => setProjectHistory(project) }] : []),
 
-                  ...(data.sessions.some(s=>s.archived && roots.some(root=>s.parentSessionId===root.id)) ? [{label:"Restore archived agents",icon:Archive,onSelect:()=>void Promise.all(data.sessions.filter(s=>s.archived && roots.some(root=>s.parentSessionId===root.id)).map(s=>call("restore_chat",{sessionId:s.id}))).then(refresh).catch(e=>setError(String(e)))}] : []),
+                  ...(archivedDescendants.length ? [{label:"Restore archived agents",icon:Archive,onSelect:()=>void Promise.all(archivedDescendants.map(s=>call("restore_chat",{sessionId:s.id}))).then(refresh).catch(e=>setError(String(e)))}] : []),
                   { label: "Edit project…", icon: Settings2, onSelect: () => setProjectDialog(project) },
                   { label: "Delete project…", icon: Trash2, destructive: true, onSelect: () => void requestProjectDelete(project) },
                 ]}>
-                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectGlyph(project.icon)} isActive={!!current && (active?.id === current.id || active?.parentSessionId === current.id)} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
+                  <SidebarMenuButton loading={mark.loading} attention={mark.attention} attentionTone={mark.attentionTone} unseen={mark.unseen} icon={projectGlyph(project.icon)} isActive={!!current && !!active && projectRootsById.get(active.id) === current.id} title={data.workspaces.find((w) => w.id === project.workspaceId)?.path} onClick={() => void openProject(project)}>{project.name}</SidebarMenuButton>
                 </SidebarRowMenu>
               </SidebarMenuItem>;
               })}</SidebarMenu>
@@ -1266,14 +1278,23 @@ export default function App() {
                 warmChatSwitch={warmChatSwitch}
                 selectedWorker={active.isOrchestrator ? null : selectedChild}
                 chatSelectionVersion={chatSelectionVersion}
-                initialTasks={taskView?.root === (active.parentSessionId ?? active.id) ? taskView : undefined}
+                initialTasks={taskView?.root === projectRootsById.get(active.id) ? taskView : undefined}
                 closedAgentTabs={closedAgentTabs}
                 onCloseConversation={() => go("home")}
                 onCloseProjectAgent={(id) => {
-                  setClosedAgentTabs((ids) => (ids.includes(id) ? ids : [...ids, id]));
+                  const nextClosed = closedAgentTabs.includes(id)
+                    ? closedAgentTabs
+                    : [...closedAgentTabs, id];
+                  setClosedAgentTabs(nextClosed);
                   if (id === active.id) {
-                    if (active.parentSessionId && sessions.some((s) => s.id === active.parentSessionId)) {
-                      go({ session: active.parentSessionId }, taskView);
+                    const ancestorId = openAncestorSessionId(
+                      data.sessions,
+                      new Set(sessions.map((s) => s.id)),
+                      new Set(nextClosed),
+                      active.id,
+                    );
+                    if (ancestorId) {
+                      go({ session: ancestorId }, taskView);
                     } else {
                       go("home");
                     }

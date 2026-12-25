@@ -19,7 +19,7 @@ impl Adapter for ClaudeCode {
             tested_versions: ("0.97.0", "2.1.310 (Claude Code)"),
             setup: ProjectSetup::Session {
                 configure: project_session,
-                lead_command: None,
+                command: None,
             },
             questions: ProjectQuestions::Mcp,
             execution_mode: "default",
@@ -124,12 +124,9 @@ fn project_session(
     params: &mut Value,
     capabilities: &Value,
     instructions: &str,
-    lead: bool,
 ) -> Result<(), String> {
     crate::projects::acp_role(params, capabilities, instructions)?;
-    if lead {
-        params["_meta"]["claudeCode"]["options"]["disallowedTools"] =
-            serde_json::json!(["Agent", "Task", "TeamCreate", "SendMessage"]);
-    }
+    params["_meta"]["claudeCode"]["options"]["disallowedTools"] =
+        serde_json::json!(["Agent", "Task", "TeamCreate", "SendMessage"]);
     Ok(())
 }
