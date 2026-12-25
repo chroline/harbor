@@ -16,165 +16,14 @@ use tokio::{
     net::TcpListener,
     sync::Mutex,
 };
+mod idle;
+pub use idle::*;
+
 pub fn is_agent(s: &SessionRecord) -> bool {
     s.is_orchestrator || s.parent_session_id.is_some()
 }
 pub fn is_worker(s: &SessionRecord) -> bool {
     !s.is_orchestrator && s.parent_session_id.is_some()
-}
-pub fn is_idle_disconnectable_worker(session: &SessionRecord) -> bool {
-    !session.archived
-        && is_worker(session)
-        && session.mode == "gui"
-        && matches!(session.status.as_str(), "completed" | "idle")
-        && crate::sessions::can_resume(session)
-}
-
-const IDLE_WORKER_GRACE: Duration = Duration::from_secs(30);
-
-#[derive(Default)]
-struct IdleWorkerState {
-    active_session: Option<String>,
-    next_token: u64,
-    timers: HashMap<String, (u64, tauri::async_runtime::JoinHandle<()>)>,
-}
-
-/// Stops finished project workers after an idle grace window so completed
-/// background agents do not keep piling up child processes and SQLite handles.
-#[derive(Default)]
-pub struct IdleWorkers(StdMutex<IdleWorkerState>);
-
-impl IdleWorkers {
-    pub fn cancel(&self, session_id: &str) {
-        if let Some((_, handle)) = self.0.lock().unwrap().timers.remove(session_id) {
-            handle.abort();
-        }
-    }
-
-    pub fn cancel_all(&self) {
-        let handles: Vec<_> = self
-            .0
-            .lock()
-            .unwrap()
-            .timers
-            .drain()
-            .map(|(_, (_, handle))| handle)
-            .collect();
-        for handle in handles {
-            handle.abort();
-        }
-    }
-
-    pub fn set_active(&self, state: Arc<AppState>, session_id: Option<String>) {
-        let previous = {
-            let mut inner = self.0.lock().unwrap();
-            if let Some(id) = session_id.as_deref() {
-                if let Some((_, handle)) = inner.timers.remove(id) {
-                    handle.abort();
-                }
-            }
-            std::mem::replace(&mut inner.active_session, session_id.clone())
-        };
-        if let Some(prev) = previous.filter(|prev| Some(prev.as_str()) != session_id.as_deref()) {
-            self.schedule(state, prev);
-        }
-    }
-
-    pub fn schedule(&self, state: Arc<AppState>, session_id: String) {
-        self.schedule_after(state, session_id, IDLE_WORKER_GRACE);
-    }
-
-    fn schedule_after(&self, state: Arc<AppState>, session_id: String, delay: Duration) {
-        if !state
-            .db
-            .get::<SessionRecord>("session", &session_id)
-            .ok()
-            .is_some_and(|s| is_idle_disconnectable_worker(&s))
-        {
-            self.cancel(&session_id);
-            return;
-        }
-        let mut inner = self.0.lock().unwrap();
-        if inner.active_session.as_deref() == Some(session_id.as_str()) {
-            if let Some((_, handle)) = inner.timers.remove(&session_id) {
-                handle.abort();
-            }
-            return;
-        }
-        inner.next_token += 1;
-        let token = inner.next_token;
-        let task_state = state.clone();
-        let task_id = session_id.clone();
-        let handle = tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(delay).await;
-            disconnect_if_idle(&task_state, &task_id, token).await;
-        });
-        if let Some((_, previous)) = inner.timers.insert(session_id, (token, handle)) {
-            previous.abort();
-        }
-    }
-
-    fn take_if_current(&self, session_id: &str, token: u64) -> bool {
-        let mut inner = self.0.lock().unwrap();
-        if inner.timers.get(session_id).is_some_and(|(t, _)| *t == token) {
-            inner.timers.remove(session_id);
-            true
-        } else {
-            false
-        }
-    }
-
-    fn is_active(&self, session_id: &str) -> bool {
-        self.0.lock().unwrap().active_session.as_deref() == Some(session_id)
-    }
-}
-
-async fn disconnect_if_idle(state: &Arc<AppState>, session_id: &str, token: u64) -> bool {
-    if state.quitting.load(Ordering::SeqCst) {
-        return false;
-    }
-    let _guard = state.operations.session(session_id).await;
-    if !state.idle_workers.take_if_current(session_id, token) {
-        return false;
-    }
-    if state.idle_workers.is_active(session_id)
-        || !state.tab_windows.list(session_id).is_empty()
-        || !state
-            .prompt_queues
-            .snapshot(session_id, &None)
-            .items
-            .is_empty()
-        || !state
-            .subagent_activity
-            .lock()
-            .unwrap()
-            .sessions
-            .get(session_id)
-            .is_none_or(|workers| workers.is_empty())
-    {
-        return false;
-    }
-    let live = state
-        .connections
-        .lock()
-        .await
-        .get(session_id)
-        .filter(|rpc| rpc.alive.load(Ordering::SeqCst))
-        .cloned();
-    let Some(rpc) = live else {
-        return false;
-    };
-    if rpc.busy.load(Ordering::SeqCst) || !rpc.inbound.lock().await.is_empty() {
-        return false;
-    }
-    let Ok(session) = state.db.get::<SessionRecord>("session", session_id) else {
-        return false;
-    };
-    if !is_idle_disconnectable_worker(&session) {
-        return false;
-    }
-    state.stop(session_id).await;
-    true
 }
 
 pub fn after_reconnect(state: &Arc<AppState>, session: &SessionRecord, had_acp_session: bool) {
@@ -289,7 +138,86 @@ impl Bridge {
         ))
     }
 }
-fn authorize(db: &crate::db::Database, caller_id: &str) -> Result<SessionRecord, String> {
+const MAX_AGENT_DEPTH: usize = 32;
+
+/// Resolve the validated lineage `[session.id, parent.id, ..., root.id]` to the root orchestrator.
+fn resolve_lineage<F>(
+    session: &SessionRecord,
+    mut lookup: F,
+) -> Result<(SessionRecord, Vec<String>), String>
+where
+    F: FnMut(&str) -> Result<SessionRecord, String>,
+{
+    let mut current = session.clone();
+    let mut chain = vec![current.id.clone()];
+    while let Some(parent_id) = current.parent_session_id.clone() {
+        if chain.contains(&parent_id) {
+            return Err("Invalid project parent".into());
+        }
+        if chain.len() > MAX_AGENT_DEPTH {
+            return Err("Project agent nesting limit reached".into());
+        }
+        let parent = lookup(&parent_id)?;
+        if parent.project_id != session.project_id {
+            return Err("Invalid project parent".into());
+        }
+        chain.push(parent_id);
+        current = parent;
+    }
+    if !current.is_orchestrator {
+        return Err("Invalid project parent".into());
+    }
+    Ok((current, chain))
+}
+
+pub(crate) fn conversation_root(
+    db: &crate::db::Database,
+    session: &SessionRecord,
+) -> Result<SessionRecord, String> {
+    let (root, _) = resolve_lineage(session, |id| db.get::<SessionRecord>("session", id))?;
+    Ok(root)
+}
+
+pub(crate) fn active_family(
+    sessions: Vec<SessionRecord>,
+    project_id: Option<&str>,
+    root_id: &str,
+) -> Vec<SessionRecord> {
+    let by_id: HashMap<String, SessionRecord> = sessions
+        .into_iter()
+        .filter(|s| s.project_id.as_deref() == project_id)
+        .map(|s| (s.id.clone(), s))
+        .collect();
+    let mut items: Vec<_> = by_id
+        .values()
+        .filter(|s| {
+            !s.archived
+                && resolve_lineage(s, |id| {
+                    by_id
+                        .get(id)
+                        .cloned()
+                        .ok_or_else(|| "Missing project parent".to_owned())
+                })
+                .is_ok_and(|(root, _)| root.id == root_id)
+        })
+        .cloned()
+        .collect();
+    items.sort_by(|a, b| {
+        a.created_at
+            .total_cmp(&b.created_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    items
+}
+
+fn is_ancestor_in_lineage(ancestor_id: &str, lineage: &[String]) -> bool {
+    lineage[1..].iter().any(|id| id == ancestor_id)
+}
+
+fn authorize(
+    db: &crate::db::Database,
+    caller_id: &str,
+) -> Result<(SessionRecord, Vec<String>), String> {
     let caller = db.get::<SessionRecord>("session", caller_id)?;
     if !is_agent(&caller) || caller.archived {
         return Err("This project agent is not active".into());
@@ -298,56 +226,54 @@ fn authorize(db: &crate::db::Database, caller_id: &str) -> Result<SessionRecord,
         "project",
         caller.project_id.as_deref().ok_or("Agent has no project")?,
     )?;
-    let owner = caller.parent_session_id.as_deref().unwrap_or(&caller.id);
-    if project.active_orchestrator_session_id.as_deref() != Some(owner) {
+    let (root, lineage) = resolve_lineage(&caller, |id| db.get::<SessionRecord>("session", id))?;
+    if root.archived || project.active_orchestrator_session_id.as_deref() != Some(root.id.as_str()) {
         return Err("This agent belongs to a previous project conversation".into());
     }
-    Ok(caller)
+    Ok((caller, lineage))
 }
 fn target(
     db: &crate::db::Database,
     caller: &SessionRecord,
+    caller_lineage: &[String],
     recipient: &str,
-) -> Result<SessionRecord, String> {
+) -> Result<(SessionRecord, Vec<String>), String> {
     let s = db.get::<SessionRecord>("session", recipient)?;
     if s.archived || !is_agent(&s) || s.project_id != caller.project_id {
         return Err("The recipient is not an active agent in this project".into());
     }
-    let owner = caller.parent_session_id.as_deref().unwrap_or(&caller.id);
-    if s.id != owner && s.parent_session_id.as_deref() != Some(owner) {
+    let (_, target_lineage) = resolve_lineage(&s, |id| db.get::<SessionRecord>("session", id))?;
+    if caller_lineage.last() != target_lineage.last() {
         return Err("The recipient belongs to a previous project conversation".into());
     }
     if s.id == caller.id {
         return Err("An agent cannot send messages to itself".into());
     }
-    Ok(s)
+    Ok((s, target_lineage))
 }
 // Called after target() verifies active project and conversation ownership.
-// Only direct lead/worker messages interrupt a turn. Siblings share a parent.
-fn should_steer(sender: &SessionRecord, recipient: &SessionRecord) -> bool {
-    sender.parent_session_id.as_deref() == Some(recipient.id.as_str())
-        || recipient.parent_session_id.as_deref() == Some(sender.id.as_str())
+// Vertical messages between an ancestor and descendant interrupt a turn; peers queue.
+fn should_steer(
+    sender_id: &str,
+    sender_lineage: &[String],
+    recipient_id: &str,
+    recipient_lineage: &[String],
+) -> bool {
+    is_ancestor_in_lineage(sender_id, recipient_lineage)
+        || is_ancestor_in_lineage(recipient_id, sender_lineage)
 }
 
 fn task_update(args: &Value) -> Result<Value, String> {
-    let text = |item: &Value, key: &str| {
-        item[key].as_str().map(str::trim)
-            .filter(|text| !text.is_empty() && text.chars().count() <= 240)
-            .map(str::to_owned).ok_or_else(||format!("Provide {key} (1–240 characters)"))
-    };
-    let mut update = json!({"status":text(args, "status")?});
-    if let Some(plan) = args.get("plan") {
-        let mut steps = Vec::new();
-        for step in plan.as_array().filter(|steps| steps.len() <= 30).ok_or("Provide up to 30 steps")? {
-            let status = text(step, "status")?;
-            if !matches!(status.as_str(), "pending" | "in_progress" | "completed" | "failed" | "cancelled") {
-                return Err("Invalid plan step status".into());
-            }
-            steps.push(json!({"title":text(step, "title")?, "status":status}));
-        }
-        update["plan"] = json!(steps);
+    if args.get("plan").is_some() {
+        return Err("Task plans are not supported; provide status only".into());
     }
-    Ok(update)
+    let status = args["status"]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && text.chars().count() <= 240)
+        .map(str::to_owned)
+        .ok_or_else(|| "Provide status (1–240 characters)".to_owned())?;
+    Ok(json!({"status":status}))
 }
 
 async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> {
@@ -367,7 +293,7 @@ async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> 
         }
         entry.session.clone()
     };
-    let caller = authorize(&state.db, &caller_id)?;
+    let (caller, _) = authorize(&state.db, &caller_id)?;
     if request["method"] == "ask_user" {
         let form = crate::project_tools::form(&request["arguments"])?;
         let wire = caller.acp_session_id.ok_or("No active project conversation")?;
@@ -377,7 +303,7 @@ async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> 
         .operations
         .project(caller.project_id.as_deref().ok_or("Agent has no project")?)
         .await;
-    let caller = authorize(&state.db, &caller_id)?;
+    let (caller, caller_lineage) = authorize(&state.db, &caller_id)?;
     let args = &request["arguments"];
     let method = request["method"].as_str().ok_or("Missing agent method")?;
     let request_id = request["requestId"]
@@ -398,9 +324,19 @@ async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> 
             let _ = state.app.emit("session-event", &event);
             json!({"updated":true})
         },
-        "list_agents"=>json!(state.db.list::<SessionRecord>("session")?.into_iter().filter(|s|!s.archived && s.project_id==caller.project_id && (s.id==caller.parent_session_id.as_deref().unwrap_or(&caller.id) || s.parent_session_id.as_deref()==Some(caller.parent_session_id.as_deref().unwrap_or(&caller.id)))).map(|s|json!({"sessionId":s.id,"parentSessionId":s.parent_session_id,"title":s.title,"status":s.status,"providerId":s.provider_id,"model":crate::model_config::selections(&ProviderConfiguration{agent_info:None,config_options:s.config_options,models:s.models,modes:Some(s.modes)})})).collect::<Vec<_>>()),
+        "list_agents"=>{
+            let caller_root = caller_lineage.last().ok_or("Invalid project parent")?;
+            let items = active_family(
+                state.db.list::<SessionRecord>("session")?,
+                caller.project_id.as_deref(),
+                caller_root,
+            );
+            json!(items.into_iter().map(|s|json!({"sessionId":s.id,"parentSessionId":s.parent_session_id,"title":s.title,"status":s.status,"providerId":s.provider_id,"model":crate::model_config::selections(&ProviderConfiguration{agent_info:None,config_options:s.config_options,models:s.models,modes:Some(s.modes)})})).collect::<Vec<_>>())
+        },
         "create_agent"=>{
-            if !caller.is_orchestrator {return Err("Only the orchestrator may create project agents".into());}
+            if caller_lineage.len() - 1 >= MAX_AGENT_DEPTH {
+                return Err("Project agent nesting limit reached".into());
+            }
             let title=required(args,"title",256)?;
             let assignment=required(args,"assignment",262144)?;
             let attachments = crate::project_attachments::resolve(&state.db, &state.data, &caller.id, args)?;
@@ -422,8 +358,9 @@ async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> 
             return Ok(result);
         },
         "send_message"=>{
-            let recipient=required(args,"sessionId",128)?;let target=target(&state.db,&caller,&recipient)?;
-            let steer = should_steer(&caller, &target);
+            let recipient=required(args,"sessionId",128)?;
+            let (target_record, target_lineage) = target(&state.db, &caller, &caller_lineage, &recipient)?;
+            let steer = should_steer(&caller.id, &caller_lineage, &target_record.id, &target_lineage);
             let text=required(args,"message",262144)?;
             let attachments=crate::project_attachments::resolve(&state.db, &state.data, &caller.id, args)?;
             let message=Message{id:id(),project_id:caller.project_id.clone().unwrap(),sender_id:caller.id.clone(),sender_title:caller.title.clone(),recipient_id:recipient,text,attachments,status:"queued".into(),created_at:now()};
@@ -434,8 +371,11 @@ async fn route(state: &Arc<AppState>, request: &Value) -> Result<Value, String> 
             dispatch(state.clone(),message,None,steer);return Ok(result);
         },
         "stop_agent"=>{
-            if !caller.is_orchestrator {return Err("Only the orchestrator may stop agents".into());}
-            let recipient=required(args,"sessionId",128)?;target(&state.db,&caller,&recipient)?;
+            let recipient=required(args,"sessionId",128)?;
+            let (_, target_lineage) = target(&state.db, &caller, &caller_lineage, &recipient)?;
+            if !is_ancestor_in_lineage(&caller.id, &target_lineage) {
+                return Err("An agent may only stop child agents it created".into());
+            }
             let guard=state.operations.session(&recipient).await;
             state.connection(&recipient).await?;
             state.prompt_queues.pause_session(state,&recipient);
@@ -632,16 +572,14 @@ mod tests {
         serde_json::from_value(json!({"id":id,"title":"Agent","projectId":project.id,"parentSessionId":parent,"isOrchestrator":parent.is_none(),"providerId":"codex","cwd":"/tmp","status":"idle","mode":"gui","createdAt":0,"updatedAt":0,"configOptions":[],"modes":null,"models":null,"capabilities":AgentCapabilities::default(),"error":null,"draft":"","scrollTop":0,"reviewOpen":false,"archived":false})).unwrap()
     }
     #[test]
-    fn task_updates_are_bounded_and_only_contain_worker_authored_fields() {
+    fn task_updates_are_bounded_status_only_and_reject_plans() {
         assert_eq!(task_update(&json!({"status":" Testing ", "sessionId":"other"})).unwrap(),
             json!({"status":"Testing"}));
-        assert_eq!(task_update(&json!({"status":"Done","plan":[]})).unwrap()["plan"], json!([]));
         for invalid in [
             json!({"status":" "}),
             json!({"status":"a".repeat(241)}),
-            json!({"status":"Working","plan":[{"title":"Test","status":"unknown"}]}),
-            json!({"status":"Working","plan":[{"title":"","status":"pending"}]}),
-            json!({"status":"Working","plan":vec![json!({"title":"Test","status":"pending"});31]}),
+            json!({"status":"Done","plan":[]}),
+            json!({"status":"Working","plan":[{"title":"Test","status":"in_progress"}]}),
         ] {
             assert!(task_update(&invalid).is_err());
         }
@@ -695,29 +633,49 @@ mod tests {
         for s in [
             session(&a, "root", None),
             session(&a, "child", Some("root")),
+            session(&a, "grandchild", Some("child")),
+            session(&a, "great-grandchild", Some("grandchild")),
             session(&a, "peer", Some("root")),
+            session(&a, "previous", None),
             session(&a, "old", Some("previous")),
+            session(&a, "old-grandchild", Some("old")),
+            session(&b, "foreign-root", None),
             session(&b, "foreign", Some("foreign-root")),
         ] {
             db.put("session", &s.id, &s).unwrap();
         }
-        let child = authorize(&db, "child").unwrap();
+        let (child, child_lineage) = authorize(&db, "child").unwrap();
+        let (grandchild, grandchild_lineage) = authorize(&db, "grandchild").unwrap();
+        let (great_grandchild, great_lineage) = authorize(&db, "great-grandchild").unwrap();
         assert!(!child.is_orchestrator);
+        assert!(!grandchild.is_orchestrator);
+        assert!(!great_grandchild.is_orchestrator);
         assert!(child.acp_session_id.is_none());
-        let lead = target(&db, &child, "root").unwrap();
-        let peer = target(&db, &child, "peer").unwrap();
-        assert!(should_steer(&child, &lead));
-        assert!(should_steer(&lead, &child));
-        assert!(!should_steer(&child, &peer));
-        assert!(!should_steer(&peer, &child));
-        assert!(target(&db, &child, "foreign").is_err());
-        assert!(target(&db, &child, "child").is_err());
-        assert!(target(&db, &child, "old").is_err());
+        let (lead, lead_lineage) = target(&db, &grandchild, &grandchild_lineage, "root").unwrap();
+        let (peer, peer_lineage) = target(&db, &grandchild, &grandchild_lineage, "peer").unwrap();
+        let _ = target(&db, &peer, &peer_lineage, "great-grandchild").unwrap();
+        assert!(should_steer(&child.id, &child_lineage, &lead.id, &lead_lineage));
+        assert!(should_steer(&lead.id, &lead_lineage, &child.id, &child_lineage));
+        assert!(should_steer(&child.id, &child_lineage, &grandchild.id, &grandchild_lineage));
+        assert!(should_steer(&grandchild.id, &grandchild_lineage, &child.id, &child_lineage));
+        assert!(should_steer(&lead.id, &lead_lineage, &great_grandchild.id, &great_lineage));
+        assert!(!should_steer(&child.id, &child_lineage, &peer.id, &peer_lineage));
+        assert!(!should_steer(&grandchild.id, &grandchild_lineage, &peer.id, &peer_lineage));
+        assert!(is_ancestor_in_lineage("root", &great_lineage));
+        assert!(is_ancestor_in_lineage("child", &great_lineage));
+        assert!(!is_ancestor_in_lineage("child", &lead_lineage));
+        assert!(!is_ancestor_in_lineage("child", &peer_lineage));
+        assert!(target(&db, &child, &child_lineage, "foreign").is_err());
+        assert!(target(&db, &child, &child_lineage, "child").is_err());
+        assert!(target(&db, &child, &child_lineage, "old").is_err());
+        assert!(target(&db, &grandchild, &grandchild_lineage, "old-grandchild").is_err());
         assert!(authorize(&db, "old").is_err());
+        assert!(authorize(&db, "old-grandchild").is_err());
         let mut archived = child.clone();
         archived.archived = true;
         db.put("session", "child", &archived).unwrap();
         assert!(authorize(&db, "child").is_err());
+        assert_eq!(conversation_root(&db, &grandchild).unwrap().id, "root");
         let mut ordinary = child;
         ordinary.parent_session_id = None;
         ordinary.is_orchestrator = false;
@@ -785,90 +743,6 @@ mod tests {
         payload["update"]["_meta"] = json!({});
         history_order(&db, "chat", &mut payload);
         assert!(payload["update"]["_meta"]["harbor"].is_null());
-    }
-
-    #[test]
-    fn idle_disconnectable_worker_requires_resumable_finished_project_worker() {
-        let project = Project {
-            id: "proj".into(),
-            name: "Proj".into(),
-            icon: "📁".into(),
-            workspace_id: "ws".into(),
-            active_orchestrator_session_id: Some("lead".into()),
-            instructions: None,
-        };
-        let base = || {
-            let mut s = session(&project, "worker", Some("lead"));
-            s.acp_session_id = Some("acp-1".into());
-            s.status = "completed".into();
-            s.capabilities.load_session = true;
-            s
-        };
-
-        assert!(is_idle_disconnectable_worker(&base()));
-
-        let mut idle = base();
-        idle.status = "idle".into();
-        assert!(is_idle_disconnectable_worker(&idle));
-
-        let mut resume_only = base();
-        resume_only.capabilities.load_session = false;
-        resume_only.capabilities.resume_session = true;
-        assert!(is_idle_disconnectable_worker(&resume_only));
-
-        let mut no_resume = base();
-        no_resume.capabilities.load_session = false;
-        assert!(!is_idle_disconnectable_worker(&no_resume));
-
-        let mut lead = base();
-        lead.is_orchestrator = true;
-        lead.parent_session_id = None;
-        assert!(!is_idle_disconnectable_worker(&lead));
-
-        let mut standalone = base();
-        standalone.parent_session_id = None;
-        assert!(!is_idle_disconnectable_worker(&standalone));
-
-        for status in ["working", "connecting", "needs_input", "error", "disconnected"] {
-            let mut s = base();
-            s.status = status.into();
-            assert!(!is_idle_disconnectable_worker(&s), "status {status}");
-        }
-
-        let mut no_acp = base();
-        no_acp.acp_session_id = None;
-        assert!(!is_idle_disconnectable_worker(&no_acp));
-
-        let mut terminal = base();
-        terminal.mode = "terminal".into();
-        assert!(!is_idle_disconnectable_worker(&terminal));
-
-        let mut archived = base();
-        archived.archived = true;
-        assert!(!is_idle_disconnectable_worker(&archived));
-    }
-
-    #[tokio::test]
-    async fn idle_worker_timers_cancel_and_replace_cleanly() {
-        let idle = IdleWorkers::default();
-        let first = tauri::async_runtime::spawn(tokio::time::sleep(Duration::from_secs(60)));
-        let second = tauri::async_runtime::spawn(tokio::time::sleep(Duration::from_secs(60)));
-        {
-            let mut inner = idle.0.lock().unwrap();
-            inner.timers.insert("w1".into(), (1, first));
-            let replaced = inner.timers.insert("w1".into(), (2, second));
-            if let Some((_, old)) = replaced {
-                old.abort();
-            }
-        }
-        assert!(!idle.take_if_current("w1", 1));
-        assert!(idle.take_if_current("w1", 2));
-        assert!(!idle.take_if_current("w1", 2));
-
-        let third = tauri::async_runtime::spawn(tokio::time::sleep(Duration::from_secs(60)));
-        idle.0.lock().unwrap().timers.insert("w2".into(), (3, third));
-        idle.cancel_all();
-        assert!(idle.0.lock().unwrap().timers.is_empty());
     }
 }
 

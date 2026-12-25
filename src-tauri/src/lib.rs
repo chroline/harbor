@@ -727,7 +727,7 @@ async fn connect_once(
   if let Some((server, _)) = &agent_server {
       let instructions = projects::instruction(&state.db, session).map_err(ConnectError::Fatal)?.ok_or_else(|| ConnectError::Fatal("Missing project role".into()))?;
       projects::configure_session(&adapters::resolve(&provider.id).map_err(ConnectError::Fatal)?.project_orchestration(),
-          &mut params, &init["agentCapabilities"], &instructions, session.is_orchestrator, server).map_err(ConnectError::Fatal)?;
+          &mut params, &init["agentCapabilities"], &instructions, server).map_err(ConnectError::Fatal)?;
   }
   let mut response=rpc.request(method,params,Some(Duration::from_secs(90))).await.map_err(|e|classify_request(method,e))?;
   let acp_id=sessions::identity(&response,session.acp_session_id.as_deref(),load).map_err(ConnectError::Fatal)?;

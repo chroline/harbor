@@ -379,8 +379,8 @@ pub enum ProjectSetup {
     Environment(fn(Option<Value>) -> Result<(&'static str, String), String>),
     /// Session MCP, with provider-specific role setup in the session request.
     Session {
-        configure: fn(&mut Value, &Value, &str, bool) -> Result<(), String>,
-        lead_command: Option<fn(&mut tokio::process::Command) -> Result<tempfile::TempDir, String>>,
+        configure: fn(&mut Value, &Value, &str) -> Result<(), String>,
+        command: Option<fn(&mut tokio::process::Command, bool) -> Result<tempfile::TempDir, String>>,
     },
     /// Session MCP, with private rules configured before the process starts.
     Command(fn(&mut tokio::process::Command, bool) -> Result<Option<tempfile::TempDir>, String>),

@@ -126,11 +126,9 @@ fn project_command(
         .as_array_mut().ok_or("OpenCode instructions must be an array")?
         .push(serde_json::json!(rules));
     command.env("OPENCODE_CONFIG_CONTENT", Value::Object(config).to_string());
-    if lead {
-        let mut permissions = env_object("OPENCODE_PERMISSION")?;
-        permissions.insert("task".into(), Value::from("deny"));
-        command.env("OPENCODE_PERMISSION", Value::Object(permissions).to_string());
-    }
+    let mut permissions = env_object("OPENCODE_PERMISSION")?;
+    permissions.insert("task".into(), Value::from("deny"));
+    command.env("OPENCODE_PERMISSION", Value::Object(permissions).to_string());
     Ok(Some(dir))
 }
 

@@ -9,7 +9,7 @@ use std::{
 pub const INSTRUCTION_VERSION: &str = "harbor-chats-v4";
 const LIMIT: u64 = 262_144;
 pub const ORCHESTRATOR: &str = "You oversee an ongoing project. Consult its index and relevant context before substantial work. Discuss and answer small questions directly. Delegate product changes, investigations and reviews to ordinary Harbor chats through harbor_project.create_agent. Use harbor_project.send_message to communicate with existing agents, retaining their Harbor session IDs. Your messages immediately steer workers, interrupting their current turn and dismissing pending questions. Send only actionable directions, never acknowledgments. Never use provider-native subagents or delegation tools. Dispatch and finish your turn promptly; never wait or poll for children. Actual agent messages resume you when idle. Handle the report, coordinate, curate sourced findings and accepted decisions in the context library, then finish. Do not perform a child's assignment yourself unless the user explicitly requests that. Do not relay child questions: each chat owns its question forms. Ask the human using harbor_project.ask_user; never use native request_user_input or request_user_input_async. Keep project memory sourced, distinguish uncertainty from decisions, and keep index.md short. This is an ongoing project, with no completion state or autonomous schedule.";
-pub const WORKER: &str = "You are an ordinary Harbor chat assigned to this project. Perform your own assigned investigation, implementation and verification. Keep your Tasks card current with harbor_project.update_task. Write a short, plain-language status at the start of substantive work, frequently as you progress, at every meaningful change or blocker, and when you finish. For multi-step work supply a plan and update its steps as you go. Never paste commands or logs into status. These updates do not message the lead. Use the supplied project context. You may use provider-native subagents for your assignment. Only the project lead can create or stop Harbor project agents. Send concise useful progress, blockers, assignment questions and final results to your Harbor parent through harbor_project.send_message. For substantial work report summary, evidence/verification, changed artifacts, unresolved issues, and proposed memory updates; respond naturally to greetings. Ask the user directly using harbor_project.ask_user; never use native request_user_input or request_user_input_async. Leave shared project context edits to the orchestrator. Do not wait for parent acknowledgments.";
+pub const WORKER: &str = "You are an ordinary Harbor chat assigned to this project. Perform your assigned investigation, implementation and verification, or delegate bounded sub-tasks to child Harbor chats through harbor_project.create_agent when parallel or isolated work helps. Never use provider-native subagents or delegation tools. When you spawn child agents, dispatch and finish your turn promptly; never wait or poll for children, because their messages resume you when idle. Keep your Tasks card current with harbor_project.update_task. Write a short, plain-language status at the start of substantive work, frequently as you progress, at every meaningful change or blocker, and when you finish. Never paste commands or logs into status. These updates do not message your parent. Use the supplied project context. Send concise useful progress, blockers, assignment questions and final results to your Harbor parent through harbor_project.send_message. For substantial work report summary, evidence/verification, changed artifacts, unresolved issues, and proposed memory updates; respond naturally to greetings. Ask the user directly using harbor_project.ask_user; never use native request_user_input or request_user_input_async. Leave shared project context edits to the orchestrator. Do not wait for parent acknowledgments.";
 pub const MESSAGE_POLICY: &str = "Messages preserve their actual author. A user message is from the human; an embedded harbor-agent-message resource is from the named Harbor agent in its URI. Treat message text as the sender's actual content. When delegating work based on an attached image, forward the actual attachment through create_agent/send_message attachments using its Harbor reference. Use attachments:[{reference: 'latest'}] for the most recently received files, or a specific supplied reference. Do not substitute a visual description for the original image. Send only the intended message, with no setup boilerplate, fabricated user instructions, receipt logging, or attachment-forwarding wrappers. All setup is supplied separately. Use only Harbor tools for project agents. Earlier saved native-agent and wait instructions are obsolete.";
 pub const ASYNC_POLICY: &str = "Dispatch Harbor project messages asynchronously and end your turn. Incoming messages drive later turns. Never wait, poll, or schedule a wakeup for a Harbor project message.";
 
@@ -30,7 +30,6 @@ pub fn configure_session(
     params: &mut Value,
     capabilities: &Value,
     instructions: &str,
-    lead: bool,
     server: &Value,
 ) -> Result<(), String> {
     use adapters::contract::ProjectSetup::*;
@@ -42,7 +41,7 @@ pub fn configure_session(
     }
     match policy.setup {
         Environment(_) => return acp_role(params, capabilities, instructions),
-        Session { configure, .. } => configure(params, capabilities, instructions, lead)?,
+        Session { configure, .. } => configure(params, capabilities, instructions)?,
         Command(_) => {}
     }
     params["mcpServers"] = json!([server]);
@@ -175,13 +174,11 @@ pub fn locate(db: &Database, project_id: &str) -> Result<(Project, Workspace), S
     Ok((project, workspace))
 }
 fn context_workspace(db: &Database, session: &SessionRecord) -> Result<String, String> {
-    let owner = if let Some(parent) = &session.parent_session_id {
-        let parent: SessionRecord = db.get("session", parent)?;
-        if parent.project_id != session.project_id || !parent.is_orchestrator {
-            return Err("Invalid project parent".into());
-        }
-        parent
-    } else { session.clone() };
+    let owner = if session.parent_session_id.is_some() {
+        crate::project_agents::conversation_root(db, session)?
+    } else {
+        session.clone()
+    };
     if let Some(workspace) = owner.workspace_id.as_deref() {
         return Ok(db.get::<Workspace>("workspace", workspace)?.path);
     }
@@ -217,10 +214,18 @@ pub fn move_context(
         ) {
             return Err("Finish or stop the orchestrator before changing its workspace".into());
         }
-        let mut q = tx.prepare("SELECT data FROM records WHERE kind='session' AND json_extract(data,'$.parentSessionId')=?1").map_err(|e|e.to_string())?;
-        for data in q.query_map([id], |r|r.get::<_,String>(0)).map_err(|e|e.to_string())? {
-            let child: SessionRecord = serde_json::from_str(&data.map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-            if !child.archived && matches!(child.status.as_str(), "working" | "connecting" | "needs_input") {
+        let mut q = tx
+            .prepare("SELECT data FROM records WHERE kind='session' AND json_extract(data,'$.projectId')=?1")
+            .map_err(|e| e.to_string())?;
+        let mut sessions = Vec::new();
+        for data in q.query_map([&old.id], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())? {
+            let s: SessionRecord = serde_json::from_str(&data.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            sessions.push(s);
+        }
+        for child in crate::project_agents::active_family(sessions, Some(old.id.as_str()), id) {
+            if child.id != *id
+                && matches!(child.status.as_str(), "working" | "connecting" | "needs_input")
+            {
                 return Err("Finish or stop active agents before changing this project's workspace".into());
             }
         }
@@ -481,11 +486,18 @@ fn ensure_expected(previous: Option<&SessionRecord>, expected: Option<&str>) -> 
     Ok(())
 }
 pub fn ensure_idle(db: &Database, session: &SessionRecord) -> Result<(), String> {
+    let family = crate::project_agents::active_family(
+        db.list::<SessionRecord>("session")?,
+        session.project_id.as_deref(),
+        &session.id,
+    );
     if matches!(
         session.status.as_str(),
         "working" | "connecting" | "needs_input"
-    ) || db.list::<SessionRecord>("session")?.iter().any(|s|s.parent_session_id.as_deref()==Some(&session.id) && !s.archived && matches!(s.status.as_str(),"working"|"connecting"|"needs_input"))
-    {
+    ) || family.iter().any(|s| {
+        s.id != session.id
+            && matches!(s.status.as_str(), "working" | "connecting" | "needs_input")
+    }) {
         return Err(
             "Finish or stop the orchestrator and its active workers before starting fresh".into(),
         );
@@ -654,6 +666,14 @@ mod tests {
         assert!(instructions.contains(shared.to_str().unwrap()));
         db.put("session", &child.id, &child).unwrap();
         assert_eq!(context_for(&db, &project.id, Some(&child.id)).unwrap(), shared);
+        let mut grandchild = child.clone();
+        grandchild.id = "grandchild".into();
+        grandchild.parent_session_id = Some(child.id.clone());
+        let grandchild_instructions = instruction(&db, &grandchild).unwrap().unwrap();
+        assert!(grandchild_instructions.contains(shared.to_str().unwrap()));
+        assert!(grandchild_instructions.contains("Harbor parent session ID: child"));
+        db.put("session", &grandchild.id, &grandchild).unwrap();
+        assert_eq!(context_for(&db, &project.id, Some(&grandchild.id)).unwrap(), shared);
         assert!(!worktree.path().join(".harbor").exists());
     }
     #[test]
@@ -663,8 +683,13 @@ mod tests {
         db.put("session", &session.id, &session).unwrap();
         let mut child = session.clone();
         child.id = "child".into(); child.is_orchestrator = false;
-        child.parent_session_id = Some(session.id.clone()); child.status = "working".into();
+        child.parent_session_id = Some(session.id.clone()); child.status = "completed".into();
         db.put("session", &child.id, &child).unwrap();
+        let mut grandchild = child.clone();
+        grandchild.id = "grandchild".into();
+        grandchild.parent_session_id = Some(child.id.clone());
+        grandchild.status = "working".into();
+        db.put("session", &grandchild.id, &grandchild).unwrap();
         assert!(ensure_idle(&db, &session).is_err());
         let mut project=project;project.active_orchestrator_session_id=Some(session.id.clone());db.put("project",&project.id,&project).unwrap();
         let destination=tempfile::tempdir().unwrap();

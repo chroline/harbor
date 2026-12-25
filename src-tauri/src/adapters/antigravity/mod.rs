@@ -42,7 +42,7 @@ impl Adapter for Antigravity {
             tested_versions: ("1.5.29", "1.5.29"),
             setup: ProjectSetup::Session {
                 configure: project_session,
-                lead_command: Some(project_lead),
+                command: Some(project_agent),
             },
             questions: ProjectQuestions::Harbor,
             execution_mode: "default",
@@ -237,7 +237,6 @@ fn project_session(
     params: &mut Value,
     capabilities: &Value,
     instructions: &str,
-    _lead: bool,
 ) -> Result<(), String> {
     if capabilities["_meta"]["antigravity"]["systemPrompt"]["append"] != true {
         return Err("Update Antigravity to a version that supports appending project instructions.".into());
@@ -248,16 +247,25 @@ fn project_session(
 }
 
 // An isolated additional directory supplies a main agent with an explicit
-// tool list. Never edit the user's .agents directory or global permissions.
-fn project_lead(command: &mut tokio::process::Command) -> Result<tempfile::TempDir, String> {
+// tool list so native subagent tools stay disabled. Never edit the user's
+// .agents directory or global permissions.
+fn project_agent(
+    command: &mut tokio::process::Command,
+    lead: bool,
+) -> Result<tempfile::TempDir, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let agents = dir.path().join(".agents/agents");
     std::fs::create_dir_all(&agents).map_err(|e| e.to_string())?;
+    let (name, description) = if lead {
+        ("harbor-project-lead", "Harbor project lead")
+    } else {
+        ("harbor-project-worker", "Harbor project worker")
+    };
     let definition = format!(
-        "---\nname: harbor-project-lead\ndescription: Harbor project lead\nmainAgent: true\nsubagent: false\nexcludeDefaultComponents: true\ntools: [read_file, edit_file, write_file, run_command, manage_task, search_web]\n---\n{}\n",
-        crate::projects::ORCHESTRATOR
+        "---\nname: {name}\ndescription: {description}\nmainAgent: true\nsubagent: false\nexcludeDefaultComponents: true\ntools: [read_file, edit_file, write_file, run_command, manage_task, search_web]\n---\n{}\n",
+        crate::projects::role(lead)
     );
-    std::fs::write(agents.join("harbor-project-lead.md"), definition).map_err(|e| e.to_string())?;
-    command.arg("--add-dir").arg(dir.path()).args(["--agent", "harbor-project-lead"]);
+    std::fs::write(agents.join(format!("{name}.md")), definition).map_err(|e| e.to_string())?;
+    command.arg("--add-dir").arg(dir.path()).args(["--agent", name]);
     Ok(dir)
 }

@@ -190,13 +190,11 @@ pub(super) async fn start(state: &Arc<AppState>) -> Result<Value, String> {
         open(state, &project, &provider.id, true).await.is_err(),
         "Fresh start accepted a busy worker",
     )?;
-    for method in ["create_agent", "stop_agent"] {
-        let attempt = call(state, child, method, json!({"sessionId":lead.id}), &id()).await;
-        check(
-            attempt.is_err_and(|error| error.contains("Only the orchestrator")),
-            "Wrong role check",
-        )?;
-    }
+    let stop_lead = call(state, child, "stop_agent", json!({"sessionId":lead.id}), &id()).await;
+    check(
+        stop_lead.is_err_and(|error| error.contains("only stop child agents")),
+        "Wrong stop_agent ownership check",
+    )?;
     let roster = call(state, child, "list_agents", json!({}), &id()).await?;
     check(
         roster.as_array().is_some_and(|items| {
@@ -488,7 +486,7 @@ pub(super) async fn peers(
         None,
     )
     .await?;
-    let first=call(state,&lead.id,"create_agent",json!({"title":"Recipient","assignment":"First use harbor_project.update_task with status 'Checking delivery' and a plan of one step titled 'Verify code' with status 'in_progress'. Then reply here with READY. If a sibling messages you, reply here only. Do not send reports or edit files."}),&id()).await?;
+    let first=call(state,&lead.id,"create_agent",json!({"title":"Recipient","assignment":"First use harbor_project.update_task with status 'Checking delivery'. Then reply here with READY. If a sibling messages you, reply here only. Do not send reports or edit files."}),&id()).await?;
     let recipient = first["sessionId"].as_str().ok_or("Missing recipient")?;
     let second=call(state,&lead.id,"create_agent",json!({"title":"Sender","assignment":format!("Call harbor_project.ask_user once. Ask 'Which delivery code?' with options exactly [\"CODE-ALPHA\",\"CODE-BRAVO\"] in that order. Then call harbor_project.send_message once with the selected code alone as the literal message to your sibling sessionId {recipient}. Finish immediately without editing files or sending a parent report.")}),&id()).await?;
     let sender = second["sessionId"].as_str().ok_or("Missing sender")?;
@@ -549,10 +547,9 @@ pub(super) async fn peers(
         events(state, recipient)?.iter().any(|e| {
             e.kind == "project_task"
                 && e.payload["status"] == "Checking delivery"
-                && e.payload["plan"][0]["title"] == "Verify code"
-                && e.payload["plan"][0]["status"] == "in_progress"
+                && e.payload.get("plan").is_none()
         }),
-        "Worker did not publish its own status and plan",
+        "Worker did not publish its own status",
     )?;
     let copies = events(state, recipient)?
         .iter()

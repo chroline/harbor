@@ -62,14 +62,12 @@ fn every_provider_installs_both_project_roles_on_create_and_reconnect() {
                         config["mcp_servers"]["harbor_project"]["env"]["HARBOR_AGENT_TOKEN"],
                         "secret-test-token"
                     );
-                    if lead {
-                        assert_eq!(config["features"]["multi_agent"], false);
-                    }
+                    assert_eq!(config["features"]["multi_agent"], false);
                 }
                 Claude => assert!(args.is_empty()),
                 Grok => {
                     assert_eq!(&args[..2], ["--rules", role]);
-                    assert_eq!(args.contains(&"--no-subagents"), lead);
+                    assert!(args.contains(&"--no-subagents"));
                     assert!(args.ends_with(&["agent", "stdio"]));
                 }
                 OpenCode => {
@@ -83,36 +81,33 @@ fn every_provider_installs_both_project_roles_on_create_and_reconnect() {
                         .unwrap();
                     assert_eq!(std::fs::read_to_string(path).unwrap(), role);
                     let permissions = env(&command, "OPENCODE_PERMISSION");
-                    if lead {
-                        assert_eq!(permissions.unwrap()["task"], "deny");
-                    } else {
-                        assert!(permissions.is_none());
-                    }
+                    assert_eq!(permissions.unwrap()["task"], "deny");
                 }
                 Antigravity => {
-                    if lead {
-                        let dir = rules.as_ref().unwrap().path();
-                        assert_eq!(
-                            args,
-                            [
-                                "acp",
-                                "--add-dir",
-                                dir.to_str().unwrap(),
-                                "--agent",
-                                "harbor-project-lead"
-                            ]
-                        );
-                        let file = std::fs::read_to_string(
-                            dir.join(".agents/agents/harbor-project-lead.md"),
-                        )
-                        .unwrap();
-                        assert!(
-                            file.contains("excludeDefaultComponents: true") && file.contains(role)
-                        );
-                        assert!(!file.contains("invoke_subagent"));
+                    let expected_agent = if lead {
+                        "harbor-project-lead"
                     } else {
-                        assert_eq!(args, ["acp"]);
-                    }
+                        "harbor-project-worker"
+                    };
+                    let dir = rules.as_ref().unwrap().path();
+                    assert_eq!(
+                        args,
+                        [
+                            "acp",
+                            "--add-dir",
+                            dir.to_str().unwrap(),
+                            "--agent",
+                            expected_agent
+                        ]
+                    );
+                    let file = std::fs::read_to_string(
+                        dir.join(format!(".agents/agents/{expected_agent}.md")),
+                    )
+                    .unwrap();
+                    assert!(
+                        file.contains("excludeDefaultComponents: true") && file.contains(role)
+                    );
+                    assert!(!file.contains("invoke_subagent"));
                 }
             }
             for load in [false, true] {
@@ -120,7 +115,7 @@ fn every_provider_installs_both_project_roles_on_create_and_reconnect() {
                 if load {
                     params["sessionId"] = json!("saved");
                 }
-                projects::configure_session(&policy, &mut params, &caps, role, lead, &server)
+                projects::configure_session(&policy, &mut params, &caps, role, &server)
                     .unwrap();
                 assert_eq!(params["_meta"]["keep"], true);
                 assert_eq!(params.get("sessionId").is_some(), load);
@@ -139,12 +134,11 @@ fn every_provider_installs_both_project_roles_on_create_and_reconnect() {
                         if id == Claude {
                             let denied =
                                 &params["_meta"]["claudeCode"]["options"]["disallowedTools"];
-                            assert_eq!(
+                            assert!(
                                 denied
                                     .as_array()
                                     .is_some_and(|a| a.contains(&json!("Agent"))
-                                        && a.contains(&json!("Task"))),
-                                lead
+                                        && a.contains(&json!("Task")))
                             );
                         }
                     }
@@ -172,7 +166,6 @@ fn project_connections_refuse_missing_delivery_recovery_or_role_support() {
                 &mut json!({}),
                 &caps,
                 projects::ORCHESTRATOR,
-                true,
                 &json!({}),
             )
         };
