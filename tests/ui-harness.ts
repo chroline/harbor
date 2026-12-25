@@ -661,14 +661,37 @@ if (!showcase) document.body.append(label);
 
 Object.assign(window, {
   __harborFixture: {
-    addProjectWorker: async (title: string) => {
-      const parent=data.sessions.filter(s=>s.isOrchestrator && !s.archived).at(-1)!;
-      const child={...structuredClone(parent),id:"sidebar-worker",title,isOrchestrator:false,parentSessionId:parent.id,status:"completed",acpSessionId:"wire-sidebar-worker"};
+    addProjectWorker: async (
+      title: string,
+      options?: {
+        id?: string;
+        parentId?: string;
+        status?: string;
+        taskStatus?: string;
+        reply?: string;
+      },
+    ) => {
+      const lead = data.sessions.filter(s => s.isOrchestrator && !s.archived).at(-1)!;
+      const parent = options?.parentId
+        ? data.sessions.find(s => s.id === options.parentId)!
+        : lead;
+      const workerId = options?.id ?? "sidebar-worker";
+      const child = {
+        ...structuredClone(lead),
+        id: workerId,
+        title,
+        isOrchestrator: false,
+        parentSessionId: parent.id,
+        status: options?.status ?? "completed",
+        acpSessionId: `wire-${workerId}`,
+      };
       data.sessions.push(child);await changed(child);
-      await event(parent, "user_message", {text:"Whats it doing?"});
-      await event(child,"agent_message",{messageId:"fixture-assignment",senderId:parent.id,senderTitle:parent.title,label:"Parent",text:"Investigate billing."});
-      await event(child, "project_task", {status:"Checked organization billing",plan:[{title:"Review invoices",status:"completed"}]});
-      await event(child,"session/update",{sessionId:child.acpSessionId,update:{sessionUpdate:"agent_message_chunk",messageId:"saved-worker-reply",content:{type:"text",text:"Saved project worker findings"}}});
+      if (parent.id === lead.id) {
+        await event(parent, "user_message", {text:"Whats it doing?"});
+      }
+      await event(child,"agent_message",{messageId:`fixture-assignment-${workerId}`,senderId:parent.id,senderTitle:parent.title,label:"Parent",text:"Investigate billing."});
+      await event(child, "project_task", {status: options?.taskStatus ?? "Checked organization billing"});
+      await event(child,"session/update",{sessionId:child.acpSessionId,update:{sessionUpdate:"agent_message_chunk",messageId:`saved-worker-reply-${workerId}`,content:{type:"text",text: options?.reply ?? "Saved project worker findings"}}});
     },
     setToolProcesses: (processes: typeof toolProcesses) => { toolProcesses.splice(0, toolProcesses.length, ...processes); },
     /** What the Changes section loads next; null restores the default diff. */

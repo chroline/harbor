@@ -522,12 +522,16 @@ it("keeps the lead and its workers in stable tabs without opening unrelated chat
   expect(tabs().map(tab => tab.textContent)).toEqual([lead.title, peer.title]);
 });
 
-it("opens a project agent's own chat from Tasks", async () => {
+it("opens a project agent's own chat and nested subagents from Tasks", async () => {
   const onOpenProjectAgent = vi.fn();
   const onConversationChange = vi.fn();
   const props = { session: { ...session, projectId: "project", isOrchestrator: true }, onOpenProjectAgent, onConversationChange };
   const { rerender } = render(<Chat {...props} />);
-  mock.sessions = [props.session, { ...session, projectId: "project", id: "agent", status: "working", title: "Research", parentSessionId: session.id }];
+  mock.sessions = [
+    props.session,
+    { ...session, projectId: "project", id: "agent", status: "working", title: "Research", parentSessionId: session.id },
+    { ...session, projectId: "project", id: "subagent", status: "working", title: "Trace latency", parentSessionId: "agent" },
+  ];
   mock.activeSubagents = {
     agent: [{ sessionId: "worker", title: "Check headers", status: "running" }],
     unrelated: [{ sessionId: "other", title: "Other project", status: "running" }],
@@ -537,6 +541,10 @@ it("opens a project agent's own chat from Tasks", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Open Research conversation" }));
   expect(onOpenProjectAgent).toHaveBeenCalledWith("agent", expect.objectContaining({ root: session.id }));
   expect(screen.queryByText("Other project")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open Check headers conversation" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Subagents for Research, 2 subagents · 2 working" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open Trace latency conversation" }));
+  expect(onOpenProjectAgent).toHaveBeenCalledWith("subagent", expect.objectContaining({ root: session.id }));
   fireEvent.click(screen.getByRole("button", { name: "Open Check headers conversation" }));
   expect(onOpenProjectAgent).toHaveBeenCalledWith("agent", expect.objectContaining({ root: session.id }), "worker");
   expect(onConversationChange).not.toHaveBeenCalled();

@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Bolt,
   Check,
   CheckCheck,
   ChevronRight,
-  Circle,
   CircleAlert,
   ExternalLink,
   GitPullRequest,
@@ -14,21 +13,24 @@ import {
   Square,
   X,
 } from "@/lib/icons";
-import { call, desktop } from "../lib/api";
-import type { PullRequestSnapshot } from "../lib/bindings/PullRequestSnapshot";
 import type { PullRequestDetails } from "../lib/bindings/PullRequestDetails";
 import type { PullRequestMark as PullRequestMarkState } from "../lib/bindings/PullRequestMark";
 import type { SubagentRecord } from "../lib/bindings/SubagentRecord";
 import type { SessionRecord } from "../lib/bindings/SessionRecord";
 import { rem } from "@/lib/units";
-import { useStore } from "../lib/store";
 import {
+  fallbackRootId,
+  matchesPrQuery,
   projectTasks,
+  statusDescriptionOf,
+  subagentsSummary,
+  subtreeHasCurrent,
+  taskMatchesSearch,
+  useProjectPullRequests,
   useTaskProgress,
   type ProjectTask,
   type RunningWorker,
   type TaskGroup,
-  type TaskStep,
 } from "../lib/project-tasks";
 import { pullRequestLabel } from "./PullRequestMark";
 import { shortAgo } from "./HomeDashboard";
@@ -123,11 +125,24 @@ function taskTimestamp(task: ProjectTask): string | null {
   return shortAgo(ts);
 }
 
-function TaskStatusGlyph({ group, status }: { group: TaskGroup; status: string }) {
+function TaskStatusGlyph({
+  group,
+  hasError,
+  compact = false,
+}: {
+  group: TaskGroup;
+  hasError: boolean;
+  compact?: boolean;
+}) {
   if (group === "working") {
     return (
-      <span className="project-task-status" data-tone="working" aria-hidden="true">
-        <ThinkingIndicatorGlyph size={14} state="background" />
+      <span
+        className="project-task-status"
+        data-tone="working"
+        data-compact={compact || undefined}
+        aria-hidden="true"
+      >
+        <ThinkingIndicatorGlyph size={compact ? 12 : 14} state="background" />
       </span>
     );
   }
@@ -135,130 +150,35 @@ function TaskStatusGlyph({ group, status }: { group: TaskGroup; status: string }
     return (
       <span
         className="project-task-status"
-        data-tone={status === "error" ? "error" : "attention"}
+        data-tone={hasError ? "error" : "attention"}
+        data-compact={compact || undefined}
         aria-hidden="true"
       >
-        <CircleAlert size={rem(13)} />
+        <CircleAlert size={rem(compact ? 11 : 13)} />
       </span>
     );
   }
   if (group === "success") {
     return (
-      <span className="project-task-status" data-tone="success" aria-hidden="true">
-        <Check size={rem(13)} />
+      <span
+        className="project-task-status"
+        data-tone="success"
+        data-compact={compact || undefined}
+        aria-hidden="true"
+      >
+        <Check size={rem(compact ? 11 : 13)} />
       </span>
     );
   }
   return (
-    <span className="project-task-status" data-tone="muted" aria-hidden="true">
-      <Square size={rem(10)} />
-    </span>
-  );
-}
-
-function StepStatusGlyph({ status }: { status: string }) {
-  if (status === "completed") {
-    return (
-      <span className="project-task-step-icon" data-step="completed" aria-hidden="true">
-        <Check size={rem(12)} />
-      </span>
-    );
-  }
-  if (status === "in_progress") {
-    return (
-      <span className="project-task-step-icon" data-step="in_progress" aria-hidden="true">
-        <ThinkingIndicatorGlyph size={12} state="background" />
-      </span>
-    );
-  }
-  if (status === "failed" || status === "error") {
-    return (
-      <span className="project-task-step-icon" data-step="error" aria-hidden="true">
-        <CircleAlert size={rem(12)} />
-      </span>
-    );
-  }
-  if (status === "canceled" || status === "cancelled") {
-    return (
-      <span className="project-task-step-icon" data-step="canceled" aria-hidden="true">
-        <X size={rem(12)} />
-      </span>
-    );
-  }
-  return (
-    <span className="project-task-step-icon" data-step="pending" aria-hidden="true">
-      <Circle size={rem(11)} />
-    </span>
-  );
-}
-
-function TaskPlan({
-  steps,
-  taskTitle,
-  group,
-  expanded,
-  setExpanded,
-}: {
-  steps: TaskStep[];
-  taskTitle: string;
-  group: TaskGroup;
-  expanded: boolean;
-  setExpanded: (open: boolean) => void;
-}) {
-  const completed = steps.filter((step) => step.status === "completed").length;
-  const pct = steps.length ? Math.round((completed / steps.length) * 100) : 0;
-  const barTone =
-    completed === steps.length
-      ? "success"
-      : group === "attention"
-        ? "attention"
-        : group === "working"
-          ? "working"
-          : "muted";
-
-  return (
-    <FluidCollapsible
-      className="project-task-plan"
-      open={expanded}
-      onOpenChange={setExpanded}
+    <span
+      className="project-task-status"
+      data-tone="muted"
+      data-compact={compact || undefined}
+      aria-hidden="true"
     >
-      <FluidCollapsibleTrigger
-        className="project-task-plan-trigger"
-        aria-label={`Plan for ${taskTitle}, ${completed} of ${steps.length} complete`}
-      >
-        <span className="project-task-progress-track" aria-hidden="true">
-          <span
-            className="project-task-progress-fill"
-            data-tone={barTone}
-            style={{ width: `${pct}%` }}
-          />
-        </span>
-        <span className="project-task-plan-summary">
-          Plan · {completed} of {steps.length}
-        </span>
-        <FluidChevron size={14} className="project-task-plan-chevron" />
-      </FluidCollapsibleTrigger>
-      <FluidCollapsibleContent
-        tier="fast"
-        className="project-task-plan-content"
-      >
-        <ul className="project-task-step-list">
-          {steps.map((step, index) => (
-            <li
-              key={`${index}-${step.title}`}
-              className="project-task-step"
-              data-step-status={step.status}
-            >
-              <StepStatusGlyph status={step.status} />
-              <span className="project-task-step-title">{step.title}</span>
-              <span className="sr-only">
-                {step.status.replaceAll("_", " ")}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </FluidCollapsibleContent>
-    </FluidCollapsible>
+      <Square size={rem(compact ? 9 : 10)} />
+    </span>
   );
 }
 
@@ -341,48 +261,138 @@ function SharedPullCard({
   );
 }
 
-function TaskCard({
+type TreeRenderContext = {
+  currentId?: string;
+  search: string;
+  filter: TaskFilter;
+  expanded: Record<string, boolean>;
+  toggle: (key: string) => (open: boolean) => void;
+  openFor: (task: ProjectTask) => ((id: string) => void) | undefined;
+  onOpenPr: (url: string) => void;
+};
+
+function TaskSubagents({
   task,
-  current,
-  expanded,
-  setExpanded,
-  onOpen,
-  onOpenPr,
+  depth,
+  ctx,
 }: {
   task: ProjectTask;
-  current: boolean;
-  expanded: boolean;
-  setExpanded: (open: boolean) => void;
-  onOpen?: (id: string) => void;
-  onOpenPr: (url: string) => void;
+  depth: number;
+  ctx: TreeRenderContext;
 }) {
-  const { session, title, steps, pr, group, native, ownerTitle } = task;
-  const activeStep = steps.find((step) => step.status === "in_progress");
-  const detail = task.detail || (!expanded && activeStep?.title);
-  const visibleDetail = detail && detail !== title ? detail : null;
-  const isError = group === "attention" && session.status === "error";
-  const badge = group === "attention" ? attentionBadge(session.status) : null;
+  const { children } = task;
+  const searchMatch =
+    !!ctx.search &&
+    children.some((child) => taskMatchesSearch(child, ctx.search));
+  const prMatch =
+    ctx.filter === "pulls" && children.some((child) => child.prCount > 0);
+  const attentionMatch = children.some((child) => child.group === "attention");
+  const currentMatch = children.some((child) =>
+    subtreeHasCurrent(child, ctx.currentId),
+  );
+  const autoOpen = searchMatch || prMatch || attentionMatch || currentMatch;
+  const mode = searchMatch
+    ? "match"
+    : prMatch
+      ? "pulls"
+      : attentionMatch
+        ? "attention"
+        : currentMatch
+          ? "current"
+          : "browse";
+  const key = `subagents:${mode}:${task.session.id}`;
+  const isOpen = ctx.expanded[key] ?? autoOpen;
+  const summary = subagentsSummary(children);
+  const tone = attentionMatch
+    ? "attention"
+    : children.some((c) => c.group === "working")
+      ? "working"
+      : undefined;
+
+  return (
+    <FluidCollapsible
+      className="project-task-subagents"
+      data-nested={depth > 0 ? "true" : undefined}
+      open={isOpen}
+      onOpenChange={ctx.toggle(key)}
+    >
+      <FluidCollapsibleTrigger
+        className="project-task-subagents-trigger"
+        data-tone={tone}
+        aria-label={`Subagents for ${task.title}, ${summary}`}
+      >
+        <Network
+          size={rem(11)}
+          className="project-task-subagents-icon"
+          aria-hidden="true"
+        />
+        <span className="project-task-subagents-summary">{summary}</span>
+        <FluidChevron size={13} className="project-task-subagents-chevron" />
+      </FluidCollapsibleTrigger>
+      <FluidCollapsibleContent
+        tier="fast"
+        className="project-task-subagents-content"
+      >
+        <ul
+          className="project-task-subagent-list"
+          data-nested={depth > 0 ? "true" : undefined}
+        >
+          {children.map((child) => (
+            <TaskNode
+              key={child.session.id}
+              task={child}
+              depth={depth + 1}
+              ctx={ctx}
+            />
+          ))}
+        </ul>
+      </FluidCollapsibleContent>
+    </FluidCollapsible>
+  );
+}
+
+function TaskNode({
+  task,
+  depth = 0,
+  ctx,
+}: {
+  task: ProjectTask;
+  depth?: number;
+  ctx: TreeRenderContext;
+}) {
+  const {
+    session,
+    title,
+    pr,
+    group,
+    ownGroup,
+    hasError,
+    native,
+    ownerTitle,
+    children,
+  } = task;
+  const compact = depth > 0;
+  const current = ctx.currentId === session.id;
+  const onOpen = ctx.openFor(task);
+  const visibleDetail = task.detail && task.detail !== title ? task.detail : null;
+  const ownAttention = ownGroup === "attention";
+  const ownError = ownAttention && session.status === "error";
+  const badge = ownAttention ? attentionBadge(session.status) : null;
   const ago = taskTimestamp(task);
-  const statusDescription =
-    group === "stopped"
-      ? "stopped"
-      : group === "success"
-        ? "completed"
-        : group === "working"
-          ? "working"
-          : session.status;
+  const statusDescription = statusDescriptionOf(task);
   const tooltipText = visibleDetail ? `${title}\n${visibleDetail}` : title;
 
   return (
     <li
-      className="project-task-card"
+      className={compact ? "project-task-subagent" : "project-task-card"}
       data-group={group}
-      data-tone={isError ? "error" : group}
+      data-tone={hasError ? "error" : group}
       data-current={current || undefined}
     >
       <button
         type="button"
         className="project-task-main"
+        data-compact={compact || undefined}
         title={tooltipText}
         disabled={!onOpen}
         aria-current={current ? "true" : undefined}
@@ -390,10 +400,15 @@ function TaskCard({
         aria-description={statusDescription.replaceAll("_", " ")}
         onClick={() => onOpen?.(session.id)}
       >
-        <TaskStatusGlyph group={group} status={session.status} />
+        <TaskStatusGlyph group={group} hasError={hasError} compact={compact} />
         <span className="project-task-body">
           <span className="project-task-head">
-            <span className="project-task-title">{title}</span>
+            <span
+              className="project-task-title"
+              data-compact={compact || undefined}
+            >
+              {title}
+            </span>
             <span className="project-task-trailing">
               {badge ? (
                 <span className="project-task-badge" data-tone={badge.tone}>
@@ -404,7 +419,7 @@ function TaskCard({
               )}
               {onOpen && (
                 <ChevronRight
-                  size={rem(14)}
+                  size={rem(compact ? 13 : 14)}
                   className="project-task-chevron"
                   aria-hidden="true"
                 />
@@ -414,13 +429,12 @@ function TaskCard({
           {visibleDetail && (
             <span
               className="project-task-detail"
-              data-live={!expanded && !!activeStep ? "step" : undefined}
-              data-error={isError && !!session.error ? "true" : undefined}
+              data-error={ownError && !!session.error ? "true" : undefined}
             >
               {visibleDetail}
             </span>
           )}
-          {native && (
+          {native && !compact && (
             <span className="project-task-origin">
               <Network size={rem(11)} aria-hidden="true" />
               <span>{ownerTitle ? `Subagent · ${ownerTitle}` : "Subagent"}</span>
@@ -429,18 +443,15 @@ function TaskCard({
         </span>
       </button>
       {pr && (
-        <div className="project-task-pr-row">
-          <PullChip pr={pr} onOpen={onOpenPr} />
+        <div
+          className="project-task-pr-row"
+          data-compact={compact || undefined}
+        >
+          <PullChip pr={pr} onOpen={ctx.onOpenPr} />
         </div>
       )}
-      {steps.length > 0 && (
-        <TaskPlan
-          steps={steps}
-          taskTitle={title}
-          group={group}
-          expanded={expanded}
-          setExpanded={setExpanded}
-        />
+      {children.length > 0 && (
+        <TaskSubagents task={task} depth={depth} ctx={ctx} />
       )}
     </li>
   );
@@ -448,6 +459,7 @@ function TaskCard({
 
 export function ProjectTasks({
   projectName,
+  rootId,
   sessions,
   workers,
   running,
@@ -457,6 +469,7 @@ export function ProjectTasks({
   onOpen,
 }: {
   projectName?: string;
+  rootId?: string;
   sessions: SessionRecord[];
   workers: SubagentRecord[];
   running?: RunningWorker[];
@@ -466,15 +479,14 @@ export function ProjectTasks({
   onOpen?: (id: string, view: TaskView, child?: string) => void;
 }) {
   const {
-    pullRequests = {},
-    rememberPullRequest = () => {},
-    setError = () => {},
-  } = useStore();
-  const [refreshing, setRefreshing] = useState(false);
-  const { progress, state, retry } = useTaskProgress(sessions, [
-    ...workers.map((w) => w.sessionId),
-    ...(running ?? []).map((w) => w.sessionId),
-  ]);
+    pullRequests,
+    refreshing,
+    failedPullSessions,
+    awaitingPulls,
+    retryPulls,
+    setError,
+  } = useProjectPullRequests(sessions);
+  const { progress, state, retry } = useTaskProgress(sessions);
   const { tasks, shared } = projectTasks(
     sessions,
     progress,
@@ -488,56 +500,6 @@ export function ProjectTasks({
     initialView?.expanded ?? {},
   );
 
-  // Fetch missing pull requests for sibling git sessions in this project.
-  // Keep in-flight requests alive across missingPullKey updates so one sibling
-  // finishing never discards another sibling's pending lookup.
-  const mounted = useRef(true);
-  const rememberPullRef = useRef(rememberPullRequest);
-  rememberPullRef.current = rememberPullRequest;
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const missingPullIds = desktop
-    ? sessions
-        .filter((s) => s.isGit && !pullRequests[s.id])
-        .map((s) => s.id)
-        .sort()
-    : [];
-  const missingPullKey = JSON.stringify(missingPullIds);
-  const inflightPulls = useRef(new Set<string>());
-  useEffect(() => {
-    const ids: string[] = JSON.parse(missingPullKey);
-    if (!ids.length) return;
-    for (const sessionId of ids) {
-      if (inflightPulls.current.has(sessionId)) continue;
-      inflightPulls.current.add(sessionId);
-      void call<PullRequestSnapshot>("pull_request_for_session", { sessionId })
-        .then(
-          (snapshot) => {
-            if (mounted.current) rememberPullRef.current(snapshot);
-          },
-          (error) => {
-            if (mounted.current) {
-              rememberPullRef.current({
-                sessionId,
-                repository: null,
-                branch: null,
-                pullRequest: null,
-                linearIssues: [],
-                error: String(error),
-              });
-            }
-          },
-        )
-        .finally(() => {
-          inflightPulls.current.delete(sessionId);
-        });
-    }
-  }, [missingPullKey]);
-
   const toggle = (key: string) => (open: boolean) =>
     setExpanded((current) => ({ ...current, [key]: open }));
 
@@ -549,8 +511,7 @@ export function ProjectTasks({
     if (!onOpen) return undefined;
     return (id: string) => {
       const target = task.ownerId ?? id;
-      const root =
-        sessions.find((s) => s.id === target)?.parentSessionId ?? target;
+      const root = rootId ?? fallbackRootId(sessions, target);
       const view: TaskView = { root, query, filter, expanded };
       if (task.ownerId) onOpen(target, view, id);
       else onOpen(target, view);
@@ -561,68 +522,35 @@ export function ProjectTasks({
   const workingCount = tasks.filter((t) => t.group === "working").length;
   const activeCount = attentionCount + workingCount;
   const openPrCount =
-    tasks.filter((t) => !!t.pr).length + shared.length;
+    tasks.reduce((sum, task) => sum + task.prCount, 0) + shared.length;
 
   const search = query.trim().toLowerCase();
-  const matchesPr = (pr: PullRequestDetails) =>
-    !search || `#${pr.number} ${pr.title}`.toLowerCase().includes(search);
-
   const visibleTasks = tasks.filter((task) => {
     if (filter === "active" && task.group !== "attention" && task.group !== "working") {
       return false;
     }
-    if (filter === "pulls" && !task.pr) {
+    if (filter === "pulls" && task.prCount === 0) {
       return false;
     }
-    if (!search) return true;
-    if (task.pr && matchesPr(task.pr)) return true;
-    return [
-      task.title,
-      task.detail,
-      task.ownerTitle,
-      ...task.steps.map((step) => step.title),
-    ].some((text) => text?.toLowerCase().includes(search));
+    return taskMatchesSearch(task, search);
   });
 
   const visiblePulls =
-    filter === "active" ? [] : shared.filter(matchesPr);
+    filter === "active" ? [] : shared.filter((pr) => matchesPrQuery(pr, search));
   const empty = !visibleTasks.length && !visiblePulls.length;
   const filtered = !!search || filter !== "all";
   const hasAnyContent = tasks.length > 0 || shared.length > 0;
 
-  const failedPullSessions = sessions.filter(
-    ({ id }) => pullRequests[id]?.error && !pullRequests[id]?.pullRequest,
-  );
   const taskFailed = state === "failed";
   const showPullFailure = filter === "pulls" && failedPullSessions.length > 0;
   const failed = taskFailed || showPullFailure;
-  const awaitingPulls =
-    filter === "pulls" &&
-    desktop &&
-    sessions.some((s) => s.isGit && !pullRequests[s.id]);
-  const pending = state === "loading" || awaitingPulls;
+  const waitingOnPulls = filter === "pulls" && awaitingPulls;
+  const pending = state === "loading" || waitingOnPulls;
 
   const handleRetry = async () => {
     if (refreshing) return;
     if (taskFailed) retry();
-    if (!failedPullSessions.length) return;
-    setRefreshing(true);
-    try {
-      const results = await Promise.allSettled(
-        failedPullSessions.map(({ id }) =>
-          call<PullRequestSnapshot>("pull_request_for_session", {
-            sessionId: id,
-          }),
-        ),
-      );
-      for (const result of results) {
-        if (result.status === "fulfilled") {
-          rememberPullRequest(result.value);
-        }
-      }
-    } finally {
-      setRefreshing(false);
-    }
+    await retryPulls();
   };
 
   const failureMessage =
@@ -654,6 +582,15 @@ export function ProjectTasks({
         : "No tasks yet";
 
   const showControls = hasAnyContent || filtered || failedPullSessions.length > 0;
+  const treeContext: TreeRenderContext = {
+    currentId,
+    search,
+    filter,
+    expanded,
+    toggle,
+    openFor: openTask,
+    onOpenPr: openPr,
+  };
 
   return (
     <div className="sidebar-section project-tasks">
@@ -712,7 +649,7 @@ export function ProjectTasks({
                   setQuery("");
                 }
               }}
-              placeholder="Search tasks, steps, PRs…"
+              placeholder="Search tasks, subagents, PRs…"
               aria-label="Search tasks"
             />
             {query && (
@@ -788,7 +725,7 @@ export function ProjectTasks({
             <ThinkingIndicator
               size="compact"
               label={
-                awaitingPulls ? "Checking pull requests…" : "Loading tasks…"
+                waitingOnPulls ? "Checking pull requests…" : "Loading tasks…"
               }
             />
           </div>
@@ -848,7 +785,8 @@ export function ProjectTasks({
               </Button>
             ) : (
               <p>
-                Project assignments, plans, and open pull requests appear here.
+                Project assignments, subagents, and open pull requests appear
+                here.
               </p>
             )}
           </div>
@@ -869,7 +807,8 @@ export function ProjectTasks({
                 filtered ||
                 group === "pulls" ||
                 rows.some(
-                  (task) => task.pr || task.session.id === currentId,
+                  (task) =>
+                    task.prCount > 0 || subtreeHasCurrent(task, currentId),
                 ) ||
                 (group === "success"
                   ? activeCount === 0
@@ -907,26 +846,13 @@ export function ProjectTasks({
                               onOpen={openPr}
                             />
                           ))
-                        : rows.map((task) => {
-                            const id = task.session.id;
-                            const stepMatch =
-                              !!search &&
-                              task.steps.some((step) =>
-                                step.title.toLowerCase().includes(search),
-                              );
-                            const planKey = (stepMatch ? "match:" : "plan:") + id;
-                            return (
-                              <TaskCard
-                                key={id}
-                                task={task}
-                                current={currentId === id}
-                                expanded={expanded[planKey] ?? stepMatch}
-                                setExpanded={toggle(planKey)}
-                                onOpen={openTask(task)}
-                                onOpenPr={openPr}
-                              />
-                            );
-                          })}
+                        : rows.map((task) => (
+                            <TaskNode
+                              key={task.session.id}
+                              task={task}
+                              ctx={treeContext}
+                            />
+                          ))}
                     </ul>
                   </FluidCollapsibleContent>
                 </FluidCollapsible>
