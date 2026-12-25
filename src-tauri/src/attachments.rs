@@ -133,17 +133,16 @@ pub async fn prepare(
             saved["previewSource"] = json!(reference);
         }
         metadata.push(saved);
+        let text = std::str::from_utf8(&bytes).ok();
         if mime.starts_with("image/") && capabilities["promptCapabilities"]["image"] == true {
             prompt.push(json!({"type":"image","mimeType":mime,"data":data}));
-        } else if capabilities["promptCapabilities"]["embeddedContext"] == true {
-            let resource = match std::str::from_utf8(&bytes) {
-                Ok(text) => json!({"uri":uri,"mimeType":mime,"text":text}),
-                Err(_) => json!({"uri":uri,"mimeType":mime,"blob":data}),
-            };
-            prompt.push(json!({"type":"resource","resource":resource}));
+        } else if let Some(text) = text.filter(|_| capabilities["promptCapabilities"]["embeddedContext"] == true) {
+            prompt.push(json!({"type":"resource","resource":{"uri":uri,"mimeType":mime,"text":text}}));
         } else {
-            // Resource links are baseline ACP content. Include the absolute local
-            // path for adapters whose agent tools open files directly.
+            // Binary files such as PDFs go by path: adapters drop embedded blob
+            // resources (claude-agent-acp 0.97.0 skips them outright), so the
+            // agent would never see the file. Resource links are baseline ACP
+            // content, and the absolute path lets agent tools open the file.
             prompt.push(json!({"type":"resource_link","uri":uri,"name":name,"mimeType":mime,"size":bytes.len()}));
             prompt.push(
                 json!({"type":"text","text":format!("Attached file {name}: {}", path.display())}),
@@ -205,6 +204,31 @@ mod tests {
         assert_eq!(metadata[0]["reference"], metadata[0]["previewSource"]);
         assert!(metadata[1]["reference"].as_str().unwrap().starts_with("harbor-attachment:"));
         assert_eq!(prompt[2]["resource"]["text"], "hello");
+    }
+
+    #[tokio::test]
+    async fn sends_binary_files_by_path_instead_of_embedded_blobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = PromptAttachment {
+            name: "lease.pdf".into(),
+            mime_type: "application/pdf".into(),
+            data: STANDARD.encode(b"%PDF-1.7\n\xe2\xe3\xcf\xd3"),
+        };
+        let (prompt, _, paths) = prepare(
+            dir.path(),
+            "Will this work?",
+            &[pdf],
+            &json!({"promptCapabilities":{"image":true,"embeddedContext":true}}),
+        )
+        .await
+        .unwrap();
+        assert!(prompt.iter().all(|block| block["type"] != "resource"));
+        assert_eq!(prompt[1]["type"], "resource_link");
+        assert_eq!(prompt[1]["mimeType"], "application/pdf");
+        assert_eq!(
+            prompt[2]["text"],
+            format!("Attached file lease.pdf: {}", paths[0].display())
+        );
     }
 
     #[cfg(target_os = "macos")]
