@@ -154,7 +154,7 @@ function TaskStatusGlyph({
         data-compact={compact || undefined}
         aria-hidden="true"
       >
-        <CircleAlert size={rem(compact ? 11 : 13)} />
+        <CircleAlert size={rem(compact ? 12 : 14)} />
       </span>
     );
   }
@@ -166,7 +166,7 @@ function TaskStatusGlyph({
         data-compact={compact || undefined}
         aria-hidden="true"
       >
-        <Check size={rem(compact ? 11 : 13)} />
+        <Check size={rem(compact ? 12 : 14)} />
       </span>
     );
   }
@@ -238,7 +238,7 @@ function SharedPullCard({
         onClick={() => onOpen(pr.url)}
       >
         <span className="project-pr-card-icon" data-mark={pr.mark} aria-hidden="true">
-          <GitPullRequest size={rem(13)} />
+          <GitPullRequest size={rem(14)} />
         </span>
         <span className="project-pr-card-body">
           <span className="project-pr-card-head">
