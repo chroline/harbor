@@ -100,6 +100,29 @@ export function wakeupPresentation(tool: Tool, contract?: ScheduledWaitContract)
   };
 }
 
+/** One shell word as the shell reads it, so `"a"'b'` is `ab`; undefined if it is several words. */
+function shellWord(text: string): string | undefined {
+  let word = "";
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === "'") {
+      const end = text.indexOf("'", i + 1);
+      if (end < 0) return undefined;
+      word += text.slice(i + 1, end);
+      i = end;
+    } else if (char === '"') {
+      for (i++; text[i] !== '"'; i++) {
+        if (i >= text.length) return undefined;
+        if (text[i] === "\\" && /["\\$`]/.test(text[i + 1])) i++;
+        word += text[i];
+      }
+    } else if (char === "\\") word += text[++i] ?? "";
+    else if (/\s/.test(char)) return undefined;
+    else word += char;
+  }
+  return word;
+}
+
 const unfence = (text: string) =>
   text.replace(/^```[^\n]*\n([\s\S]*?)\n```\s*$/, "$1").trim();
 
@@ -427,13 +450,18 @@ export function toolPresentation(tool: Tool) {
       return true;
     }),
   );
-  const unwrappedCommand = command?.match(
-    /^(?:\S*\/)?(?:bash|zsh|sh) -[a-z]*c (["'])([\s\S]*)\1$/,
-  )?.[2];
+  const shellArgument = command?.match(
+    /^(?:\S*\/)?(?:bash|zsh|sh) -[a-z]*c ([\s\S]+)$/,
+  )?.[1];
+  const script = shellArgument && shellWord(shellArgument);
+  // Codex titles a shell call with its -c argument, still quoted or with only
+  // the outermost quotes removed; show what the shell will actually run.
+  if (script && [shellArgument, shellArgument.slice(1, -1)].includes(title))
+    title = script;
   return {
     title,
     command,
-    commandInTitle: command === title || unwrappedCommand === title,
+    commandInTitle: command === title || script === title,
     cwd,
     url,
     path,

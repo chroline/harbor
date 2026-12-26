@@ -452,6 +452,38 @@ it("normalizes Google Antigravity tool inputs and write_file activity kinds", ()
   ).toBe("Ran echo hello");
 });
 
+it("reads a quoted shell title the way the shell does", () => {
+  // Codex titles a shell call with the quoted -c argument, often glued from
+  // "…" and '…' pieces. Expected text is what zsh itself produces.
+  const argument =
+    '"set -eu\nfor p in 1 2; do gh api \\""\'$p" --jq \'"\'.head.sha\'; done\necho \\"\\$HOME\\" \'it\'\\\'\'s\'"';
+  const script =
+    "set -eu\nfor p in 1 2; do gh api \"$p\" --jq '.head.sha'; done\necho \"$HOME\" 'it'\\''s'";
+  const shell = tool({
+    kind: "execute",
+    status: "completed",
+    title: argument,
+    rawInput: { command: `/bin/zsh -lc ${argument}` },
+  });
+  expect(toolPresentation(shell).title).toBe(script);
+  expect(toolPresentation(shell).commandInTitle).toBe(true);
+  expect(toolActivityLabel(shell)).toBe(`Ran ${script}`);
+  // Codex also strips just the outermost pair when the quotes match.
+  const stripped = tool({
+    kind: "execute",
+    title: `echo '"\\$"'x`,
+    rawInput: { command: `bash -lc 'echo '"\\$"'x'` },
+  });
+  expect(toolPresentation(stripped).title).toBe("echo $x");
+  // Several words are not one -c argument, so the provider's title stands.
+  const split = tool({
+    kind: "execute",
+    title: "'a' 'b'",
+    rawInput: { command: "bash -c 'a' 'b'" },
+  });
+  expect(toolPresentation(split).title).toBe("'a' 'b'");
+});
+
 it("hides shell control metadata from command parameters across providers", () => {
   expect(
     toolPresentation(
