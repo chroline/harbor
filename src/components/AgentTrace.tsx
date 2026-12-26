@@ -120,7 +120,10 @@ export function TraceStep({
   const line = (
     <TraceLine status={status} className="activity-step">
       {icon && <TraceIcon>{icon}</TraceIcon>}
-      <TraceTitle title={label}>{label}</TraceTitle>
+      {/* WebKit paints the ellipsis over the last glyphs when a truncated
+          line holds collapsed newlines, so show multi-line commands on one
+          line; the tooltip keeps the original. */}
+      <TraceTitle title={label}>{label.replace(/\s+/g, " ").trim()}</TraceTitle>
       {stats}
       {description && <TraceDescription>{description}</TraceDescription>}
       {status && !description && <span className="sr-only">{status}</span>}

@@ -133,3 +133,11 @@ it("opens newly failed details unless the reader has explicitly collapsed them",
       .getAttribute("aria-expanded"),
   ).toBe("false");
 });
+
+it("shows multi-line labels on one line so WebKit's ellipsis stays intact", () => {
+  const label = "Ran set -eu\n  git fetch origin\tmain\n";
+  const { container } = render(<TraceStep label={label} />);
+  const title = container.querySelector("[data-slot=trace-title]");
+  expect(title?.getAttribute("title")).toBe(label);
+  expect(title?.textContent).toBe("Ran set -eu git fetch origin main");
+});
