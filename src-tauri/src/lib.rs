@@ -31,6 +31,7 @@ mod project_attachments;
 mod project_agent_acceptance;
 pub use project_tools::maybe_run as run_project_tools;
 mod sessions;
+mod steering;
 mod shell_tabs;
 mod subagents;
 mod terminal;
@@ -1465,19 +1466,17 @@ async fn send_prompt_impl(
 async fn send_prompt_locked(state: &Arc<AppState>, session_id: String, text: String, attachments: Option<Vec<PromptAttachment>>, question_answer: Option<(Value, Value)>, guard: tokio::sync::OwnedMutexGuard<()>) -> Result<(),String> {
     send_prompt_locked_with_origin(state,session_id,text,attachments,question_answer,guard,false,None).await
 }
-async fn send_prompt_locked_with_origin(state: &Arc<AppState>, session_id: String, text: String, attachments: Option<Vec<PromptAttachment>>, question_answer: Option<(Value, Value)>, guard: tokio::sync::OwnedMutexGuard<()>, project_start: bool, agent_message: Option<&project_agents::Message>) -> Result<(),String> {
-    let files = attachments.unwrap_or_default();
-    let rpc = state.connection(&session_id).await?;
-    let configuration_guard = rpc.configuration_lock.lock().await;
-    let s: SessionRecord = state.db.get("session", &session_id)?;
-    if s.mode != "gui" {
-        rpc.busy.store(false, Ordering::SeqCst);
-        return Err("Return to GUI mode first".into());
-    }
-    if rpc.busy.load(Ordering::SeqCst) { return Err("This agent is already working".into()); }
-    let first_prompt = !state.db.has_user_message(&session_id)?;
-    let (mut content, file_metadata, paths) = attachments::prepare(&state.data, &text, &files, &s.capabilities.raw).await?;
-    let mut project_instructions = projects::instruction(&state.db, &s)?;
+/// The provider content for a prompt or a native steer: attachments, the
+/// agent-message envelope and project instructions.
+struct PreparedPrompt {
+    content: Vec<Value>,
+    file_metadata: Vec<Value>,
+    paths: Vec<std::path::PathBuf>,
+    project_instructions: Option<String>,
+}
+async fn prepare_prompt(state: &AppState, s: &SessionRecord, text: &str, files: &[PromptAttachment], agent_message: Option<&project_agents::Message>) -> Result<PreparedPrompt, String> {
+    let (mut content, file_metadata, paths) = attachments::prepare(&state.data, text, files, &s.capabilities.raw).await?;
+    let mut project_instructions = projects::instruction(&state.db, s)?;
     if let Some(instructions) = &mut project_instructions {
         if !file_metadata.is_empty() {
             instructions.push_str(&format!("\n[Harbor attachment references]\n{}\nForward the relevant original files using attachments:[{{\"reference\":\"harbor-attachment:…\"}}] on create_agent or send_message. Use the exact reference above; attachments:[{{\"reference\":\"latest\"}}] forwards this chat's most recently received attachments. Preserve the actual image rather than substituting a description.\n[End Harbor attachment references]", serde_json::to_string(&file_metadata).map_err(|e|e.to_string())?));
@@ -1490,6 +1489,39 @@ async fn send_prompt_locked_with_origin(state: &Arc<AppState>, session_id: Strin
     if let Some(instructions) = &project_instructions {
         content.push(json!({"type":"text","text":instructions}));
     }
+    Ok(PreparedPrompt { content, file_metadata, paths, project_instructions })
+}
+/// Marks the chat working and records its visible input before delivery.
+fn record_prompt(state: &AppState, s: &SessionRecord, text: &str, prepared: &PreparedPrompt, project_start: bool, agent_message: Option<&project_agents::Message>) -> Result<(), String> {
+    let PreparedPrompt { file_metadata, project_instructions, .. } = prepared;
+    state.update(&s.id, |s| {
+        s.status = "working".into();
+        s.draft.clear();
+        s.error = None;
+    })?;
+    if let Some(message)=agent_message {
+        let payload = json!({"messageId":message.id,"senderId":message.sender_id,"senderTitle":message.sender_title,"label":message.sender_title,"text":text,"attachments":file_metadata,"projectInstructionText":project_instructions,"projectInstructionVersion":projects::INSTRUCTION_VERSION});
+        if let Err(error) = project_agents::record_input(state, message, payload) {
+            state.update(&s.id, |s| { s.status="error".into(); s.error=Some(error.clone()); })?;
+            return Err(error);
+        }
+    } else {
+        state.emit(&s.id, if project_start {"project_start"} else {"user_message"}, json!({"text":text,"attachments":file_metadata,"projectInstructionText":project_instructions,"projectInstructionVersion":if project_agents::is_agent(s) {Some(projects::INSTRUCTION_VERSION)} else {None}}));
+    }
+    Ok(())
+}
+async fn send_prompt_locked_with_origin(state: &Arc<AppState>, session_id: String, text: String, attachments: Option<Vec<PromptAttachment>>, question_answer: Option<(Value, Value)>, guard: tokio::sync::OwnedMutexGuard<()>, project_start: bool, agent_message: Option<&project_agents::Message>) -> Result<(),String> {
+    let files = attachments.unwrap_or_default();
+    let rpc = state.connection(&session_id).await?;
+    let configuration_guard = rpc.configuration_lock.lock().await;
+    let s: SessionRecord = state.db.get("session", &session_id)?;
+    if s.mode != "gui" {
+        rpc.busy.store(false, Ordering::SeqCst);
+        return Err("Return to GUI mode first".into());
+    }
+    if rpc.busy.load(Ordering::SeqCst) { return Err("This agent is already working".into()); }
+    let first_prompt = !state.db.has_user_message(&session_id)?;
+    let prepared = prepare_prompt(state, &s, &text, &files, agent_message).await?;
     if rpc.busy.swap(true, Ordering::SeqCst) {
         return Err("This agent is already working".into());
     }
@@ -1499,27 +1531,13 @@ async fn send_prompt_locked_with_origin(state: &Arc<AppState>, session_id: Strin
             return Err(error);
         }
     }
-    rpc.grant_attachment_reads(&paths).await;
+    rpc.grant_attachment_reads(&prepared.paths).await;
     let turn_generation = rpc.turn_generation.fetch_add(1, Ordering::SeqCst) + 1;
     state.idle_workers.cancel(&session_id);
     state.relay_targets.lock().unwrap().remove(&session_id);
-    if let Err(e) = state.update(&session_id, |s| {
-        s.status = "working".into();
-        s.draft.clear();
-        s.error = None;
-    }) {
+    if let Err(e) = record_prompt(state, &s, &text, &prepared, project_start, agent_message) {
         rpc.busy.store(false, Ordering::SeqCst);
         return Err(e);
-    }
-    if let Some(message)=agent_message {
-        let payload = json!({"messageId":message.id,"senderId":message.sender_id,"senderTitle":message.sender_title,"label":message.sender_title,"text":text,"attachments":file_metadata,"projectInstructionText":project_instructions,"projectInstructionVersion":projects::INSTRUCTION_VERSION});
-        if let Err(error) = project_agents::record_input(state, message, payload) {
-            rpc.busy.store(false, Ordering::SeqCst);
-            state.update(&session_id, |s| { s.status="error".into(); s.error=Some(error.clone()); })?;
-            return Err(error);
-        }
-    } else {
-        state.emit(&session_id, if project_start {"project_start"} else {"user_message"}, json!({"text":text,"attachments":file_metadata,"projectInstructionText":project_instructions,"projectInstructionVersion":if project_agents::is_agent(&s) {Some(projects::INSTRUCTION_VERSION)} else {None}}));
     }
     if first_prompt && !project_agents::is_agent(&s) && !project_start && !text.trim().is_empty() {
         let state = state.clone();
@@ -1543,7 +1561,7 @@ async fn send_prompt_locked_with_origin(state: &Arc<AppState>, session_id: Strin
     let result = rpc
         .request(
             "session/prompt",
-            json!({"sessionId":s.acp_session_id,"prompt":content}),
+            json!({"sessionId":s.acp_session_id,"prompt":prepared.content}),
             None,
         )
         .await;
@@ -1663,34 +1681,6 @@ async fn cancel_turn_impl(state: &Arc<AppState>, session_id: String, child_id: O
     });
     Ok(())
 }
-// ACP steering can race a completed turn and start a native background turn.
-// Observe its real completion instead of leaving Harbor permanently busy.
-async fn monitor_question_continuation(state: Arc<AppState>, session_id: String, rpc: Arc<Rpc>, thread: String, previous_turn: String, generation: u64) {
-    let Some(protocol) = rpc.runtime.async_questions else { return; };
-    loop {
-        if !rpc.alive.load(Ordering::SeqCst) || rpc.turn_generation.load(Ordering::SeqCst) != generation { return; }
-        let Some(session) = state.db.get::<SessionRecord>("session", &session_id).ok() else { return; };
-        let native_thread = thread.clone(); let cwd = std::path::PathBuf::from(&session.cwd);
-        let observed = tokio::task::spawn_blocking(move || (protocol.latest_turn)(&native_thread, &cwd)).await;
-        if let Ok(Ok(Some((turn, Some(reason))))) = observed {
-            if turn != previous_turn {
-                let _ = rpc.restore_async_questions(&thread, &[]).await;
-                if rpc.turn_generation.load(Ordering::SeqCst) != generation { return; }
-                rpc.busy.store(false, Ordering::SeqCst);
-                rpc.cancel_finished_turn_requests(&thread).await;
-                let pending = !rpc.inbound.lock().await.is_empty();
-                state.emit(&session_id, "turn_complete", json!({"stopReason":reason}));
-                let _ = state.update(&session_id, |s| s.status = if pending {"needs_input"} else if reason == "cancelled" {"idle"} else {"completed"}.into());
-                if !pending {
-                    state.idle_workers.schedule(state.clone(), session_id);
-                }
-                return;
-            }
-        }
-        let _ = rpc.restore_async_questions(&thread, &[]).await;
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-}
 #[tauri::command]
 async fn answer_request(
     state: tauri::State<'_, Arc<AppState>>,
@@ -1706,32 +1696,12 @@ async fn answer_request(
     if let Some(text) = rpc.async_question_answer(&request_id, &result).await? {
         let protocol = rpc.runtime.async_questions.ok_or("This agent cannot continue an asynchronous question")?;
         if rpc.busy.load(Ordering::SeqCst) {
-            let _guard = state.operations.session(&session_id).await;
+            let guard = state.operations.session(&session_id).await;
             let session: SessionRecord = state.db.get("session", &session_id)?;
-            if !(protocol.supports_steering)(&session.capabilities.raw) {
+            if !steering::supported(Some(protocol), &session.capabilities.raw, None) {
                 return Err("Wait for this agent's current turn to finish before answering".into());
             }
-            let thread = session.acp_session_id.clone().ok_or("Missing conversation ID")?;
-            let native_thread = thread.clone(); let cwd = std::path::PathBuf::from(&session.cwd);
-            let previous_turn = tokio::task::spawn_blocking(move || (protocol.latest_turn)(&native_thread, &cwd)).await.map_err(|e|e.to_string())??
-                .map(|(id,_)| id).ok_or("Could not identify the agent's current turn")?;
-            let mut content = vec![json!({"type":"text","text":text})];
-            let project_instructions = projects::instruction(&state.db, &session)?;
-            if let Some(instructions) = &project_instructions { content.push(json!({"type":"text","text":instructions})); }
-            state.emit(&session_id, "user_message", json!({"text":text,"projectInstructionText":project_instructions,"projectInstructionVersion":if session.is_orchestrator {Some(projects::INSTRUCTION_VERSION)} else {None}}));
-            let steered = rpc.request(protocol.steering_method, json!({"sessionId":thread,"prompt":content}), Some(Duration::from_secs(30))).await?;
-            rpc.record_async_answer(request_id, result).await?;
-            if (protocol.starts_new_turn)(&steered) {
-                let generation = rpc.turn_generation.fetch_add(1, Ordering::SeqCst) + 1;
-                rpc.busy.store(true, Ordering::SeqCst);
-                state.update(&session_id, |s| s.status = "working".into())?;
-                let state = state.inner().clone();
-                tauri::async_runtime::spawn(async move { monitor_question_continuation(state, session_id, rpc, thread, previous_turn, generation).await; });
-            } else if rpc.busy.load(Ordering::SeqCst) {
-                let pending = !rpc.inbound.lock().await.is_empty();
-                state.update(&session_id, |s| s.status = if pending {"needs_input"} else {"working"}.into())?;
-            }
-            return Ok(());
+            return steering::deliver(state.inner(), session_id, text, Vec::new(), None, guard, Some((request_id, result))).await;
         }
         return send_prompt_impl(state.inner(), session_id, text, None, Some((request_id, result))).await;
     }

@@ -482,9 +482,12 @@ impl Coordinator {
     pub async fn steer(&self, state: &Arc<AppState>, session: &str, child: &Option<String>) {
         let result=async {
             let (rpc,wire,_)=target(state,session,child).await?;
+            let record=state.db.get::<SessionRecord>("session",session).ok();
+            // Native steering joins the running turn, so only pending questions are cancelled.
+            let native=record.as_ref().is_some_and(|s| crate::steering::supported(rpc.runtime.async_questions,&s.capabilities.raw,child.as_deref()));
             // The agent can be working without Harbor's prompt. Steer still interrupts it.
-            let server_turn=child.is_none() && state.db.get::<SessionRecord>("session",session).ok().is_some_and(|s| s.status=="working") && !rpc.busy.load(Ordering::SeqCst);
-            let was_busy=rpc.busy.load(Ordering::SeqCst) || server_turn || child.as_ref().and_then(|id| state.db.get::<SubagentRecord>("subagent",&crate::worker_key(session,id)).ok()).is_some_and(|w| crate::subagents::is_working(&w.state));
+            let server_turn=child.is_none() && record.is_some_and(|s| s.status=="working") && !rpc.busy.load(Ordering::SeqCst);
+            let was_busy=!native && (rpc.busy.load(Ordering::SeqCst) || server_turn || child.as_ref().and_then(|id| state.db.get::<SubagentRecord>("subagent",&crate::worker_key(session,id)).ok()).is_some_and(|w| crate::subagents::is_working(&w.state)));
             rpc.cancel_requests().await;
             if was_busy {
                 rpc.notify("session/cancel",serde_json::json!({"sessionId":wire})).await?;
@@ -624,6 +627,11 @@ fn cancellation_allowed(
     }
     Ok(())
 }
+/// A native steer joins the running turn; everything else waits for it to end.
+fn turn_blocks_delivery(steer_natively: bool, busy: bool, shares_session_status: bool, status: &str) -> bool {
+    !steer_natively && (busy || (shares_session_status && status == "working"))
+}
+
 fn cancellation_stalled(busy: bool, worker_busy: bool, generation: u64, expected: u64) -> bool {
     (busy || worker_busy) && generation == expected
 }
@@ -692,9 +700,12 @@ async fn run(state: Arc<AppState>, session: String, child: Option<String>) {
             );
             break;
         }
-        let busy = rpc.busy.load(Ordering::SeqCst)
-            || worker_busy
-            || ((child.is_none() || via_parent) && session_record.status == "working");
+        let steer_natively = next.view.intent == SubmissionIntent::Steer
+            && crate::steering::supported(rpc.runtime.async_questions, &session_record.capabilities.raw, child.as_deref());
+        let turn_blocks = |status: &str| {
+            turn_blocks_delivery(steer_natively, rpc.busy.load(Ordering::SeqCst), child.is_none() || via_parent, status)
+        };
+        let busy = worker_busy || turn_blocks(&session_record.status);
         // Requests block delivery only while pending. Once answered, continue
         // automatically; a separate queue-resume action should never be needed.
         if busy || !rpc.inbound.lock().await.is_empty() {
@@ -725,12 +736,9 @@ async fn run(state: Arc<AppState>, session: String, child: Option<String>) {
         let guard = state.operations.session(&session).await;
         // Recheck after acquiring the same lock used by submit/Stop/handoff.
         let current = state.db.get::<SessionRecord>("session", &session).ok();
-        if rpc.busy.load(Ordering::SeqCst)
-            || current.as_ref().is_none_or(|s| {
-                s.archived
-                    || s.mode != "gui"
-                    || ((child.is_none() || via_parent) && s.status == "working")
-            })
+        if current
+            .as_ref()
+            .is_none_or(|s| s.archived || s.mode != "gui" || turn_blocks(&s.status))
         {
             drop(guard);
             tokio::time::sleep(Duration::from_millis(80)).await;
@@ -756,7 +764,18 @@ async fn run(state: Arc<AppState>, session: String, child: Option<String>) {
         );
         let result = {
             let request = async {
-                if let Some(id) = &child {
+                if steer_natively {
+                    crate::steering::deliver(
+                        &state,
+                        session.clone(),
+                        item.view.text.clone(),
+                        item.files.clone(),
+                        item.agent_message.as_ref(),
+                        guard,
+                        None,
+                    )
+                    .await
+                } else if let Some(id) = &child {
                     crate::send_subagent_prompt_locked(
                         &state,
                         session.clone(),
@@ -992,6 +1011,14 @@ mod tests {
         let worker = Some("worker".into());
         assert!(cancellation_allowed(&worker, true, false, None, true).is_err());
         assert!(cancellation_allowed(&worker, true, false, None, false).is_ok());
+    }
+    #[test]
+    fn native_steers_join_a_running_turn_that_other_deliveries_wait_for() {
+        assert!(!turn_blocks_delivery(true, true, true, "working"));
+        assert!(turn_blocks_delivery(false, true, true, "completed"));
+        assert!(turn_blocks_delivery(false, false, true, "working"));
+        assert!(!turn_blocks_delivery(false, false, false, "working"));
+        assert!(!turn_blocks_delivery(false, false, true, "completed"));
     }
     #[test]
     fn cancellation_watchdog_ignores_new_turns_and_detects_external_workers() {
