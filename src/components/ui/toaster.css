@@ -269,8 +269,9 @@
 .ui-tsc__icon[data-type="custom"] > *,
 .ui-tsc__status {
   display: block;
-  width: 0.9375rem;
-  height: 0.9375rem;
+  /* Even size so the icon centers on whole pixels in the 28px circle. */
+  width: 1rem;
+  height: 1rem;
   object-fit: contain;
 }
 .ui-tsc__action {

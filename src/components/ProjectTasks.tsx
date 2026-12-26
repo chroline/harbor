@@ -177,7 +177,7 @@ function TaskStatusGlyph({
       data-compact={compact || undefined}
       aria-hidden="true"
     >
-      <Square size={rem(compact ? 9 : 10)} />
+      <Square size={rem(compact ? 8 : 10)} />
     </span>
   );
 }
@@ -411,7 +411,11 @@ function TaskNode({
             </span>
             <span className="project-task-trailing">
               {badge ? (
-                <span className="project-task-badge" data-tone={badge.tone}>
+                <span
+                  className="project-task-badge"
+                  data-tone={badge.tone}
+                  data-compact={compact || undefined}
+                >
                   {badge.label}
                 </span>
               ) : (

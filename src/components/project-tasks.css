@@ -326,7 +326,8 @@
   outline-offset: -0.0625rem;
 }
 
-.project-task-status {
+.project-task-status,
+.project-pr-card-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -429,6 +430,11 @@
   line-height: var(--lh-micro);
   font-weight: 550;
   white-space: nowrap;
+}
+
+/* Fit the compact title's 16px line so the badge doesn't make the row taller. */
+.project-task-badge[data-compact="true"] {
+  height: 1rem;
 }
 
 .project-task-badge[data-tone="warning"] {
@@ -737,21 +743,6 @@
 .project-pr-card-btn:focus-visible {
   outline: 0.0625rem solid var(--focus-ring);
   outline-offset: -0.0625rem;
-}
-
-.project-pr-card-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.375rem;
-  height: 1.375rem;
-  /* Center the 22px circle on the title's 20px first line. */
-  margin-top: -0.0625rem;
-  flex-shrink: 0;
-  border-radius: 999px;
-  border: 0.0625rem solid var(--border);
-  background: var(--hover);
-  color: var(--muted-foreground);
 }
 
 .project-pr-card-icon[data-mark="open"] {
