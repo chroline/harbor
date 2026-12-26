@@ -349,7 +349,7 @@ function QueuedRow({
             "focus-visible:ring-[0.0625rem] focus-visible:ring-[color:var(--focus-ring,#6B97FF)]",
           )}
         >
-          <XIcon size={rem(13)} strokeWidth={2.5} />
+          <XIcon size={rem(12)} strokeWidth={2.5} />
         </button>
       </Tooltip>
     </Reorder.Item>
