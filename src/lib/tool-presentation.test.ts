@@ -475,6 +475,19 @@ it("reads a quoted shell title the way the shell does", () => {
     rawInput: { command: `bash -lc 'echo '"\\$"'x'` },
   });
   expect(toolPresentation(stripped).title).toBe("echo $x");
+  // Syntax read differently by the shell keeps the provider's title rather
+  // than showing a misreading; a quoted trailing $ is still plain text.
+  const titleFor = (argument: string) =>
+    toolPresentation(
+      tool({
+        kind: "execute",
+        title: argument,
+        rawInput: { command: `bash -lc ${argument}` },
+      }),
+    ).title;
+  for (const argument of [`$'a\\nb'`, `$"a"`, "a\\\nb", '"a\\\nb"'])
+    expect(titleFor(argument)).toBe(argument);
+  expect(titleFor(`"grep -n "'foo$'`)).toBe("grep -n foo$");
   // Several words are not one -c argument, so the provider's title stands.
   const split = tool({
     kind: "execute",
