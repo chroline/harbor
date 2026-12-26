@@ -100,7 +100,11 @@ export function wakeupPresentation(tool: Tool, contract?: ScheduledWaitContract)
   };
 }
 
-/** One shell word as the shell reads it, so `"a"'b'` is `ab`; undefined if it is several words. */
+/**
+ * One shell word as the shell reads it, so `"a"'b'` is `ab`; undefined if it
+ * is several words or uses syntax not read here ($'…', $"…", line
+ * continuations), so the provider's title stands instead of a misreading.
+ */
 function shellWord(text: string): string | undefined {
   let word = "";
   for (let i = 0; i < text.length; i++) {
@@ -113,10 +117,14 @@ function shellWord(text: string): string | undefined {
     } else if (char === '"') {
       for (i++; text[i] !== '"'; i++) {
         if (i >= text.length) return undefined;
+        if (text[i] === "\\" && text[i + 1] === "\n") return undefined;
         if (text[i] === "\\" && /["\\$`]/.test(text[i + 1])) i++;
         word += text[i];
       }
-    } else if (char === "\\") word += text[++i] ?? "";
+    } else if (char === "\\") {
+      if (text[i + 1] === "\n") return undefined;
+      word += text[++i] ?? "";
+    } else if (char === "$" && /['"]/.test(text[i + 1])) return undefined;
     else if (/\s/.test(char)) return undefined;
     else word += char;
   }
