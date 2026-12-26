@@ -217,6 +217,23 @@ mod tests {
             assert_eq!(get(id).normalize_update(p.clone()), p);
         }
     }
+    #[test]
+    fn codex_thread_status_bounds_turns_harbor_did_not_prompt() {
+        use crate::sessions::{external_turn, ExternalTurn};
+        let metadata = get(SupportedProviderId::Codex).runtime().turn_status_metadata;
+        for (status, expected) in [
+            (json!({"type":"active","activeFlags":[]}), ExternalTurn::Start),
+            (json!({"type":"idle"}), ExternalTurn::End),
+            (json!({"type":"systemError"}), ExternalTurn::End),
+        ] {
+            let p = json!({"sessionId":"s","update":{"sessionUpdate":"session_info_update","_meta":{"codex":{"threadStatus":status}}}});
+            let v = normalize_update(p.clone());
+            assert_eq!(v["update"]["_meta"]["codex"], p["update"]["_meta"]["codex"]);
+            assert_eq!(external_turn(&v["update"], metadata), Some(expected));
+        }
+        let title = json!({"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"Rename"}});
+        assert_eq!(normalize_update(title.clone()), title);
+    }
 }
 
 #[cfg(test)]
